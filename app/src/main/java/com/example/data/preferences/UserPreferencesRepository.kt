@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.quotes.QuoteTradition
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -28,8 +29,12 @@ data class UserPreferences(
     val keepScreenAwake: Boolean = true,
     val aodTimerEnabled: Boolean = true,
     val showDailyQuote: Boolean = true,
+    val quoteTradition: QuoteTradition = QuoteTradition.EARLY_BUDDHIST,
+    val hasCompletedOnboarding: Boolean = false,
     val vibrationFallback: Boolean = true,
     val pureBlackBackground: Boolean = true,
+    val highVisibilityMode: Boolean = false,
+    val visualBellCue: Boolean = false,
     val dailyGoalMinutes: Int = 10,
     val reminderEnabled: Boolean = false,
     val reminderHour: Int = 8,
@@ -49,8 +54,12 @@ class UserPreferencesRepository(private val context: Context) {
         val KEEP_SCREEN_AWAKE = booleanPreferencesKey("keep_screen_awake")
         val AOD_TIMER_ENABLED = booleanPreferencesKey("aod_timer_enabled")
         val SHOW_DAILY_QUOTE = booleanPreferencesKey("show_daily_quote")
+        val QUOTE_TRADITION = stringPreferencesKey("quote_tradition")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
         val VIBRATION_FALLBACK = booleanPreferencesKey("vibration_fallback")
         val PURE_BLACK_BACKGROUND = booleanPreferencesKey("pure_black_background")
+        val HIGH_VISIBILITY_MODE = booleanPreferencesKey("high_visibility_mode")
+        val VISUAL_BELL_CUE = booleanPreferencesKey("visual_bell_cue")
         val DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
         val REMINDER_ENABLED = booleanPreferencesKey("reminder_enabled")
         val REMINDER_HOUR = intPreferencesKey("reminder_hour")
@@ -59,6 +68,13 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.stillnessDataStore.data.map { prefs ->
+        val rawTradition = prefs[Keys.QUOTE_TRADITION]
+        val legacyShowQuote = prefs[Keys.SHOW_DAILY_QUOTE]
+        val resolvedTradition = when {
+            rawTradition != null -> QuoteTradition.fromId(rawTradition)
+            legacyShowQuote == false -> QuoteTradition.NONE
+            else -> QuoteTradition.EARLY_BUDDHIST
+        }
         UserPreferences(
             activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: 1L,
             bellVolume = (prefs[Keys.BELL_VOLUME] ?: 0.85f).coerceIn(0f, 1f),
@@ -68,9 +84,13 @@ class UserPreferencesRepository(private val context: Context) {
             overtimeEnabled = prefs[Keys.OVERTIME_ENABLED] ?: false,
             keepScreenAwake = prefs[Keys.KEEP_SCREEN_AWAKE] ?: true,
             aodTimerEnabled = prefs[Keys.AOD_TIMER_ENABLED] ?: true,
-            showDailyQuote = prefs[Keys.SHOW_DAILY_QUOTE] ?: true,
+            showDailyQuote = resolvedTradition != QuoteTradition.NONE,
+            quoteTradition = resolvedTradition,
+            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
             vibrationFallback = prefs[Keys.VIBRATION_FALLBACK] ?: true,
             pureBlackBackground = prefs[Keys.PURE_BLACK_BACKGROUND] ?: true,
+            highVisibilityMode = prefs[Keys.HIGH_VISIBILITY_MODE] ?: false,
+            visualBellCue = prefs[Keys.VISUAL_BELL_CUE] ?: false,
             dailyGoalMinutes = (prefs[Keys.DAILY_GOAL_MINUTES] ?: 10).coerceIn(1, 180),
             reminderEnabled = prefs[Keys.REMINDER_ENABLED] ?: false,
             reminderHour = prefs[Keys.REMINDER_HOUR] ?: 8,
@@ -114,7 +134,42 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setShowDailyQuote(enabled: Boolean) {
-        context.stillnessDataStore.edit { it[Keys.SHOW_DAILY_QUOTE] = enabled }
+        context.stillnessDataStore.edit { prefs ->
+            prefs[Keys.SHOW_DAILY_QUOTE] = enabled
+            if (!enabled) {
+                prefs[Keys.QUOTE_TRADITION] = QuoteTradition.NONE.id
+            } else {
+                val current = QuoteTradition.fromId(prefs[Keys.QUOTE_TRADITION])
+                if (current == QuoteTradition.NONE) {
+                    prefs[Keys.QUOTE_TRADITION] = QuoteTradition.EARLY_BUDDHIST.id
+                }
+            }
+        }
+    }
+
+    suspend fun setQuoteTradition(tradition: QuoteTradition) {
+        context.stillnessDataStore.edit { prefs ->
+            prefs[Keys.QUOTE_TRADITION] = tradition.id
+            prefs[Keys.SHOW_DAILY_QUOTE] = tradition != QuoteTradition.NONE
+        }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.HAS_COMPLETED_ONBOARDING] = completed }
+    }
+
+    suspend fun applyInitialSetup(
+        quoteTradition: QuoteTradition,
+        highVisibilityMode: Boolean,
+        keepScreenAwake: Boolean,
+    ) {
+        context.stillnessDataStore.edit { prefs ->
+            prefs[Keys.QUOTE_TRADITION] = quoteTradition.id
+            prefs[Keys.SHOW_DAILY_QUOTE] = quoteTradition != QuoteTradition.NONE
+            prefs[Keys.HIGH_VISIBILITY_MODE] = highVisibilityMode
+            prefs[Keys.KEEP_SCREEN_AWAKE] = keepScreenAwake
+            prefs[Keys.HAS_COMPLETED_ONBOARDING] = true
+        }
     }
 
     suspend fun setVibrationFallback(enabled: Boolean) {
@@ -123,6 +178,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setPureBlackBackground(pureBlack: Boolean) {
         context.stillnessDataStore.edit { it[Keys.PURE_BLACK_BACKGROUND] = pureBlack }
+    }
+
+    suspend fun setHighVisibilityMode(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.HIGH_VISIBILITY_MODE] = enabled }
+    }
+
+    suspend fun setVisualBellCue(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.VISUAL_BELL_CUE] = enabled }
     }
 
     suspend fun setDailyGoalMinutes(minutes: Int) {

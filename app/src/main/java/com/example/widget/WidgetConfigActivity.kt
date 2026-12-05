@@ -57,14 +57,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.StillnessApplication
-import com.example.data.quotes.PaliQuotes
+import com.example.data.quotes.ContemplativeQuotes
+import com.example.data.quotes.QuoteTradition
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.DeepCharcoal
 import com.example.ui.theme.PureBlack
@@ -112,6 +116,9 @@ class WidgetConfigActivity : ComponentActivity() {
             var surfaceStyle by remember { mutableStateOf(initialConfig.surfaceStyle) }
             var displayMode by remember { mutableStateOf(initialConfig.displayMode) }
             var dailyGoalMinutes by remember { mutableIntStateOf(10) }
+            var highVisibilityMode by remember { mutableStateOf(false) }
+            var pureBlackBackground by remember { mutableStateOf(true) }
+            var quoteTradition by remember { mutableStateOf(QuoteTradition.EARLY_BUDDHIST) }
             var previewSnapshot by remember {
                 mutableStateOf(
                     WidgetSnapshot(
@@ -128,14 +135,21 @@ class WidgetConfigActivity : ComponentActivity() {
                 val prefs = app.preferencesRepository.getPreferencesOnce()
                 val sessions = app.repository.getAllSessionsOnce()
                 dailyGoalMinutes = prefs.dailyGoalMinutes
+                highVisibilityMode = prefs.highVisibilityMode
+                pureBlackBackground = prefs.pureBlackBackground
+                quoteTradition = prefs.quoteTradition
                 previewSnapshot = StillnessWidgetUpdater.computeSnapshot(sessions, prefs.dailyGoalMinutes)
             }
 
-            StillnessTheme(pureBlackBackground = true) {
+            StillnessTheme(
+                pureBlackBackground = pureBlackBackground,
+                highVisibilityMode = highVisibilityMode,
+            ) {
                 WidgetConfigScreen(
                     surfaceStyle = surfaceStyle,
                     displayMode = displayMode,
                     dailyGoalMinutes = dailyGoalMinutes,
+                    quoteTradition = quoteTradition,
                     snapshot = previewSnapshot.copy(
                         dailyGoalMinutes = dailyGoalMinutes,
                         dailyGoalMet = if (dailyGoalMinutes <= 1) {
@@ -186,6 +200,7 @@ private fun WidgetConfigScreen(
     surfaceStyle: WidgetSurfaceStyle,
     displayMode: WidgetDisplayMode,
     dailyGoalMinutes: Int,
+    quoteTradition: QuoteTradition,
     snapshot: WidgetSnapshot,
     onSelectSurface: (WidgetSurfaceStyle) -> Unit,
     onSelectMode: (WidgetDisplayMode) -> Unit,
@@ -193,7 +208,7 @@ private fun WidgetConfigScreen(
     onCancel: () -> Unit,
     onSave: () -> Unit,
 ) {
-    val sampleQuote = remember { PaliQuotes.all[PaliQuotes.indexForDay()] }
+    val sampleQuote = remember(quoteTradition) { ContemplativeQuotes.quoteForDay(quoteTradition) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -235,8 +250,8 @@ private fun WidgetConfigScreen(
                     surfaceStyle = surfaceStyle,
                     showQuote = displayMode != WidgetDisplayMode.COMPACT,
                     snapshot = snapshot,
-                    quoteText = sampleQuote.text,
-                    quoteSource = sampleQuote.source,
+                    quoteText = sampleQuote?.text,
+                    quoteSource = sampleQuote?.source,
                 )
 
                 // Surface style options
@@ -321,7 +336,7 @@ private fun WidgetConfigScreen(
                     shape = RoundedCornerShape(26.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .defaultMinSize(minHeight = 52.dp)
                         .testTag("widget_config_save_button"),
                 ) {
                     Text("Save Widget")
@@ -338,8 +353,8 @@ private fun WidgetPreviewCard(
     surfaceStyle: WidgetSurfaceStyle,
     showQuote: Boolean,
     snapshot: WidgetSnapshot,
-    quoteText: String,
-    quoteSource: String,
+    quoteText: String?,
+    quoteSource: String?,
 ) {
     val bgColor = when (surfaceStyle) {
         WidgetSurfaceStyle.PURE_BLACK -> PureBlack
@@ -457,28 +472,37 @@ private fun WidgetPreviewCard(
                         )
                     }
 
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 10.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                    )
+                    if (quoteText != null && quoteSource != null) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                        )
 
-                    Text(
-                        text = "“$quoteText”",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = CormorantFontFamily,
-                            fontStyle = FontStyle.Italic,
-                            fontSize = 16.sp,
-                            lineHeight = 20.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
-                        maxLines = 3,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "— $quoteSource",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                        Text(
+                            text = "“$quoteText”",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = CormorantFontFamily,
+                                fontStyle = FontStyle.Italic,
+                                fontSize = 16.sp,
+                                lineHeight = 20.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                            maxLines = 3,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "— $quoteSource",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Quotes are turned off in Settings — widget will display your streak and daily goal.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -501,6 +525,7 @@ private fun ConfigSection(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(modifier = Modifier.height(10.dp))
             content()

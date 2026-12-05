@@ -247,6 +247,7 @@ class MeditationTimerService : Service() {
                 pausedByInterruption = false,
                 intervalMilestonesSec = milestones,
                 sessionStartWallMillis = sessionStartWallMillis,
+                bellPulseCount = it.bellPulseCount + 1,
             )
         }
         lastNotificationSec = -1L
@@ -297,6 +298,7 @@ class MeditationTimerService : Service() {
                                 vibrate = vibrationFallback && preset.intervalBellEnum == BellSound.NONE,
                                 volume = 0.72f,
                             )
+                            TimerStateHolder.recordBellPulse()
                         }
                     }
 
@@ -334,6 +336,7 @@ class MeditationTimerService : Service() {
                                 vibrate = vibrationFallback && preset.intervalBellEnum == BellSound.NONE,
                                 volume = 0.72f,
                             )
+                            TimerStateHolder.recordBellPulse()
                         }
                     }
 
@@ -411,6 +414,7 @@ class MeditationTimerService : Service() {
                 overtimeMillis = 0L,
                 elapsedMeditationSec = preset.durationSec,
                 pausedByInterruption = false,
+                bellPulseCount = it.bellPulseCount + 1,
             )
         }
         postActiveNotificationForCurrentState()
@@ -519,6 +523,9 @@ class MeditationTimerService : Service() {
         tickJob?.cancel()
         app.audioEngine.stopAmbient()
         releaseWakeLock()
+        if (!pausedByInterruption) {
+            abandonAudioFocus()
+        }
         // Note: Intentionally do NOT modify DndManager here so pausing on an incoming call
         // or manual pause never interferes with Auto DND or its saved restoration state.
 
@@ -695,6 +702,7 @@ class MeditationTimerService : Service() {
             vibrate = vibrationFallback || sound == BellSound.NONE,
             volume = 0.85f,
         )
+        TimerStateHolder.recordBellPulse()
     }
 
     private fun stopEarly(logElapsed: Boolean) {

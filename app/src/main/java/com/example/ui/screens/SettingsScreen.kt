@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -87,10 +89,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -101,8 +118,12 @@ import com.example.data.local.MeditationPreset
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
 import com.example.data.model.IntervalMode
+import com.example.data.quotes.ContemplativeQuotes
+import com.example.data.quotes.QuoteTradition
 import com.example.service.StillnessTileService
 import com.example.ui.StillnessUiState
+import com.example.ui.theme.CormorantFontFamily
+import com.example.ui.theme.LocalHighVisibilityMode
 import com.example.widget.StillnessCompactWidgetProvider
 import com.example.widget.StillnessQuoteWidgetProvider
 
@@ -132,9 +153,11 @@ fun SettingsScreen(
     onSetOvertimeEnabled: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
     onSetAodTimerEnabled: (Boolean) -> Unit,
-    onSetShowDailyQuote: (Boolean) -> Unit,
+    onSetQuoteTradition: (QuoteTradition) -> Unit,
     onSetVibrationFallback: (Boolean) -> Unit,
     onSetPureBlackBackground: (Boolean) -> Unit,
+    onSetHighVisibilityMode: (Boolean) -> Unit,
+    onSetVisualBellCue: (Boolean) -> Unit,
     onSetDailyGoalMinutes: (Int) -> Unit,
     onSetReminderEnabled: (Boolean) -> Unit,
     onSetReminderTime: (Int, Int) -> Unit,
@@ -142,6 +165,7 @@ fun SettingsScreen(
     onExportJson: (android.net.Uri) -> Unit,
     onExportCsv: (android.net.Uri) -> Unit,
     onImportBackup: (android.net.Uri) -> Unit,
+    onReplayOnboarding: () -> Unit,
     onClearStatusMessage: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -312,6 +336,25 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     if (selectedTab == SettingsTab.SESSION) {
+                        if (uiState.timer.isActiveSession) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("active_session_settings_notice"),
+                                ) {
+                                    Text(
+                                        text = "Session in progress — profile changes will apply to your next sit.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    )
+                                }
+                            }
+                        }
                         // 1. Session Presets & Duration
                         item {
                             SettingsSectionCard(title = "SESSION PROFILES") {
@@ -445,6 +488,8 @@ fun SettingsScreen(
                                 }
                                 if (!preset.isFreeSit) {
                                     val curMins = (preset.durationSec / 60).coerceIn(1, 180)
+                                    val dec5Cd = stringResource(R.string.cd_decrease_5_min)
+                                    val inc5Cd = stringResource(R.string.cd_increase_5_min)
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -456,7 +501,9 @@ fun SettingsScreen(
                                                 val next = (curMins - 5).coerceAtLeast(1)
                                                 onUpdatePreset(preset.copy(durationSec = next * 60))
                                             },
-                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .semantics { contentDescription = dec5Cd },
                                         ) { Text("-5") }
                                         IconButton(
                                             onClick = {
@@ -465,7 +512,7 @@ fun SettingsScreen(
                                             },
                                             modifier = Modifier.minimumInteractiveComponentSize(),
                                         ) {
-                                            Icon(Icons.Rounded.Remove, contentDescription = "Decrease preset minutes")
+                                            Icon(Icons.Rounded.Remove, contentDescription = "Decrease 1 minute")
                                         }
                                         Text(
                                             text = "$curMins min",
@@ -480,14 +527,16 @@ fun SettingsScreen(
                                             },
                                             modifier = Modifier.minimumInteractiveComponentSize(),
                                         ) {
-                                            Icon(Icons.Rounded.Add, contentDescription = "Increase preset minutes")
+                                            Icon(Icons.Rounded.Add, contentDescription = "Increase 1 minute")
                                         }
                                         TextButton(
                                             onClick = {
                                                 val next = (curMins + 5).coerceAtMost(180)
                                                 onUpdatePreset(preset.copy(durationSec = next * 60))
                                             },
-                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .semantics { contentDescription = inc5Cd },
                                         ) { Text("+5") }
                                     }
                                 }
@@ -766,6 +815,10 @@ fun SettingsScreen(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .semantics {
+                                        contentDescription = "Bell volume"
+                                        stateDescription = "${(prefs.bellVolume * 100).toInt()} percent"
+                                    }
                                     .testTag("bell_volume_slider"),
                             )
                             Spacer(modifier = Modifier.width(12.dp))
@@ -915,6 +968,10 @@ fun SettingsScreen(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .semantics {
+                                        contentDescription = "Ambient volume"
+                                        stateDescription = "${(prefs.ambientVolume * 100).toInt()} percent"
+                                    }
                                     .testTag("ambient_volume_slider"),
                             )
                             Spacer(modifier = Modifier.width(12.dp))
@@ -1144,16 +1201,6 @@ fun SettingsScreen(
                         SectionDivider()
 
                         SettingsSwitchRow(
-                            title = "Show Daily Quote",
-                            subtitle = "Displays a quiet Early Buddhist quote beneath the clock on the home screen.",
-                            checked = prefs.showDailyQuote,
-                            onCheckedChange = onSetShowDailyQuote,
-                            testTag = "toggle_show_daily_quote",
-                        )
-
-                        SectionDivider()
-
-                        SettingsSwitchRow(
                             title = "Vibration Fallback",
                             subtitle = "Gentle haptic pulse alongside or in place of bells.",
                             checked = prefs.vibrationFallback,
@@ -1164,12 +1211,119 @@ fun SettingsScreen(
                         SectionDivider()
 
                         SettingsSwitchRow(
+                            title = "Visual Bell Pulse",
+                            subtitle = "Soft warm glow around the timer when bells ring — helpful for silent sits or hearing accessibility.",
+                            checked = prefs.visualBellCue,
+                            onCheckedChange = onSetVisualBellCue,
+                            testTag = "toggle_visual_bell_cue",
+                        )
+
+                        SectionDivider()
+
+                        SettingsSwitchRow(
+                            title = "High-Visibility Mode",
+                            subtitle = "Thicker clock digits, higher contrast, cleaner quote font, and clear button labels — ideal for meditating without glasses.",
+                            checked = prefs.highVisibilityMode,
+                            onCheckedChange = onSetHighVisibilityMode,
+                            testTag = "toggle_high_visibility",
+                        )
+
+                        SectionDivider()
+
+                        SettingsSwitchRow(
                             title = "Pure Black OLED Background",
-                            subtitle = if (prefs.pureBlackBackground) "#000000 true black" else "#121212 deep charcoal",
+                            subtitle = if (prefs.pureBlackBackground) "#000000 true black" else "#121212 deep charcoal (softer for astigmatism)",
                             checked = prefs.pureBlackBackground,
                             onCheckedChange = onSetPureBlackBackground,
                             testTag = "toggle_pure_black",
                         )
+                    }
+                }
+
+                // 5a. Contemplative Quotes Tradition
+                item {
+                    val highVis = LocalHighVisibilityMode.current
+                    val fontScale = LocalDensity.current.fontScale
+                    val cleanSansQuote = highVis || fontScale >= 1.3f
+                    val selectedTradition = prefs.quoteTradition
+                    val sampleQuote = remember(selectedTradition) {
+                        ContemplativeQuotes.sampleQuote(selectedTradition)
+                    }
+
+                    SettingsSectionCard(title = "CONTEMPLATIVE QUOTES") {
+                        Text(
+                            text = selectedTradition.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "${selectedTradition.subtitle}. Shown beneath the timer and on home screen widgets.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            QuoteTradition.entries.forEach { tradition ->
+                                FilterChip(
+                                    selected = selectedTradition == tradition,
+                                    onClick = { onSetQuoteTradition(tradition) },
+                                    label = { Text(tradition.shortName) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                    modifier = Modifier.testTag("quote_tradition_${tradition.id}"),
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics(mergeDescendants = true) {},
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                if (sampleQuote != null) {
+                                    Text(
+                                        text = "“${sampleQuote.text}”",
+                                        style = if (cleanSansQuote) {
+                                            MaterialTheme.typography.bodyMedium.copy(
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        } else {
+                                            MaterialTheme.typography.bodyLarge.copy(
+                                                fontFamily = CormorantFontFamily,
+                                                fontStyle = FontStyle.Italic,
+                                                fontSize = 17.sp,
+                                                lineHeight = 22.sp,
+                                            )
+                                        },
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "— ${sampleQuote.source}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Quotes are turned off. Your timer screen and widgets will remain completely quote-free.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1218,7 +1372,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Choose a minimal 1×1 streak & goal square or a larger Pali Canon quote card. Both widgets resize and can be customized anytime.",
+                            text = "Choose a minimal 1×1 streak & goal square or a larger contemplative quote card. Both widgets resize and can be customized anytime.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1392,11 +1546,11 @@ fun SettingsScreen(
                     }
                 }
 
-                // 7. Local Backup & Export
+                // 7. Cloud & Local Backup
                 item {
                     SettingsSectionCard(title = "DATA & BACKUP") {
                         Text(
-                            text = "All sessions stay privately on your device. JSON backups export and restore both sessions and profiles; CSV exports session history.",
+                            text = "Automatic Android Backup is enabled for your session history, reflection notes, profiles, and settings when Google Backup is active on your device. You can also export or restore a portable JSON/CSV file anytime.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1456,6 +1610,22 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Import JSON or CSV Backup")
                         }
+                    }
+                }
+
+                // 8. Revisit Initial Setup
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            onReplayOnboarding()
+                            onNavigateBack()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("replay_onboarding_button"),
+                    ) {
+                        Text("Run Welcome Setup Again")
                     }
                 }
                     }
@@ -1594,12 +1764,16 @@ private fun SettingsTabButton(
             androidx.compose.ui.graphics.Color.Transparent
         },
         modifier = modifier
-            .height(44.dp)
+            .defaultMinSize(minHeight = 48.dp)
+            .semantics {
+                this.selected = selected
+                role = Role.Tab
+            }
             .testTag(testTag),
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
         ) {
             Text(
                 text = label,
@@ -1609,7 +1783,8 @@ private fun SettingsTabButton(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
@@ -1632,6 +1807,7 @@ private fun SettingsSectionCard(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(modifier = Modifier.height(12.dp))
             content()
@@ -1684,7 +1860,17 @@ private fun SettingsSwitchRow(
     testTag: String,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(vertical = 4.dp)
+            .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -1703,12 +1889,12 @@ private fun SettingsSwitchRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                 checkedTrackColor = MaterialTheme.colorScheme.primary,
             ),
-            modifier = Modifier.testTag(testTag),
+            modifier = Modifier.clearAndSetSemantics {},
         )
     }
 }

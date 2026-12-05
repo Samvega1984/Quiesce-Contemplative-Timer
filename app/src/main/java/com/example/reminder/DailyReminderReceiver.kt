@@ -71,7 +71,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
         )
 
         val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_qs_stillness)
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(message)
             .setAutoCancel(true)
@@ -86,7 +86,11 @@ class DailyReminderReceiver : BroadcastReceiver() {
 
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_TIME_CHANGED &&
+            action != Intent.ACTION_TIMEZONE_CHANGED
+        ) return
         val pendingResult = goAsync()
         val app = context.applicationContext as? StillnessApplication ?: run {
             pendingResult.finish()

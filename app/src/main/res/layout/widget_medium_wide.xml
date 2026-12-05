@@ -50,8 +50,8 @@
             android:layout_marginTop="2dp"
             android:maxLines="1"
             android:text="CURRENT"
-            android:textColor="#6D6962"
-            android:textSize="9sp" />
+            android:textColor="#B0ABA2"
+            android:textSize="11sp" />
     </LinearLayout>
 
     <!-- Longest Streak -->
@@ -92,8 +92,8 @@
             android:layout_marginTop="2dp"
             android:maxLines="1"
             android:text="LONGEST"
-            android:textColor="#6D6962"
-            android:textSize="9sp" />
+            android:textColor="#B0ABA2"
+            android:textSize="11sp" />
     </LinearLayout>
 
     <!-- Daily Goal Pill -->
@@ -124,6 +124,6 @@
             android:maxLines="1"
             android:text="0/10m"
             android:textColor="#F2EFE9"
-            android:textSize="11sp" />
+            android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

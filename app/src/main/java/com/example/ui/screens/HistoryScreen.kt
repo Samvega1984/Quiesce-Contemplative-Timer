@@ -71,9 +71,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.text.format.DateFormat
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -87,10 +94,11 @@ import com.example.ui.components.monthShortName
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class HistoryListFilter { DAY, RECENT, NOTES }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HistoryScreen(
     uiState: StillnessUiState,
@@ -101,7 +109,10 @@ fun HistoryScreen(
     onUndoDeleteSession: () -> Unit,
     onClearStatusMessage: () -> Unit,
 ) {
-    val today = remember { CalendarDay.today() }
+    val context = LocalContext.current
+    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    val today = uiState.today
+    var lastKnownToday by remember { mutableStateOf(today) }
     var displayYear by remember { mutableIntStateOf(today.year) }
     var displayMonth by remember { mutableIntStateOf(today.month) }
     var selectedDay by remember { mutableStateOf(today) }
@@ -109,6 +120,17 @@ fun HistoryScreen(
     var chartRangeDays by remember { mutableIntStateOf(7) }
     var showManualEntrySheet by remember { mutableStateOf(false) }
     var activeDetailSessionId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(today) {
+        if (today != lastKnownToday) {
+            if (selectedDay == lastKnownToday) {
+                selectedDay = today
+                displayYear = today.year
+                displayMonth = today.month
+            }
+            lastKnownToday = today
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -255,7 +277,7 @@ fun HistoryScreen(
                             MetricTile(
                                 icon = Icons.Rounded.Schedule,
                                 label = "AVG SESSION",
-                                value = "${(stats.averageSessionSeconds / 60)}",
+                                value = "${(stats.averageSessionSeconds / 60.0).roundToInt()}",
                                 unit = "min avg",
                                 highlight = false,
                                 modifier = Modifier.weight(1f),
@@ -305,12 +327,12 @@ fun HistoryScreen(
                     )
                 }
 
-                // Filter chips: Selected Day | Recent | Notes
+                // Filter chips: Selected Day | Recent | Notes (FlowRow wraps cleanly at 200% font scale)
                 item {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         FilterChip(
                             selected = listFilter == HistoryListFilter.DAY,
@@ -375,6 +397,9 @@ fun HistoryScreen(
                             text = sectionTitle,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { heading() },
                         )
                         TextButton(
                             onClick = { showManualEntrySheet = true },
@@ -416,6 +441,7 @@ fun HistoryScreen(
                         SessionLogCard(
                             session = session,
                             showDate = listFilter != HistoryListFilter.DAY,
+                            is24Hour = is24Hour,
                             onClick = { activeDetailSessionId = session.id },
                             onDelete = { onDeleteSession(session.id) },
                         )
@@ -438,6 +464,7 @@ fun HistoryScreen(
         ) {
             SessionDetailSheet(
                 session = activeDetailSession,
+                is24Hour = is24Hour,
                 onSave = { updatedMinutes, updatedLabel, updatedNotes ->
                     onUpdateSession(activeDetailSession, updatedMinutes, updatedLabel, updatedNotes)
                     activeDetailSessionId = null
@@ -490,7 +517,7 @@ private fun MetricTile(
             if (highlight) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
             else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
         ),
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {},
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -529,14 +556,16 @@ private fun MetricTile(
 private fun SessionLogCard(
     session: MeditationSession,
     showDate: Boolean,
+    is24Hour: Boolean,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val timeFormatter = remember(showDate) {
-        SimpleDateFormat(if (showDate) "MMM d · h:mm a" else "h:mm a", Locale.getDefault())
+    val timeText = remember(session.startTimestamp, showDate, is24Hour) {
+        formatHistoryTimestamp(session.startTimestamp, includeDate = showDate, is24Hour = is24Hour)
     }
-    val timeText = timeFormatter.format(Date(session.startTimestamp))
-    val durationMin = (session.durationSeconds / 60).coerceAtLeast(1)
+    val durationLabel = remember(session.durationSeconds) {
+        formatLoggedDurationCompact(session.durationSeconds)
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -544,7 +573,11 @@ private fun SessionLogCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "View or edit session",
+                onClick = onClick,
+            )
             .testTag("session_card_${session.id}"),
     ) {
         Row(
@@ -558,7 +591,7 @@ private fun SessionLogCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "${durationMin}m",
+                        text = durationLabel,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -619,14 +652,17 @@ private fun SessionLogCard(
 @Composable
 private fun SessionDetailSheet(
     session: MeditationSession,
+    is24Hour: Boolean,
     onSave: (Int, String, String) -> Unit,
     onDelete: () -> Unit,
 ) {
-    val dateTimeFormatter = remember {
-        SimpleDateFormat("EEE, MMM d · h:mm a", Locale.getDefault())
+    val dateText = remember(session.startTimestamp, is24Hour) {
+        formatHistoryDetailTimestamp(session.startTimestamp, is24Hour = is24Hour)
     }
-    val dateText = dateTimeFormatter.format(Date(session.startTimestamp))
-    val initialMinutes = (session.durationSeconds / 60).coerceIn(1, 360)
+    val initialMinutes = (session.durationSeconds / 60.0).roundToInt().coerceIn(1, 360)
+    val exactDurationHeader = remember(session.durationSeconds) {
+        formatLoggedDurationExact(session.durationSeconds)
+    }
 
     var isEditing by remember(session.id) { mutableStateOf(false) }
     var durationDraft by remember(session.id, session.durationSeconds) { mutableIntStateOf(initialMinutes) }
@@ -648,7 +684,7 @@ private fun SessionDetailSheet(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${initialMinutes} min · ${session.presetName}",
+                    text = "$exactDurationHeader · ${session.presetName}",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -683,6 +719,8 @@ private fun SessionDetailSheet(
                 color = MaterialTheme.colorScheme.primary,
             )
             Spacer(modifier = Modifier.height(8.dp))
+            val dec5Cd = stringResource(R.string.cd_decrease_5_min)
+            val inc5Cd = stringResource(R.string.cd_increase_5_min)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -690,37 +728,41 @@ private fun SessionDetailSheet(
             ) {
                 TextButton(
                     onClick = { durationDraft = (durationDraft - 5).coerceAtLeast(1) },
-                    modifier = Modifier.minimumInteractiveComponentSize(),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .semantics { contentDescription = dec5Cd },
                 ) { Text("-5") }
                 OutlinedButton(
                     onClick = { if (durationDraft > 1) durationDraft-- },
                     shape = CircleShape,
                     contentPadding = PaddingValues(0.dp),
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("detail_duration_minus"),
                 ) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease minutes")
+                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease 1 minute")
                 }
                 Text(
                     text = "$durationDraft min",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp),
                 )
                 OutlinedButton(
                     onClick = { if (durationDraft < 360) durationDraft++ },
                     shape = CircleShape,
                     contentPadding = PaddingValues(0.dp),
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("detail_duration_plus"),
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Increase minutes")
+                    Icon(Icons.Rounded.Add, contentDescription = "Increase 1 minute")
                 }
                 TextButton(
                     onClick = { durationDraft = (durationDraft + 5).coerceAtMost(360) },
-                    modifier = Modifier.minimumInteractiveComponentSize(),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .semantics { contentDescription = inc5Cd },
                 ) { Text("+5") }
             }
 
@@ -846,6 +888,7 @@ private fun ManualEntrySheet(
             text = "Log Offline Session",
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { heading() },
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
@@ -978,7 +1021,7 @@ private fun ManualEntrySheet(
             shape = RoundedCornerShape(26.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
+                .defaultMinSize(minHeight = 52.dp)
                 .testTag("confirm_manual_entry_button"),
         ) {
             Text("Log $minutes Minutes")
@@ -989,12 +1032,49 @@ private fun ManualEntrySheet(
 }
 
 private fun formatHoursMinutes(totalSeconds: Long): String {
-    val totalMinutes = (totalSeconds / 60L).toInt()
+    val totalMinutes = (totalSeconds / 60.0).roundToInt()
     val hours = totalMinutes / 60
     val mins = totalMinutes % 60
     return when {
         hours == 0 -> "${mins}m"
         mins == 0 -> "${hours}h"
         else -> "${hours}h ${mins}m"
+    }
+}
+
+internal fun formatHistoryTimestamp(
+    epochMillis: Long,
+    includeDate: Boolean,
+    is24Hour: Boolean,
+    locale: Locale = Locale.getDefault(),
+): String {
+    val timePattern = if (is24Hour) "HH:mm" else "h:mm a"
+    val pattern = if (includeDate) "MMM d · $timePattern" else timePattern
+    return SimpleDateFormat(pattern, locale).format(Date(epochMillis))
+}
+
+internal fun formatHistoryDetailTimestamp(
+    epochMillis: Long,
+    is24Hour: Boolean,
+    locale: Locale = Locale.getDefault(),
+): String {
+    val timePattern = if (is24Hour) "HH:mm" else "h:mm a"
+    return SimpleDateFormat("EEE, MMM d · $timePattern", locale).format(Date(epochMillis))
+}
+
+internal fun formatLoggedDurationCompact(durationSeconds: Int): String {
+    if (durationSeconds < 60) return "${durationSeconds.coerceAtLeast(1)}s"
+    val roundedMin = ((durationSeconds + 30) / 60).coerceAtLeast(1)
+    return "${roundedMin}m"
+}
+
+internal fun formatLoggedDurationExact(durationSeconds: Int): String {
+    val safeSec = durationSeconds.coerceAtLeast(1)
+    val mins = safeSec / 60
+    val remSec = safeSec % 60
+    return when {
+        mins == 0 -> "${remSec}s"
+        remSec == 0 -> "$mins min"
+        else -> "${mins}m ${remSec}s"
     }
 }

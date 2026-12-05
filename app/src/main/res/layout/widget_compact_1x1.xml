@@ -47,7 +47,7 @@
             android:id="@+id/widget_current_streak"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-light"
+            android:fontFamily="sans-serif-medium"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="0"
@@ -63,8 +63,8 @@
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="10dp"
-            android:layout_height="10dp"
+            android:layout_width="11dp"
+            android:layout_height="11dp"
             android:contentDescription="@string/cd_widget_longest_streak"
             android:src="@drawable/ic_widget_trophy" />
 
@@ -76,7 +76,7 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="0"
-            android:textColor="#8D8981"
-            android:textSize="10sp" />
+            android:textColor="#B0ABA2"
+            android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

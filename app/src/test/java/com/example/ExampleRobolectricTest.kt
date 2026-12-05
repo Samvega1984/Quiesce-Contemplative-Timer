@@ -450,4 +450,99 @@ class ExampleRobolectricTest {
         assertEquals(true, sources.any { it.contains("Dipa Ma") })
         assertEquals(true, sources.any { it.contains("Anapanasati") })
     }
+
+    @Test
+    fun `history formatters respect 12h and 24h clocks and round or preserve overtime seconds`() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 5, 21, 5, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val ts = cal.timeInMillis
+
+        assertEquals(
+            "9:05 PM",
+            com.example.ui.screens.formatHistoryTimestamp(ts, includeDate = false, is24Hour = false, locale = java.util.Locale.US),
+        )
+        assertEquals(
+            "21:05",
+            com.example.ui.screens.formatHistoryTimestamp(ts, includeDate = false, is24Hour = true, locale = java.util.Locale.US),
+        )
+        assertEquals(
+            "Dec 5 · 21:05",
+            com.example.ui.screens.formatHistoryTimestamp(ts, includeDate = true, is24Hour = true, locale = java.util.Locale.US),
+        )
+        assertEquals(
+            "Sat, Dec 5 · 21:05",
+            com.example.ui.screens.formatHistoryDetailTimestamp(ts, is24Hour = true, locale = java.util.Locale.US),
+        )
+
+        assertEquals("45s", com.example.ui.screens.formatLoggedDurationCompact(45))
+        assertEquals("20m", com.example.ui.screens.formatLoggedDurationCompact(1200))
+        assertEquals("21m", com.example.ui.screens.formatLoggedDurationCompact(1250))
+
+        assertEquals("45s", com.example.ui.screens.formatLoggedDurationExact(45))
+        assertEquals("20 min", com.example.ui.screens.formatLoggedDurationExact(1200))
+        assertEquals("20m 50s", com.example.ui.screens.formatLoggedDurationExact(1250))
+    }
+
+    @Test
+    fun `multi-tradition quote library validates every tradition including secular all and none`() {
+        val day = CalendarDay(2026, 12, 5)
+        val nonEmptyTraditions = com.example.data.quotes.QuoteTradition.entries.filter {
+            it != com.example.data.quotes.QuoteTradition.NONE
+        }
+
+        nonEmptyTraditions.forEach { tradition ->
+            val quotes = com.example.data.quotes.ContemplativeQuotes.quotesFor(tradition)
+            assertEquals("Expected >= 15 quotes for $tradition", true, quotes.size >= 15)
+            quotes.forEach { q ->
+                assertEquals("Non-blank text in $tradition", true, q.text.isNotBlank())
+                assertEquals("Non-blank source in $tradition", true, q.source.isNotBlank())
+            }
+            val dailyQuote = com.example.data.quotes.ContemplativeQuotes.quoteForDay(tradition, day, offset = 0)
+            assertEquals("Daily quote exists for $tradition", true, dailyQuote != null)
+            val offsetQuote = com.example.data.quotes.ContemplativeQuotes.quoteForDay(tradition, day, offset = -3)
+            assertEquals("Negative offset wraps safely for $tradition", true, offsetQuote != null)
+            val sample = com.example.data.quotes.ContemplativeQuotes.sampleQuote(tradition)
+            assertEquals("Sample quote exists for $tradition", true, sample != null)
+        }
+
+        // NONE returns empty list and null daily/sample quotes
+        assertEquals(
+            emptyList<com.example.data.quotes.ContemplativeQuote>(),
+            com.example.data.quotes.ContemplativeQuotes.quotesFor(com.example.data.quotes.QuoteTradition.NONE),
+        )
+        assertEquals(
+            null,
+            com.example.data.quotes.ContemplativeQuotes.quoteForDay(com.example.data.quotes.QuoteTradition.NONE, day),
+        )
+        assertEquals(
+            null,
+            com.example.data.quotes.ContemplativeQuotes.sampleQuote(com.example.data.quotes.QuoteTradition.NONE),
+        )
+
+        // ALL combines every individual tradition
+        val expectedTotal = com.example.data.quotes.QuoteTradition.entries
+            .filter {
+                it != com.example.data.quotes.QuoteTradition.ALL &&
+                    it != com.example.data.quotes.QuoteTradition.NONE
+            }
+            .sumOf { com.example.data.quotes.ContemplativeQuotes.quotesFor(it).size }
+        assertEquals(
+            expectedTotal,
+            com.example.data.quotes.ContemplativeQuotes.quotesFor(com.example.data.quotes.QuoteTradition.ALL).size,
+        )
+
+        // Round-trip ID parsing and defaults
+        com.example.data.quotes.QuoteTradition.entries.forEach { t ->
+            assertEquals(t, com.example.data.quotes.QuoteTradition.fromId(t.id))
+        }
+        assertEquals(
+            com.example.data.quotes.QuoteTradition.EARLY_BUDDHIST,
+            com.example.data.quotes.QuoteTradition.fromId("unknown_id"),
+        )
+        val defaults = com.example.data.preferences.UserPreferences()
+        assertEquals(com.example.data.quotes.QuoteTradition.EARLY_BUDDHIST, defaults.quoteTradition)
+        assertEquals(false, defaults.hasCompletedOnboarding)
+    }
 }

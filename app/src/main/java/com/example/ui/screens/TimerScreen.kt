@@ -1,11 +1,13 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,11 +47,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AllInclusive
@@ -108,18 +115,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -134,11 +148,15 @@ import com.example.R
 import com.example.data.local.MeditationPreset
 import com.example.data.model.AmbientSound
 import com.example.data.model.IntervalMode
-import com.example.data.quotes.PaliQuotes
-import com.example.data.stats.CalendarDay
+import com.example.data.quotes.ContemplativeQuote
+import com.example.data.quotes.ContemplativeQuotes
+import com.example.data.quotes.QuoteTradition
 import com.example.service.TimerPhase
+import com.example.ui.StillnessAccessibility
 import com.example.ui.StillnessUiState
 import com.example.ui.theme.CormorantFontFamily
+import com.example.ui.theme.HighVisTimerDigitsTextStyle
+import com.example.ui.theme.LocalHighVisibilityMode
 import com.example.ui.theme.TimerDigitsTextStyle
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -173,22 +191,24 @@ fun TimerScreen(
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val highVis = LocalHighVisibilityMode.current
+    val fontScale = LocalDensity.current.fontScale
+    val useLargeLabels = highVis || fontScale >= 1.35f
+
+    var reduceMotion by remember { mutableStateOf(StillnessAccessibility.isReduceMotionEnabled(context)) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 onRefreshDndPermission()
+                reduceMotion = StillnessAccessibility.isReduceMotionEnabled(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val todayMinutes = remember(uiState.stats.sessionsByDay) {
-        val todaySessions = uiState.stats.sessionsByDay[CalendarDay.today()].orEmpty()
-        (todaySessions.sumOf { it.durationSeconds }) / 60
-    }
-    val dailyGoalMet = todayMinutes >= uiState.preferences.dailyGoalMinutes
+    val dailyGoalMet = uiState.dailyGoalMet
 
     val effectiveDnd = uiState.activePreset.effectiveAutoDnd(uiState.preferences.autoDndEnabled) &&
         uiState.hasDndPermission
@@ -197,23 +217,47 @@ fun TimerScreen(
 
     var showDurationSheet by remember { mutableStateOf(false) }
     var showStopConfirmDialog by remember { mutableStateOf(false) }
+    var showDndRationaleDialog by remember { mutableStateOf(false) }
     var showPresetMenu by remember { mutableStateOf(false) }
     var hideClockDigits by remember { mutableStateOf(false) }
-    var quoteIndex by remember { mutableIntStateOf(PaliQuotes.indexForDay()) }
+    val quoteTradition = uiState.preferences.quoteTradition
+    val activeQuotes = remember(quoteTradition) { ContemplativeQuotes.quotesFor(quoteTradition) }
+    var quoteIndex by remember(uiState.today, quoteTradition) {
+        mutableIntStateOf(ContemplativeQuotes.indexForDay(quoteTradition, uiState.today))
+    }
+
+    // Visual Bell Cue pulse (helpful for deaf/hard-of-hearing users or silent sits)
+    var lastSeenBellPulse by remember { mutableIntStateOf(timer.bellPulseCount) }
+    val visualBellPulseAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(timer.bellPulseCount, uiState.preferences.visualBellCue, isActive, reduceMotion) {
+        if (uiState.preferences.visualBellCue && isActive && timer.bellPulseCount > lastSeenBellPulse) {
+            if (reduceMotion) {
+                visualBellPulseAlpha.snapTo(0.65f)
+                delay(1100L)
+                visualBellPulseAlpha.snapTo(0f)
+            } else {
+                visualBellPulseAlpha.snapTo(0f)
+                visualBellPulseAlpha.animateTo(0.8f, animationSpec = tween(220))
+                visualBellPulseAlpha.animateTo(0f, animationSpec = tween(1100))
+            }
+        }
+        lastSeenBellPulse = timer.bellPulseCount
+    }
 
     LaunchedEffect(isActive) {
         if (!isActive) hideClockDigits = false
     }
 
     val chromeAlpha by animateFloatAsState(
-        targetValue = if (isRunning) 0.24f else 1f,
-        animationSpec = tween(durationMillis = 600),
+        targetValue = if (isRunning) (if (highVis) 0.88f else 0.42f) else 1f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 600),
         label = "chrome_alpha",
     )
 
     val activeDimOverlay by animateFloatAsState(
-        targetValue = if (isRunning) 0.16f else 0f,
-        animationSpec = tween(durationMillis = 700),
+        targetValue = if (isRunning && !highVis) 0.14f else 0f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 700),
         label = "dim_overlay",
     )
 
@@ -223,6 +267,18 @@ fun TimerScreen(
             .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
+        // Soft warm screen-edge glow on bell strikes when Visual Bell Pulse is enabled
+        if (visualBellPulseAlpha.value > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(
+                        width = 5.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = visualBellPulseAlpha.value * 0.85f),
+                    ),
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -253,21 +309,35 @@ fun TimerScreen(
                 }
 
                 // Subtle streak + daily goal check + total minutes display
+                val statsSummaryCd = buildString {
+                    append("${uiState.stats.currentStreak} day meditation streak. ")
+                    if (dailyGoalMet) append("Daily goal met. ")
+                    append("${formatTotalMinutesCompact(uiState.stats.totalMinutes)} total meditation.")
+                }
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(20.dp))
                         .then(
                             if (dailyGoalMet) {
                                 Modifier.border(
                                     width = 1.dp,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.65f else 0.35f),
                                     shape = RoundedCornerShape(20.dp),
                                 )
                             } else {
                                 Modifier
                             }
                         )
-                        .clickable(enabled = !isActive, onClick = onNavigateHistory)
+                        .clickable(
+                            enabled = !isActive,
+                            role = Role.Button,
+                            onClickLabel = "Open history and statistics",
+                            onClick = onNavigateHistory,
+                        )
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = statsSummaryCd
+                        }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                         .testTag("top_stats_summary"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -279,7 +349,7 @@ fun TimerScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.LocalFireDepartment,
-                            contentDescription = stringResource(R.string.cd_streak_icon),
+                            contentDescription = null,
                             tint = if (uiState.stats.currentStreak > 0) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -295,10 +365,10 @@ fun TimerScreen(
                         if (dailyGoalMet) {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
-                                contentDescription = stringResource(R.string.cd_widget_daily_goal),
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
-                                    .size(13.dp)
+                                    .size(14.dp)
                                     .testTag("top_daily_goal_met_icon"),
                             )
                         }
@@ -453,9 +523,7 @@ fun TimerScreen(
                     onToggleDnd = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         if (!uiState.hasDndPermission) {
-                            context.startActivity(
-                                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-                            )
+                            showDndRationaleDialog = true
                         } else {
                             onToggleQuickDnd()
                         }
@@ -486,6 +554,8 @@ fun TimerScreen(
                     activePreset = uiState.activePreset,
                     hideClockDigits = hideClockDigits &&
                         (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.OVERTIME),
+                    reduceMotion = reduceMotion,
+                    visualBellPulseAlpha = visualBellPulseAlpha.value,
                     onTapClock = {
                         when (timer.phase) {
                             TimerPhase.IDLE -> showDurationSheet = true
@@ -496,26 +566,30 @@ fun TimerScreen(
                 )
             }
 
-            // Quiet Early Buddhist / Pali Canon quote (hidden during active meditation or when disabled)
+            // Quiet contemplative quote from user's chosen tradition (hidden during active meditation or when set to None)
             AnimatedVisibility(
-                visible = !isActive && uiState.preferences.showDailyQuote,
-                enter = fadeIn(tween(450)),
-                exit = fadeOut(tween(300)),
+                visible = !isActive && activeQuotes.isNotEmpty() && quoteTradition != QuoteTradition.NONE,
+                enter = fadeIn(tween(if (reduceMotion) 0 else 450)),
+                exit = fadeOut(tween(if (reduceMotion) 0 else 300)),
             ) {
-                HomeContemplativeQuote(
-                    quoteIndex = quoteIndex,
-                    onNextQuote = { quoteIndex = (quoteIndex + 1) % PaliQuotes.all.size },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+                if (activeQuotes.isNotEmpty()) {
+                    HomeContemplativeQuote(
+                        quotes = activeQuotes,
+                        quoteIndex = quoteIndex,
+                        reduceMotion = reduceMotion,
+                        onNextQuote = { quoteIndex = (quoteIndex + 1) % activeQuotes.size },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Primary action controls
+            // Primary action controls (flexible minHeight so 200% font scale & High-Visibility labels never clip)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(104.dp),
+                    .defaultMinSize(minHeight = 104.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 AnimatedContent(
@@ -524,25 +598,49 @@ fun TimerScreen(
                 ) { active ->
                     if (!active) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Surface(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onStartTimer()
-                                },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                shadowElevation = 0.dp,
-                                modifier = Modifier
-                                    .size(76.dp)
-                                    .testTag("play_session_button"),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
+                            if (useLargeLabels) {
+                                Button(
+                                    onClick = {
+                                        StillnessAccessibility.hapticStart(context)
+                                        onStartTimer()
+                                    },
+                                    shape = RoundedCornerShape(36.dp),
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 216.dp, minHeight = 68.dp)
+                                        .testTag("play_session_button"),
+                                ) {
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = stringResource(R.string.cd_play_session),
-                                        modifier = Modifier.size(36.dp),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(32.dp),
                                     )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = "Start",
+                                        style = MaterialTheme.typography.titleLarge,
+                                    )
+                                }
+                            } else {
+                                Surface(
+                                    onClick = {
+                                        StillnessAccessibility.hapticStart(context)
+                                        onStartTimer()
+                                    },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier
+                                        .size(76.dp)
+                                        .testTag("play_session_button"),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = stringResource(R.string.cd_play_session),
+                                            modifier = Modifier.size(36.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -550,19 +648,18 @@ fun TimerScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Button(
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    StillnessAccessibility.hapticFinish(context)
                                     onFinishOvertime()
                                 },
                                 shape = RoundedCornerShape(32.dp),
                                 modifier = Modifier
-                                    .height(58.dp)
-                                    .widthIn(min = 196.dp)
+                                    .defaultMinSize(minWidth = 204.dp, minHeight = 60.dp)
                                     .testTag("finish_overtime_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(22.dp),
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
@@ -574,7 +671,8 @@ fun TimerScreen(
                             Text(
                                 text = "Logs full ${formatSessionDurationReadable(timer.elapsedMeditationSec)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outlineVariant,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     } else {
@@ -582,12 +680,18 @@ fun TimerScreen(
                             isPaused = timer.phase == TimerPhase.PAUSED,
                             isFreeSit = timer.isFreeSit,
                             canStrikeBell = timer.isFreeSit && timer.phase == TimerPhase.RUNNING,
+                            useLargeLabels = useLargeLabels,
                             onTogglePause = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (timer.phase == TimerPhase.PAUSED) onResumeTimer() else onPauseTimer()
+                                if (timer.phase == TimerPhase.PAUSED) {
+                                    StillnessAccessibility.hapticResume(context)
+                                    onResumeTimer()
+                                } else {
+                                    StillnessAccessibility.hapticPause(context)
+                                    onPauseTimer()
+                                }
                             },
                             onHoldStopComplete = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                StillnessAccessibility.hapticFinish(context)
                                 if (timer.isFreeSit && timer.elapsedMeditationSec >= 30) {
                                     onStopEarly(true)
                                 } else if (timer.elapsedMeditationSec >= 30) {
@@ -596,7 +700,10 @@ fun TimerScreen(
                                     onStopEarly(false)
                                 }
                             },
-                            onShortTapStop = { showStopConfirmDialog = true },
+                            onShortTapStop = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showStopConfirmDialog = true
+                            },
                             onStrikeBell = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onStrikeBell()
@@ -728,8 +835,47 @@ fun TimerScreen(
             },
         )
     }
+
+    if (showDndRationaleDialog) {
+        AlertDialog(
+            onDismissRequest = { showDndRationaleDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            title = {
+                Text(
+                    text = "Allow Do Not Disturb",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            text = {
+                Text(
+                    text = "Stillness can silence notifications during \"${uiState.activePreset.name}\" and restore your previous setting automatically when you finish.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDndRationaleDialog = false
+                        context.startActivity(
+                            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        )
+                    },
+                    modifier = Modifier.testTag("confirm_open_dnd_settings"),
+                ) {
+                    Text("Open Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDndRationaleDialog = false }) {
+                    Text("Not now")
+                }
+            },
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuickSessionTogglesRow(
     dndActive: Boolean,
@@ -741,10 +887,10 @@ private fun QuickSessionTogglesRow(
     onToggleKeepAwake: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         QuickSessionPill(
             icon = Icons.Rounded.DoNotDisturbOn,
@@ -784,41 +930,46 @@ private fun QuickSessionPill(
     onClick: () -> Unit,
     testTag: String,
 ) {
+    val highVis = LocalHighVisibilityMode.current
     val containerColor = if (active) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (highVis) 0.92f else 0.72f)
     } else {
         Color.Transparent
     }
     val borderColor = if (active) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+        MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.80f else 0.45f)
     } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.36f)
+        MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.85f else 0.48f)
     }
     val contentColor = if (active) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (highVis) 1f else 0.88f)
     }
 
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .semantics { this.contentDescription = contentDescription }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
+            .clip(RoundedCornerShape(16.dp))
+            .toggleable(
+                value = active,
+                role = Role.Switch,
+                onValueChange = { onClick() },
             )
+            .semantics(mergeDescendants = true) {
+                this.contentDescription = contentDescription
+                this.stateDescription = if (active) "On" else "Off"
+            }
             .testTag(testTag),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = containerColor,
-            border = BorderStroke(1.dp, borderColor),
+            border = BorderStroke(if (highVis) 1.5.dp else 1.dp, borderColor),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -826,7 +977,7 @@ private fun QuickSessionPill(
                     imageVector = icon,
                     contentDescription = null,
                     tint = contentColor,
-                    modifier = Modifier.size(13.dp),
+                    modifier = Modifier.size(14.dp),
                 )
                 Text(
                     text = label,
@@ -844,38 +995,134 @@ private fun TimerDialDisplay(
     timer: com.example.service.TimerSnapshot,
     activePreset: MeditationPreset,
     hideClockDigits: Boolean,
+    reduceMotion: Boolean,
+    visualBellPulseAlpha: Float,
     onTapClock: () -> Unit,
 ) {
+    val highVis = LocalHighVisibilityMode.current
+    val fontScale = LocalDensity.current.fontScale
+    val configuration = LocalConfiguration.current
+    val systemBoldText = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        configuration.fontWeightAdjustment > 0
+
     val isRunning = timer.phase == TimerPhase.RUNNING ||
         timer.phase == TimerPhase.WARMUP ||
         timer.phase == TimerPhase.OVERTIME
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
-    val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.85f else 0.58f)
 
-    val breathingTransition = rememberInfiniteTransition(label = "breath_glow")
-    val breathScale by breathingTransition.animateFloat(
-        initialValue = 0.04f,
-        targetValue = 0.12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "breath_alpha",
-    )
+    val breathScale = if (reduceMotion) {
+        0.07f
+    } else {
+        val breathingTransition = rememberInfiniteTransition(label = "breath_glow")
+        val animatedBreath by breathingTransition.animateFloat(
+            initialValue = 0.04f,
+            targetValue = 0.12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "breath_alpha",
+        )
+        animatedBreath
+    }
 
     val animatedProgress by animateFloatAsState(
         targetValue = timer.progressFraction,
-        animationSpec = spring(stiffness = 180f),
+        animationSpec = if (reduceMotion) tween(0) else spring(stiffness = 180f),
         label = "ring_progress",
     )
+
+    val displayText = when {
+        timer.phase == TimerPhase.WARMUP -> {
+            val secs = ((timer.warmupRemainingMillis + 999L) / 1000L).coerceAtLeast(0L)
+            "00:%02d".format(secs)
+        }
+        timer.phase == TimerPhase.OVERTIME ->
+            "+${formatElapsedMillis(timer.overtimeMillis)}"
+        timer.phase == TimerPhase.IDLE && timer.isFreeSit -> "∞"
+        timer.isFreeSit -> formatElapsedMillis(timer.elapsedMillis)
+        else -> formatClockMillis(timer.remainingMillis)
+    }
+
+    val subtitle = when (timer.phase) {
+        TimerPhase.IDLE -> when {
+            timer.isFreeSit && activePreset.warmupSec > 0 ->
+                "Free sit · ${activePreset.warmupSec}s prepare"
+            timer.isFreeSit ->
+                "Free sit · tap to adjust"
+            activePreset.warmupSec > 0 ->
+                "Tap to adjust · ${activePreset.warmupSec}s prepare"
+            else ->
+                "Tap digits to adjust"
+        }
+        TimerPhase.WARMUP -> "Settle in"
+        TimerPhase.RUNNING -> when {
+            timer.isFreeSit && activePreset.ambientSoundEnum != AmbientSound.SILENCE ->
+                "${activePreset.ambientSoundEnum.displayName} · Free sit"
+            timer.isFreeSit ->
+                "Free sit · tap to hide clock"
+            activePreset.ambientSoundEnum != AmbientSound.SILENCE ->
+                activePreset.ambientSoundEnum.displayName
+            else ->
+                "In stillness · tap to hide"
+        }
+        TimerPhase.OVERTIME ->
+            "Overtime · ${formatSessionDurationReadable(timer.totalDurationSec)} complete"
+        TimerPhase.PAUSED ->
+            if (timer.pausedByInterruption) "Paused · Call or audio" else "Paused"
+        TimerPhase.COMPLETED -> "Complete"
+    }
+
+    val clockActionLabel = when {
+        timer.phase == TimerPhase.IDLE -> "Change session duration"
+        hideClockDigits -> "Show timer clock"
+        timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.OVERTIME -> "Hide timer clock"
+        else -> null
+    }
+
+    val clockAccessibilityText = when {
+        hideClockDigits -> "Clock hidden during meditation."
+        timer.phase == TimerPhase.IDLE && timer.isFreeSit ->
+            "Untimed free sit. $subtitle"
+        timer.phase == TimerPhase.IDLE ->
+            "${formatSessionDurationReadable(timer.totalDurationSec)} meditation timer. $subtitle"
+        timer.phase == TimerPhase.WARMUP ->
+            "Preparing to sit, ${((timer.warmupRemainingMillis + 999L) / 1000L)} seconds."
+        timer.phase == TimerPhase.OVERTIME ->
+            "Overtime, plus ${formatMinutesSeconds((timer.overtimeMillis / 1000L).toInt())}."
+        timer.phase == TimerPhase.PAUSED ->
+            "Paused at $displayText."
+        timer.isFreeSit ->
+            "Free sit elapsed, $displayText."
+        else ->
+            "$displayText remaining."
+    }
+
+    // Dynamically fit timer digits inside the ring even at 200% Android system font scaling
+    val baseMaxSp = when {
+        displayText == "∞" -> 70f
+        displayText.length >= 7 -> 46f
+        else -> 64f
+    }
+    val innerSafeWidthDp = (ringDiameter.value - 52f).coerceAtLeast(130f)
+    val charCount = displayText.length.coerceAtLeast(3)
+    val fittedSp = (innerSafeWidthDp / (charCount * 0.64f * fontScale.coerceAtLeast(1f)))
+        .coerceIn(22f, baseMaxSp)
+
+    val baseDigitStyle = if (highVis || systemBoldText) {
+        HighVisTimerDigitsTextStyle
+    } else {
+        TimerDigitsTextStyle
+    }
 
     Box(
         modifier = Modifier.size(ringDiameter),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = 4.dp.toPx()
+            val strokePx = if (highVis) 5.5.dp.toPx() else 4.dp.toPx()
             val radius = (size.minDimension - strokePx * 4f) / 2f
             val center = Offset(size.width / 2f, size.height / 2f)
 
@@ -895,6 +1142,29 @@ private fun TimerDialDisplay(
                 )
             }
 
+            // Warm visual bell cue pulse around the ring when enabled
+            if (visualBellPulseAlpha > 0.01f) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primaryColor.copy(alpha = visualBellPulseAlpha * 0.34f),
+                            primaryColor.copy(alpha = visualBellPulseAlpha * 0.12f),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                        radius = radius * 1.24f,
+                    ),
+                    radius = radius * 1.24f,
+                    center = center,
+                )
+                drawCircle(
+                    color = primaryColor.copy(alpha = visualBellPulseAlpha),
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = strokePx * 2.4f),
+                )
+            }
+
             // Track ring
             drawCircle(
                 color = trackColor,
@@ -906,9 +1176,9 @@ private fun TimerDialDisplay(
             // Calm full breathing ring for active untimed Free Sit
             if (timer.isFreeSit && (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.PAUSED)) {
                 val ringAlpha = if (timer.phase == TimerPhase.RUNNING) {
-                    (0.28f + breathScale * 2.8f).coerceIn(0.25f, 0.72f)
+                    (0.32f + breathScale * 2.8f).coerceIn(0.30f, 0.80f)
                 } else {
-                    0.35f
+                    0.42f
                 }
                 drawCircle(
                     color = primaryColor.copy(alpha = ringAlpha),
@@ -927,8 +1197,8 @@ private fun TimerDialDisplay(
                     val dotY = center.y + (radius * sin(angleRad)).toFloat()
                     val passed = timer.elapsedMeditationSec >= milestoneSec
                     drawCircle(
-                        color = if (passed) primaryColor else secondaryColor.copy(alpha = 0.65f),
-                        radius = 3.2.dp.toPx(),
+                        color = if (passed) primaryColor else secondaryColor.copy(alpha = if (highVis) 0.95f else 0.7f),
+                        radius = if (highVis) 4.dp.toPx() else 3.2.dp.toPx(),
                         center = Offset(dotX, dotY),
                     )
                 }
@@ -968,23 +1238,31 @@ private fun TimerDialDisplay(
             }
         }
 
+        val clockInteractive = timer.phase == TimerPhase.IDLE ||
+            timer.phase == TimerPhase.RUNNING ||
+            timer.phase == TimerPhase.OVERTIME
+
         // Center clock digits (tap in IDLE to pick duration; tap in RUNNING/OVERTIME to hide/show digits)
         Column(
             modifier = Modifier
+                .widthIn(max = ringDiameter * 0.84f)
                 .clip(RoundedCornerShape(24.dp))
                 .clickable(
-                    enabled = timer.phase == TimerPhase.IDLE ||
-                        timer.phase == TimerPhase.RUNNING ||
-                        timer.phase == TimerPhase.OVERTIME,
+                    enabled = clockInteractive,
+                    role = Role.Button,
+                    onClickLabel = clockActionLabel,
                     onClick = onTapClock,
                 )
-                .padding(horizontal = 24.dp, vertical = 16.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = clockAccessibilityText
+                }
+                .padding(horizontal = 16.dp, vertical = 14.dp)
                 .testTag("timer_clock_display"),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Crossfade(
                 targetState = hideClockDigits,
-                animationSpec = tween(durationMillis = 320),
+                animationSpec = tween(durationMillis = if (reduceMotion) 0 else 320),
                 label = "clock_visibility_fade",
             ) { hidden ->
                 if (hidden) {
@@ -994,48 +1272,43 @@ private fun TimerDialDisplay(
                         showTapHint = false
                     }
                     val hintAlpha by animateFloatAsState(
-                        targetValue = if (showTapHint) 0.55f else 0f,
-                        animationSpec = tween(durationMillis = 700),
+                        targetValue = if (showTapHint || highVis) (if (highVis) 0.9f else 0.7f) else 0f,
+                        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 700),
                         label = "hidden_clock_hint_alpha",
                     )
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(vertical = 14.dp),
+                        modifier = Modifier
+                            .padding(vertical = 14.dp)
+                            .clearAndSetSemantics {},
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
+                                .size(12.dp)
                                 .clip(CircleShape)
-                                .background(primaryColor.copy(alpha = 0.55f + breathScale * 2f)),
+                                .background(primaryColor.copy(alpha = 0.6f + breathScale * 2f)),
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
                             text = "Tap to show clock",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = hintAlpha),
+                            textAlign = TextAlign.Center,
                         )
                     }
                 } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        val displayText = when {
-                            timer.phase == TimerPhase.WARMUP -> {
-                                val secs = ((timer.warmupRemainingMillis + 999L) / 1000L).coerceAtLeast(0L)
-                                "00:%02d".format(secs)
-                            }
-                            timer.phase == TimerPhase.OVERTIME ->
-                                "+${formatElapsedMillis(timer.overtimeMillis)}"
-                            timer.phase == TimerPhase.IDLE && timer.isFreeSit -> "∞"
-                            timer.isFreeSit -> formatElapsedMillis(timer.elapsedMillis)
-                            else -> formatClockMillis(timer.remainingMillis)
-                        }
-
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    ) {
                         Text(
                             text = displayText,
-                            style = if (displayText.length >= 7) {
-                                TimerDigitsTextStyle.copy(fontSize = 46.sp)
-                            } else {
-                                TimerDigitsTextStyle
-                            },
+                            style = baseDigitStyle.copy(
+                                fontSize = fittedSp.sp,
+                                lineHeight = (fittedSp * 1.12f).sp,
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
                             color = when (timer.phase) {
                                 TimerPhase.WARMUP -> MaterialTheme.colorScheme.secondary
                                 TimerPhase.OVERTIME -> MaterialTheme.colorScheme.primary
@@ -1045,39 +1318,13 @@ private fun TimerDialDisplay(
 
                         Spacer(modifier = Modifier.height(6.dp))
 
-                        val subtitle = when (timer.phase) {
-                            TimerPhase.IDLE -> when {
-                                timer.isFreeSit && activePreset.warmupSec > 0 ->
-                                    "Free sit · ${activePreset.warmupSec}s prepare"
-                                timer.isFreeSit ->
-                                    "Free sit · tap to adjust"
-                                activePreset.warmupSec > 0 ->
-                                    "Tap to adjust · ${activePreset.warmupSec}s prepare"
-                                else ->
-                                    "Tap digits to adjust"
-                            }
-                            TimerPhase.WARMUP -> "Settle in"
-                            TimerPhase.RUNNING -> when {
-                                timer.isFreeSit && activePreset.ambientSoundEnum != AmbientSound.SILENCE ->
-                                    "${activePreset.ambientSoundEnum.displayName} · Free sit"
-                                timer.isFreeSit ->
-                                    "Free sit · tap to hide clock"
-                                activePreset.ambientSoundEnum != AmbientSound.SILENCE ->
-                                    activePreset.ambientSoundEnum.displayName
-                                else ->
-                                    "In stillness · tap to hide"
-                            }
-                            TimerPhase.OVERTIME ->
-                                "Overtime · ${formatSessionDurationReadable(timer.totalDurationSec)} complete"
-                            TimerPhase.PAUSED ->
-                                if (timer.pausedByInterruption) "Paused · Call or audio" else "Paused"
-                            TimerPhase.COMPLETED -> "Complete"
-                        }
-
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -1091,6 +1338,7 @@ private fun ActiveSessionControls(
     isPaused: Boolean,
     isFreeSit: Boolean,
     canStrikeBell: Boolean,
+    useLargeLabels: Boolean,
     onTogglePause: () -> Unit,
     onHoldStopComplete: () -> Unit,
     onShortTapStop: () -> Unit,
@@ -1119,95 +1367,179 @@ private fun ActiveSessionControls(
         }
     }
 
+    val stopCd = stringResource(
+        if (isFreeSit) R.string.cd_finish_free_sit else R.string.cd_stop_session
+    )
+    val stopActionLabel = stringResource(R.string.cd_stop_action_label)
+    val holdRingColor = if (isFreeSit) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.error
+    }
+    val borderColor = if (isFreeSit) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
+
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (useLargeLabels) 14.dp else 24.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Pause / Resume button
-            Surface(
-                onClick = onTogglePause,
-                shape = CircleShape,
-                color = if (isPaused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = if (isPaused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                border = if (isPaused) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .size(68.dp)
-                    .testTag("pause_resume_button"),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                        contentDescription = stringResource(
-                            if (isPaused) R.string.cd_resume_session else R.string.cd_pause_session
-                        ),
-                        modifier = Modifier.size(30.dp),
+            if (useLargeLabels) {
+                Surface(
+                    onClick = onTogglePause,
+                    shape = RoundedCornerShape(32.dp),
+                    color = if (isPaused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (isPaused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    border = if (isPaused) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 128.dp, minHeight = 62.dp)
+                        .testTag("pause_resume_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = null,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isPaused) "Resume" else "Pause",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    onClick = onTogglePause,
+                    shape = CircleShape,
+                    color = if (isPaused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (isPaused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    border = if (isPaused) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .size(68.dp)
+                        .testTag("pause_resume_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = stringResource(
+                                if (isPaused) R.string.cd_resume_session else R.string.cd_pause_session
+                            ),
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                }
+            }
+
+            // Accessible Stop / Finish button:
+            // - Supports TalkBack & Switch Access via Role.Button + onClick semantics
+            // - Supports 1-second press-and-hold for instant finish
+            // - Any shorter tap or interrupted press reliably opens the confirmation dialog (zero dead zone!)
+            val stopModifier = Modifier
+                .clip(if (useLargeLabels) RoundedCornerShape(32.dp) else CircleShape)
+                .background(MaterialTheme.colorScheme.surface)
+                .border(
+                    width = if (useLargeLabels) 1.5.dp else 1.dp,
+                    color = borderColor,
+                    shape = if (useLargeLabels) RoundedCornerShape(32.dp) else CircleShape,
+                )
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = stopCd
+                    onClick(label = stopActionLabel) {
+                        onShortTapStop()
+                        true
+                    }
+                }
+                .pointerInput(isFreeSit) {
+                    detectTapGestures(
+                        onPress = {
+                            isPressingStop = true
+                            val released = tryAwaitRelease()
+                            val wasComplete = holdProgress >= 0.99f
+                            isPressingStop = false
+                            if (released && !wasComplete) {
+                                onShortTapStop()
+                            }
+                        },
                     )
                 }
-            }
+                .testTag("stop_session_button")
 
-            // Hold-to-stop (timed) or Hold-to-finish (Free Sit) with radial progress ring
-            val stopCd = stringResource(
-                if (isFreeSit) R.string.cd_finish_free_sit else R.string.cd_stop_session
-            )
-            val holdRingColor = if (isFreeSit) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.error
-            }
-            val borderColor = if (isFreeSit) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.outline
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(68.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, borderColor, CircleShape)
-                    .semantics { contentDescription = stopCd }
-                    .pointerInput(isFreeSit) {
-                        detectTapGestures(
-                            onPress = {
-                                isPressingStop = true
-                                val released = tryAwaitRelease()
-                                val wasComplete = holdProgress >= 0.99f
-                                isPressingStop = false
-                                if (released && !wasComplete && holdProgress < 0.28f) {
-                                    onShortTapStop()
-                                }
-                            },
-                        )
+            if (useLargeLabels) {
+                Box(
+                    modifier = stopModifier.defaultMinSize(minWidth = 128.dp, minHeight = 62.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        if (holdProgress > 0.01f) {
+                            drawRect(
+                                color = holdRingColor.copy(alpha = 0.22f),
+                                size = Size(size.width * holdProgress, size.height),
+                            )
+                        }
                     }
-                    .testTag("stop_session_button"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    if (holdProgress > 0.01f) {
-                        val stroke = 3.5.dp.toPx()
-                        drawArc(
-                            color = holdRingColor,
-                            startAngle = -90f,
-                            sweepAngle = holdProgress * 360f,
-                            useCenter = false,
-                            topLeft = Offset(stroke, stroke),
-                            size = Size(size.width - stroke * 2, size.height - stroke * 2),
-                            style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isFreeSit) Icons.Rounded.Check else Icons.Rounded.Stop,
+                            contentDescription = null,
+                            tint = when {
+                                isPressingStop -> holdRingColor
+                                isFreeSit -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isFreeSit) "Finish" else "Stop",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (isFreeSit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
-                Icon(
-                    imageVector = if (isFreeSit) Icons.Rounded.Check else Icons.Rounded.Stop,
-                    contentDescription = null,
-                    tint = when {
-                        isPressingStop -> holdRingColor
-                        isFreeSit -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(26.dp),
-                )
+            } else {
+                Box(
+                    modifier = stopModifier.size(68.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        if (holdProgress > 0.01f) {
+                            val stroke = 3.5.dp.toPx()
+                            drawArc(
+                                color = holdRingColor,
+                                startAngle = -90f,
+                                sweepAngle = holdProgress * 360f,
+                                useCenter = false,
+                                topLeft = Offset(stroke, stroke),
+                                size = Size(size.width - stroke * 2, size.height - stroke * 2),
+                                style = Stroke(width = stroke, cap = StrokeCap.Round),
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = if (isFreeSit) Icons.Rounded.Check else Icons.Rounded.Stop,
+                        contentDescription = null,
+                        tint = when {
+                            isPressingStop -> holdRingColor
+                            isFreeSit -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
             }
 
             // Quiet manual mindfulness bell button during active Free Sit
@@ -1217,16 +1549,19 @@ private fun ActiveSessionControls(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    border = BorderStroke(
+                        if (useLargeLabels) 1.5.dp else 1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.8f),
+                    ),
                     modifier = Modifier
-                        .size(54.dp)
+                        .size(if (useLargeLabels) 62.dp else 54.dp)
                         .testTag("strike_bell_button"),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.NotificationsNone,
                             contentDescription = stringResource(R.string.cd_strike_bell),
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(if (useLargeLabels) 26.dp else 22.dp),
                         )
                     }
                 }
@@ -1238,56 +1573,77 @@ private fun ActiveSessionControls(
         Text(
             text = when {
                 isPressingStop -> "Keep holding to finish..."
-                isFreeSit -> "Hold check to finish · rings ending bell"
-                else -> "Hold stop to end early"
+                isFreeSit -> "Tap or hold to finish · rings ending bell"
+                else -> "Tap or hold stop to end early"
             },
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.outlineVariant,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
     }
 }
 
 @Composable
 private fun HomeContemplativeQuote(
+    quotes: List<ContemplativeQuote>,
     quoteIndex: Int,
+    reduceMotion: Boolean,
     onNextQuote: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val quote = PaliQuotes.all[quoteIndex % PaliQuotes.all.size]
+    if (quotes.isEmpty()) return
+    val highVis = LocalHighVisibilityMode.current
+    val fontScale = LocalDensity.current.fontScale
+    val cleanSansQuote = highVis || fontScale >= 1.3f
+    val quote = quotes[((quoteIndex % quotes.size) + quotes.size) % quotes.size]
     Column(
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 420.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onNextQuote)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Show next quote",
+                onClick = onNextQuote,
+            )
+            .semantics(mergeDescendants = true) {}
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("home_pali_quote"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Crossfade(
             targetState = quote,
-            animationSpec = tween(durationMillis = 420),
+            animationSpec = tween(durationMillis = if (reduceMotion) 0 else 420),
             label = "pali_quote_fade",
         ) { current ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = "“${current.text}”",
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontFamily = CormorantFontFamily,
-                        fontStyle = FontStyle.Italic,
-                        fontSize = 18.sp,
-                        lineHeight = 23.sp,
-                    ),
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.70f),
+                    style = if (cleanSansQuote) {
+                        MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 17.sp,
+                            lineHeight = 24.sp,
+                        )
+                    } else {
+                        MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = CormorantFontFamily,
+                            fontStyle = FontStyle.Italic,
+                            fontSize = 18.sp,
+                            lineHeight = 23.sp,
+                        )
+                    },
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = if (cleanSansQuote) 0.94f else 0.84f),
                     textAlign = TextAlign.Center,
-                    maxLines = 3,
+                    maxLines = if (cleanSansQuote) 6 else 4,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "— ${current.source}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -1352,6 +1708,7 @@ private fun CompletionOverlay(
                 style = MaterialTheme.typography.displayMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -1431,7 +1788,7 @@ private fun CompletionOverlay(
                 shape = RoundedCornerShape(28.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .defaultMinSize(minHeight = 52.dp)
                     .testTag("completion_done_button"),
             ) {
                 Text(
@@ -1480,6 +1837,7 @@ private fun QuickDurationPickerSheet(
             text = "Session Duration",
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { heading() },
         )
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -1583,6 +1941,8 @@ private fun QuickDurationPickerSheet(
                     }
                 }
             } else {
+                val dec5Cd = stringResource(R.string.cd_decrease_5_min)
+                val inc5Cd = stringResource(R.string.cd_increase_5_min)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1591,6 +1951,7 @@ private fun QuickDurationPickerSheet(
                         onClick = { selectedMinutes = (selectedMinutes - 5).coerceAtLeast(1) },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .semantics { contentDescription = dec5Cd }
                             .testTag("duration_minus_5_button"),
                     ) {
                         Text("-5", style = MaterialTheme.typography.labelLarge)
@@ -1603,16 +1964,22 @@ private fun QuickDurationPickerSheet(
                             .testTag("duration_minus_button"),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease minutes")
+                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease 1 minute")
                     }
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable {
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Type exact minutes",
+                            ) {
                                 typedMinutesDraft = selectedMinutes.toString()
                                 isTypingMinutes = true
+                            }
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "$selectedMinutes minutes. Tap to type exact minutes."
                             }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                             .testTag("duration_readout_tap_to_type"),
@@ -1625,7 +1992,7 @@ private fun QuickDurationPickerSheet(
                         Text(
                             text = "Tap to type",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
 
@@ -1637,12 +2004,13 @@ private fun QuickDurationPickerSheet(
                             .testTag("duration_plus_button"),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Increase minutes")
+                        Icon(Icons.Rounded.Add, contentDescription = "Increase 1 minute")
                     }
                     TextButton(
                         onClick = { selectedMinutes = (selectedMinutes + 5).coerceAtMost(180) },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .semantics { contentDescription = inc5Cd }
                             .testTag("duration_plus_5_button"),
                     ) {
                         Text("+5", style = MaterialTheme.typography.labelLarge)
@@ -1663,7 +2031,12 @@ private fun QuickDurationPickerSheet(
                     thumbColor = MaterialTheme.colorScheme.primary,
                     activeTrackColor = MaterialTheme.colorScheme.primary,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = "Session duration slider"
+                        stateDescription = "$selectedMinutes minutes"
+                    },
             )
         }
 
@@ -1677,7 +2050,7 @@ private fun QuickDurationPickerSheet(
             shape = RoundedCornerShape(26.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
+                .defaultMinSize(minHeight = 52.dp)
                 .testTag("confirm_duration_button"),
         ) {
             Text(if (isFreeSit) "Set Free Sit" else "Set $selectedMinutes Minutes")

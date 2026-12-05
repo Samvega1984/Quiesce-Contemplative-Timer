@@ -33,6 +33,7 @@ data class TimerSnapshot(
     val completedSessionId: Long? = null,
     val completedDurationSec: Int = 0,
     val completedStreak: Int = 0,
+    val bellPulseCount: Int = 0,
 ) {
     val isFreeSit: Boolean
         get() = totalDurationSec <= 0
@@ -90,6 +91,10 @@ object TimerStateHolder {
 
     fun update(transform: (TimerSnapshot) -> TimerSnapshot) {
         _state.update(transform)
+    }
+
+    fun recordBellPulse() {
+        _state.update { it.copy(bellPulseCount = it.bellPulseCount + 1) }
     }
 
     fun dismissCompletion(preset: MeditationPreset?) {

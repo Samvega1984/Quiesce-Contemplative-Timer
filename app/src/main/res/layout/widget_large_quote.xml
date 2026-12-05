@@ -41,12 +41,12 @@
             android:layout_marginStart="7dp"
             android:layout_marginEnd="7dp"
             android:text="·"
-            android:textColor="#5A5752"
+            android:textColor="#A8A49B"
             android:textSize="12sp" />
 
         <ImageView
-            android:layout_width="12dp"
-            android:layout_height="12dp"
+            android:layout_width="13dp"
+            android:layout_height="13dp"
             android:contentDescription="@string/cd_widget_longest_streak"
             android:src="@drawable/ic_widget_trophy" />
 
@@ -57,8 +57,8 @@
             android:layout_marginStart="3dp"
             android:maxLines="1"
             android:text="Best 0d"
-            android:textColor="#8D8981"
-            android:textSize="11sp" />
+            android:textColor="#B0ABA2"
+            android:textSize="12sp" />
 
         <TextView
             android:layout_width="0dp"
@@ -93,16 +93,16 @@
                 android:maxLines="1"
                 android:text="0/10m"
                 android:textColor="#F2EFE9"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <ImageView
             android:id="@+id/widget_next_quote_btn"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:layout_marginStart="6dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="2dp"
             android:contentDescription="@string/cd_widget_next_quote"
-            android:padding="4dp"
+            android:padding="12dp"
             android:src="@drawable/ic_widget_next_quote" />
     </LinearLayout>
 
@@ -132,8 +132,8 @@
             android:lineSpacingMultiplier="1.15"
             android:maxLines="3"
             android:text="“Mindfulness is helpful everywhere.”"
-            android:textColor="#EBE7E0"
-            android:textSize="13sp"
+            android:textColor="#F2EFE9"
+            android:textSize="14sp"
             android:textStyle="italic" />
 
         <TextView
@@ -144,7 +144,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="— Aggi Sutta · SN 46.53"
-            android:textColor="#D4A574"
-            android:textSize="10sp" />
+            android:textColor="#E0B688"
+            android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

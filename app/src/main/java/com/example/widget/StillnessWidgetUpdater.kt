@@ -13,7 +13,8 @@ import com.example.MainActivity
 import com.example.R
 import com.example.StillnessApplication
 import com.example.data.local.MeditationSession
-import com.example.data.quotes.PaliQuotes
+import com.example.data.quotes.ContemplativeQuotes
+import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.CalendarDay
 import com.example.data.stats.StreakCalculator
 import kotlinx.coroutines.CoroutineScope
@@ -87,6 +88,7 @@ object StillnessWidgetUpdater {
                 appWidgetId = id,
                 options = options,
                 snapshot = snapshot,
+                quoteTradition = prefs.quoteTradition,
                 defaultMode = WidgetDisplayMode.AUTO,
                 providerClass = StillnessCompactWidgetProvider::class.java,
             )
@@ -100,6 +102,7 @@ object StillnessWidgetUpdater {
                 appWidgetId = id,
                 options = options,
                 snapshot = snapshot,
+                quoteTradition = prefs.quoteTradition,
                 defaultMode = WidgetDisplayMode.QUOTE,
                 providerClass = StillnessQuoteWidgetProvider::class.java,
             )
@@ -125,6 +128,7 @@ object StillnessWidgetUpdater {
             appWidgetId = appWidgetId,
             options = options,
             snapshot = snapshot,
+            quoteTradition = prefs.quoteTradition,
             defaultMode = defaultMode,
             providerClass = providerClass,
         )
@@ -136,13 +140,18 @@ object StillnessWidgetUpdater {
         appWidgetId: Int,
         options: Bundle,
         snapshot: WidgetSnapshot,
+        quoteTradition: QuoteTradition,
         defaultMode: WidgetDisplayMode,
         providerClass: Class<*>,
     ): RemoteViews {
         val config = WidgetPrefsStore.load(context, appWidgetId, defaultMode)
         val compact1x1 = buildCompact1x1(context, snapshot, config)
         val mediumWide = buildMediumWide(context, snapshot, config)
-        val largeQuote = buildLargeQuote(context, appWidgetId, snapshot, config, providerClass)
+        val largeQuote = if (quoteTradition == QuoteTradition.NONE) {
+            mediumWide
+        } else {
+            buildLargeQuote(context, appWidgetId, snapshot, quoteTradition, config, providerClass)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             return when (config.displayMode) {
@@ -200,6 +209,7 @@ object StillnessWidgetUpdater {
         )
         views.setTextViewText(R.id.widget_current_streak, snapshot.currentStreak.toString())
         views.setTextViewText(R.id.widget_longest_streak, snapshot.longestStreak.toString())
+        views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot))
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
         return views
@@ -230,6 +240,7 @@ object StillnessWidgetUpdater {
             if (snapshot.dailyGoalMet) R.drawable.ic_widget_goal_met else R.drawable.ic_widget_goal_pending,
         )
         views.setTextViewText(R.id.widget_goal_label, formatGoalLabel(snapshot))
+        views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot))
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
         return views
@@ -239,6 +250,7 @@ object StillnessWidgetUpdater {
         context: Context,
         appWidgetId: Int,
         snapshot: WidgetSnapshot,
+        quoteTradition: QuoteTradition,
         config: WidgetInstanceConfig,
         providerClass: Class<*>,
     ): RemoteViews {
@@ -263,10 +275,20 @@ object StillnessWidgetUpdater {
         )
         views.setTextViewText(R.id.widget_goal_label, formatGoalLabel(snapshot))
 
-        val quoteIdx = (PaliQuotes.indexForDay() + config.quoteOffset) % PaliQuotes.all.size
-        val quote = PaliQuotes.all[if (quoteIdx < 0) quoteIdx + PaliQuotes.all.size else quoteIdx]
-        views.setTextViewText(R.id.widget_quote_text, "“${quote.text}”")
-        views.setTextViewText(R.id.widget_quote_source, "— ${quote.source}")
+        val quote = ContemplativeQuotes.quoteForDay(
+            tradition = quoteTradition,
+            offset = config.quoteOffset,
+        )
+        if (quote != null) {
+            views.setTextViewText(R.id.widget_quote_text, "“${quote.text}”")
+            views.setTextViewText(R.id.widget_quote_source, "— ${quote.source}")
+            views.setContentDescription(
+                R.id.widget_root,
+                "${buildWidgetAccessibilitySummary(snapshot)} Quote: ${quote.text}, from ${quote.source}.",
+            )
+        } else {
+            views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot))
+        }
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
 
@@ -283,6 +305,17 @@ object StillnessWidgetUpdater {
         views.setOnClickPendingIntent(R.id.widget_next_quote_btn, nextPending)
 
         return views
+    }
+
+    private fun buildWidgetAccessibilitySummary(snapshot: WidgetSnapshot): String {
+        val goalStatus = if (snapshot.dailyGoalMet) {
+            "Daily goal met."
+        } else if (snapshot.dailyGoalMinutes <= 1) {
+            "Not yet meditated today."
+        } else {
+            "${snapshot.todayMinutes} of ${snapshot.dailyGoalMinutes} daily minutes completed."
+        }
+        return "Stillness meditation widget. Current streak ${snapshot.currentStreak} days. Longest streak ${snapshot.longestStreak} days. $goalStatus"
     }
 
     private fun applySurface(views: RemoteViews, style: WidgetSurfaceStyle) {

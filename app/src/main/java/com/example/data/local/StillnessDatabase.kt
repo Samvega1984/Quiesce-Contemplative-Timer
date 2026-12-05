@@ -71,6 +71,7 @@ abstract class StillnessDatabase : RoomDatabase() {
                     StillnessDatabase::class.java,
                     "stillness.db",
                 )
+                    .setJournalMode(JournalMode.TRUNCATE)
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }

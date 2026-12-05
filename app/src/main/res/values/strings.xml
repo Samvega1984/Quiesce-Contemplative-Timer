@@ -27,14 +27,17 @@
     <string name="notif_channel_reminder_desc">Single daily reminder if you have not yet meditated today</string>
     <string name="default_reminder_message">Time to sit</string>
     <string name="widget_compact_label">Stillness · Streak (1×1)</string>
-    <string name="widget_compact_description">1×1 square showing current streak, longest streak, and daily goal status. Expands to show a Pali Canon quote when resized larger.</string>
+    <string name="widget_compact_description">1×1 square showing current streak, longest streak, and daily goal status. Expands to show a contemplative quote when resized larger.</string>
     <string name="widget_quote_label">Stillness · Quote &amp; Streak</string>
-    <string name="widget_quote_description">Shows your current streak, longest streak, daily goal progress, and a quiet Early Buddhist quote.</string>
+    <string name="widget_quote_description">Shows your current streak, longest streak, daily goal progress, and a quiet contemplative quote from your chosen tradition.</string>
     <string name="cd_widget_daily_goal">Daily meditation goal status</string>
     <string name="cd_widget_longest_streak">Longest meditation streak</string>
     <string name="cd_widget_next_quote">Show next quote</string>
     <string name="qs_tile_label">Stillness</string>
-    <string name="cd_quick_toggle_dnd">Toggle Do Not Disturb for this session</string>
-    <string name="cd_quick_toggle_overtime">Toggle Overtime keep sitting for this session</string>
-    <string name="cd_quick_toggle_awake">Toggle keep screen dimly awake for this session</string>
+    <string name="cd_quick_toggle_dnd">Do Not Disturb for this session</string>
+    <string name="cd_quick_toggle_overtime">Overtime keep sitting for this session</string>
+    <string name="cd_quick_toggle_awake">Keep screen dimly awake for this session</string>
+    <string name="cd_decrease_5_min">Decrease 5 minutes</string>
+    <string name="cd_increase_5_min">Increase 5 minutes</string>
+    <string name="cd_stop_action_label">Finish or end session</string>
 </resources>

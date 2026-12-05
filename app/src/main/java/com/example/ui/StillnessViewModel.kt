@@ -10,6 +10,7 @@ import com.example.data.local.MeditationSession
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
 import com.example.data.preferences.UserPreferences
+import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.CalendarDay
 import com.example.data.stats.MeditationStats
 import com.example.data.stats.StreakCalculator
@@ -37,7 +38,10 @@ data class StillnessUiState(
     val stats: MeditationStats = MeditationStats(),
     val preferences: UserPreferences = UserPreferences(),
     val timer: TimerSnapshot = TimerSnapshot(),
+    val today: CalendarDay = CalendarDay.today(),
+    val dailyGoalMet: Boolean = false,
     val hasDndPermission: Boolean = false,
+    val isPreferencesLoaded: Boolean = false,
     val statusMessage: String? = null,
     val canUndoDelete: Boolean = false,
 )
@@ -53,6 +57,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     private val backupManager = app.backupManager
 
     private val dndPermissionState = MutableStateFlow(dndManager.hasDndPermission())
+    private val currentDayState = MutableStateFlow(CalendarDay.today())
     private val statusMessage = MutableStateFlow<String?>(null)
     private val lastDeletedSession = MutableStateFlow<MeditationSession?>(null)
 
@@ -66,17 +71,25 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val statusFlow = combine(
         dndPermissionState,
+        currentDayState,
         statusMessage,
         lastDeletedSession,
-    ) { hasDnd, message, deleted ->
-        Triple(hasDnd, message, deleted != null)
+    ) { hasDnd, today, message, deleted ->
+        StatusTuple(hasDnd = hasDnd, today = today, message = message, canUndo = deleted != null)
     }
+
+    private data class StatusTuple(
+        val hasDnd: Boolean,
+        val today: CalendarDay,
+        val message: String?,
+        val canUndo: Boolean,
+    )
 
     val uiState: StateFlow<StillnessUiState> = combine(
         coreDataFlow,
         TimerStateHolder.state,
         statusFlow,
-    ) { (presets, sessions, prefs), timer, (hasDnd, message, canUndo) ->
+    ) { (presets, sessions, prefs), timer, status ->
         val activePreset = presets.firstOrNull { it.id == prefs.activePresetId }
             ?: presets.firstOrNull()
             ?: MeditationPreset(id = 1L, name = "Morning Sit", durationSec = 20 * 60)
@@ -96,16 +109,26 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
+        val stats = StreakCalculator.compute(sessions, today = status.today)
+        val widgetSnap = StillnessWidgetUpdater.computeSnapshot(
+            sessions = sessions,
+            dailyGoalMinutes = prefs.dailyGoalMinutes,
+            today = status.today,
+        )
+
         StillnessUiState(
             presets = presets,
             activePreset = activePreset,
             sessions = sessions,
-            stats = StreakCalculator.compute(sessions),
+            stats = stats,
             preferences = prefs,
             timer = timer,
-            hasDndPermission = hasDnd,
-            statusMessage = message,
-            canUndoDelete = canUndo,
+            today = status.today,
+            dailyGoalMet = widgetSnap.dailyGoalMet,
+            hasDndPermission = status.hasDnd,
+            isPreferencesLoaded = true,
+            statusMessage = status.message,
+            canUndoDelete = status.canUndo,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -121,6 +144,14 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshDndPermission() {
         dndPermissionState.value = dndManager.hasDndPermission()
+    }
+
+    fun refreshCurrentDay() {
+        val now = CalendarDay.today()
+        if (currentDayState.value != now) {
+            currentDayState.value = now
+            StillnessWidgetUpdater.updateAllAsync(app)
+        }
     }
 
     fun clearStatusMessage() {
@@ -363,6 +394,61 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     fun setShowDailyQuote(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setShowDailyQuote(enabled)
+            StillnessWidgetUpdater.updateAllAsync(app)
+        }
+    }
+
+    fun setQuoteTradition(tradition: QuoteTradition) {
+        viewModelScope.launch {
+            prefsRepo.setQuoteTradition(tradition)
+            StillnessWidgetUpdater.updateAllAsync(app)
+        }
+    }
+
+    fun completeOnboarding(
+        tradition: QuoteTradition,
+        durationSec: Int,
+        highVisibilityMode: Boolean,
+        keepScreenAwake: Boolean,
+    ) {
+        viewModelScope.launch {
+            repository.ensureDefaultPresets()
+            prefsRepo.applyInitialSetup(
+                quoteTradition = tradition,
+                highVisibilityMode = highVisibilityMode,
+                keepScreenAwake = keepScreenAwake,
+            )
+            val allPresets = repository.getAllPresetsOnce()
+            if (durationSec <= 0) {
+                val freeSit = allPresets.firstOrNull { it.isFreeSit }
+                if (freeSit != null) {
+                    prefsRepo.setActivePresetId(freeSit.id)
+                    TimerStateHolder.syncIdlePreset(freeSit)
+                }
+            } else {
+                val clamped = durationSec.coerceIn(60, 180 * 60)
+                val target = allPresets.firstOrNull { !it.isFreeSit } ?: allPresets.firstOrNull()
+                if (target != null) {
+                    val updated = target.copy(durationSec = clamped)
+                    repository.savePreset(updated)
+                    prefsRepo.setActivePresetId(updated.id)
+                    TimerStateHolder.syncIdlePreset(updated)
+                }
+            }
+            StillnessTileService.requestRefresh(app)
+            StillnessWidgetUpdater.updateAllAsync(app)
+        }
+    }
+
+    fun skipOnboarding() {
+        viewModelScope.launch {
+            prefsRepo.setOnboardingCompleted(true)
+        }
+    }
+
+    fun replayOnboarding() {
+        viewModelScope.launch {
+            prefsRepo.setOnboardingCompleted(false)
         }
     }
 
@@ -375,6 +461,18 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     fun setPureBlackBackground(pureBlack: Boolean) {
         viewModelScope.launch {
             prefsRepo.setPureBlackBackground(pureBlack)
+        }
+    }
+
+    fun setHighVisibilityMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setHighVisibilityMode(enabled)
+        }
+    }
+
+    fun setVisualBellCue(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setVisualBellCue(enabled)
         }
     }
 

@@ -22,6 +22,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +34,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -41,6 +49,7 @@ import com.example.service.TimerPhase
 import com.example.ui.ScreenBrightnessHelper
 import com.example.ui.StillnessViewModel
 import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TimerScreen
 import com.example.ui.theme.StillnessTheme
@@ -64,9 +73,22 @@ class MainActivity : ComponentActivity() {
             val viewModel: StillnessViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val signal by quickStartSignal
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        viewModel.refreshCurrentDay()
+                        viewModel.refreshDndPermission()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
 
             LaunchedEffect(signal) {
                 if (signal > 0) {
+                    viewModel.skipOnboarding()
                     viewModel.quickStartFromTile()
                 }
             }
@@ -173,8 +195,34 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            StillnessTheme(pureBlackBackground = uiState.preferences.pureBlackBackground) {
-                StillnessAppNav(viewModel = viewModel, uiState = uiState)
+            StillnessTheme(
+                pureBlackBackground = uiState.preferences.pureBlackBackground,
+                highVisibilityMode = uiState.preferences.highVisibilityMode,
+            ) {
+                when {
+                    !uiState.isPreferencesLoaded -> {
+                        // Brief blank OLED canvas while DataStore loads so returning users never see a setup flash
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background),
+                        )
+                    }
+                    !uiState.preferences.hasCompletedOnboarding && !uiState.timer.isActiveSession -> {
+                        OnboardingScreen(
+                            initialTradition = uiState.preferences.quoteTradition,
+                            initialDurationSec = uiState.activePreset.durationSec,
+                            initialHighVisibility = uiState.preferences.highVisibilityMode,
+                            initialKeepScreenAwake = uiState.preferences.keepScreenAwake,
+                            pureBlackBackground = uiState.preferences.pureBlackBackground,
+                            onComplete = viewModel::completeOnboarding,
+                            onSkip = viewModel::skipOnboarding,
+                        )
+                    }
+                    else -> {
+                        StillnessAppNav(viewModel = viewModel, uiState = uiState)
+                    }
+                }
             }
         }
     }
@@ -273,9 +321,11 @@ private fun StillnessAppNav(
                 onSetOvertimeEnabled = viewModel::setOvertimeEnabled,
                 onSetKeepScreenAwake = viewModel::setKeepScreenAwake,
                 onSetAodTimerEnabled = viewModel::setAodTimerEnabled,
-                onSetShowDailyQuote = viewModel::setShowDailyQuote,
+                onSetQuoteTradition = viewModel::setQuoteTradition,
                 onSetVibrationFallback = viewModel::setVibrationFallback,
                 onSetPureBlackBackground = viewModel::setPureBlackBackground,
+                onSetHighVisibilityMode = viewModel::setHighVisibilityMode,
+                onSetVisualBellCue = viewModel::setVisualBellCue,
                 onSetDailyGoalMinutes = viewModel::setDailyGoalMinutes,
                 onSetReminderEnabled = viewModel::setReminderEnabled,
                 onSetReminderTime = viewModel::setReminderTime,
@@ -283,6 +333,7 @@ private fun StillnessAppNav(
                 onExportJson = viewModel::exportJson,
                 onExportCsv = viewModel::exportCsv,
                 onImportBackup = viewModel::importBackup,
+                onReplayOnboarding = viewModel::replayOnboarding,
                 onClearStatusMessage = viewModel::clearStatusMessage,
             )
         }

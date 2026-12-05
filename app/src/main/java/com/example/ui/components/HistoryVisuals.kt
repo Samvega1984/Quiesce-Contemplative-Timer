@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -37,6 +38,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -76,6 +84,7 @@ fun MinimalDailyBarChart(
                         text = "DAILY MINUTES",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -130,10 +139,22 @@ fun MinimalDailyBarChart(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
 
+                val activeDaysCount = points.count { it.minutes > 0f }
+                val peakPoint = points.maxByOrNull { it.minutes }
+                val chartAccessibilitySummary = buildString {
+                    append("Daily meditation bar chart for the last $rangeDays days. ")
+                    append("Total $totalWindowMinutes minutes across $activeDaysCount active days. ")
+                    if (peakPoint != null && peakPoint.minutes > 0f) {
+                        val d = peakPoint.day
+                        append("Peak day: ${peakPoint.minutes.toInt()} minutes on ${monthFullName(d.month)} ${d.dayOfMonth}.")
+                    }
+                }
+
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(126.dp),
+                        .height(126.dp)
+                        .semantics { contentDescription = chartAccessibilitySummary },
                 ) {
                     val count = points.size.coerceAtLeast(1)
                     val bottomY = size.height - 4.dp.toPx()
@@ -263,6 +284,7 @@ fun HabitCalendarGrid(
                         fontSize = MaterialTheme.typography.titleLarge.fontSize,
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
                 )
 
                 IconButton(
@@ -281,13 +303,17 @@ fun HabitCalendarGrid(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Weekday header
-            Row(modifier = Modifier.fillMaxWidth()) {
+            // Weekday header (visual reference; each day cell announces its full month & date)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clearAndSetSemantics {},
+            ) {
                 listOf("S", "M", "T", "W", "T", "F", "S").forEach { wd ->
                     Text(
                         text = wd,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outlineVariant,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
@@ -312,17 +338,25 @@ fun HabitCalendarGrid(
                             val isCompleted = completedDays.contains(cellDay)
                             val isSelected = selectedDay == cellDay
                             val isToday = today == cellDay
+                            val hasNote = daysWithNotes.contains(cellDay)
+
+                            val dayAccessibilityLabel = buildString {
+                                append("${monthFullName(displayMonth)} $dayNum, $displayYear")
+                                if (isToday) append(", Today")
+                                if (isCompleted) append(", Completed meditation")
+                                if (hasNote) append(", Has reflection note")
+                            }
 
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .aspectRatio(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .padding(2.dp)
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(
                                         when {
                                             isCompleted -> MaterialTheme.colorScheme.primary.copy(
-                                                alpha = if (isSelected) 1f else 0.85f
+                                                alpha = if (isSelected) 1f else 0.88f
                                             )
                                             isSelected -> MaterialTheme.colorScheme.surfaceVariant
                                             else -> androidx.compose.ui.graphics.Color.Transparent
@@ -333,27 +367,38 @@ fun HabitCalendarGrid(
                                             Modifier.border(
                                                 width = 1.5.dp,
                                                 color = MaterialTheme.colorScheme.onBackground,
-                                                shape = CircleShape,
+                                                shape = RoundedCornerShape(12.dp),
                                             )
                                         } else if (isToday && !isCompleted) {
                                             Modifier.border(
                                                 width = 1.dp,
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                                shape = RoundedCornerShape(12.dp),
                                             )
                                         } else {
                                             Modifier
                                         }
                                     )
-                                    .clickable { onSelectDay(cellDay) }
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Select date",
+                                    ) { onSelectDay(cellDay) }
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = dayAccessibilityLabel
+                                        this.selected = isSelected
+                                    }
                                     .testTag("calendar_day_${cellDay.year}_${cellDay.month}_${cellDay.dayOfMonth}"),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                val hasNote = daysWithNotes.contains(cellDay)
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                ) {
                                     Text(
                                         text = "$dayNum",
                                         style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         color = when {
                                             isCompleted -> MaterialTheme.colorScheme.onPrimary
                                             isToday -> MaterialTheme.colorScheme.primary
@@ -361,14 +406,14 @@ fun HabitCalendarGrid(
                                         },
                                     )
                                     if (hasNote) {
-                                        Spacer(modifier = Modifier.height(1.dp))
+                                        Spacer(modifier = Modifier.height(2.dp))
                                         Box(
                                             modifier = Modifier
-                                                .size(3.5.dp)
+                                                .size(4.dp)
                                                 .clip(CircleShape)
                                                 .background(
                                                     if (isCompleted) {
-                                                        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                                                        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
                                                     } else {
                                                         MaterialTheme.colorScheme.primary
                                                     }
@@ -378,7 +423,7 @@ fun HabitCalendarGrid(
                                 }
                             }
                         } else {
-                            Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                            Spacer(modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp))
                         }
                     }
                 }
