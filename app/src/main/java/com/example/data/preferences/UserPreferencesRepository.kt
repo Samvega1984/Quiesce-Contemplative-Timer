@@ -1,0 +1,146 @@
+package com.example.data.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.stillnessDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "stillness_preferences"
+)
+
+data class UserPreferences(
+    val activePresetId: Long = 1L,
+    val bellVolume: Float = 0.85f,
+    val ambientVolume: Float = 0.45f,
+    val autoDndEnabled: Boolean = false,
+    val pauseOnInterruption: Boolean = true,
+    val overtimeEnabled: Boolean = false,
+    val keepScreenAwake: Boolean = true,
+    val aodTimerEnabled: Boolean = true,
+    val showDailyQuote: Boolean = true,
+    val vibrationFallback: Boolean = true,
+    val pureBlackBackground: Boolean = true,
+    val dailyGoalMinutes: Int = 10,
+    val reminderEnabled: Boolean = false,
+    val reminderHour: Int = 8,
+    val reminderMinute: Int = 0,
+    val reminderMessage: String = "Time to sit",
+)
+
+class UserPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val ACTIVE_PRESET_ID = longPreferencesKey("active_preset_id")
+        val BELL_VOLUME = floatPreferencesKey("bell_volume")
+        val AMBIENT_VOLUME = floatPreferencesKey("ambient_volume")
+        val AUTO_DND_ENABLED = booleanPreferencesKey("auto_dnd_enabled")
+        val PAUSE_ON_INTERRUPTION = booleanPreferencesKey("pause_on_interruption")
+        val OVERTIME_ENABLED = booleanPreferencesKey("overtime_enabled")
+        val KEEP_SCREEN_AWAKE = booleanPreferencesKey("keep_screen_awake")
+        val AOD_TIMER_ENABLED = booleanPreferencesKey("aod_timer_enabled")
+        val SHOW_DAILY_QUOTE = booleanPreferencesKey("show_daily_quote")
+        val VIBRATION_FALLBACK = booleanPreferencesKey("vibration_fallback")
+        val PURE_BLACK_BACKGROUND = booleanPreferencesKey("pure_black_background")
+        val DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
+        val REMINDER_ENABLED = booleanPreferencesKey("reminder_enabled")
+        val REMINDER_HOUR = intPreferencesKey("reminder_hour")
+        val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
+        val REMINDER_MESSAGE = stringPreferencesKey("reminder_message")
+    }
+
+    val preferencesFlow: Flow<UserPreferences> = context.stillnessDataStore.data.map { prefs ->
+        UserPreferences(
+            activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: 1L,
+            bellVolume = (prefs[Keys.BELL_VOLUME] ?: 0.85f).coerceIn(0f, 1f),
+            ambientVolume = (prefs[Keys.AMBIENT_VOLUME] ?: 0.45f).coerceIn(0f, 1f),
+            autoDndEnabled = prefs[Keys.AUTO_DND_ENABLED] ?: false,
+            pauseOnInterruption = prefs[Keys.PAUSE_ON_INTERRUPTION] ?: true,
+            overtimeEnabled = prefs[Keys.OVERTIME_ENABLED] ?: false,
+            keepScreenAwake = prefs[Keys.KEEP_SCREEN_AWAKE] ?: true,
+            aodTimerEnabled = prefs[Keys.AOD_TIMER_ENABLED] ?: true,
+            showDailyQuote = prefs[Keys.SHOW_DAILY_QUOTE] ?: true,
+            vibrationFallback = prefs[Keys.VIBRATION_FALLBACK] ?: true,
+            pureBlackBackground = prefs[Keys.PURE_BLACK_BACKGROUND] ?: true,
+            dailyGoalMinutes = (prefs[Keys.DAILY_GOAL_MINUTES] ?: 10).coerceIn(1, 180),
+            reminderEnabled = prefs[Keys.REMINDER_ENABLED] ?: false,
+            reminderHour = prefs[Keys.REMINDER_HOUR] ?: 8,
+            reminderMinute = prefs[Keys.REMINDER_MINUTE] ?: 0,
+            reminderMessage = prefs[Keys.REMINDER_MESSAGE] ?: "Time to sit",
+        )
+    }
+
+    suspend fun getPreferencesOnce(): UserPreferences = preferencesFlow.first()
+
+    suspend fun setActivePresetId(id: Long) {
+        context.stillnessDataStore.edit { it[Keys.ACTIVE_PRESET_ID] = id }
+    }
+
+    suspend fun setBellVolume(volume: Float) {
+        context.stillnessDataStore.edit { it[Keys.BELL_VOLUME] = volume.coerceIn(0f, 1f) }
+    }
+
+    suspend fun setAmbientVolume(volume: Float) {
+        context.stillnessDataStore.edit { it[Keys.AMBIENT_VOLUME] = volume.coerceIn(0f, 1f) }
+    }
+
+    suspend fun setAutoDndEnabled(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.AUTO_DND_ENABLED] = enabled }
+    }
+
+    suspend fun setPauseOnInterruption(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.PAUSE_ON_INTERRUPTION] = enabled }
+    }
+
+    suspend fun setOvertimeEnabled(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.OVERTIME_ENABLED] = enabled }
+    }
+
+    suspend fun setKeepScreenAwake(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.KEEP_SCREEN_AWAKE] = enabled }
+    }
+
+    suspend fun setAodTimerEnabled(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.AOD_TIMER_ENABLED] = enabled }
+    }
+
+    suspend fun setShowDailyQuote(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.SHOW_DAILY_QUOTE] = enabled }
+    }
+
+    suspend fun setVibrationFallback(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.VIBRATION_FALLBACK] = enabled }
+    }
+
+    suspend fun setPureBlackBackground(pureBlack: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.PURE_BLACK_BACKGROUND] = pureBlack }
+    }
+
+    suspend fun setDailyGoalMinutes(minutes: Int) {
+        context.stillnessDataStore.edit { it[Keys.DAILY_GOAL_MINUTES] = minutes.coerceIn(1, 180) }
+    }
+
+    suspend fun setReminderEnabled(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.REMINDER_ENABLED] = enabled }
+    }
+
+    suspend fun setReminderTime(hour: Int, minute: Int) {
+        context.stillnessDataStore.edit {
+            it[Keys.REMINDER_HOUR] = hour.coerceIn(0, 23)
+            it[Keys.REMINDER_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setReminderMessage(message: String) {
+        context.stillnessDataStore.edit { it[Keys.REMINDER_MESSAGE] = message }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Stillness",
+  "description": "A minimalist, OLED-first meditation timer and local habit tracker with customizable chimes, ambient soundscapes, and streak tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

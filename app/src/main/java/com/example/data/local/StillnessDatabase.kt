@@ -1,0 +1,135 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.data.model.AmbientSound
+import com.example.data.model.BellSound
+import com.example.data.model.IntervalMode
+
+@Database(
+    entities = [MeditationSession::class, MeditationPreset::class],
+    version = 3,
+    exportSchema = false,
+)
+abstract class StillnessDatabase : RoomDatabase() {
+    abstract fun sessionDao(): SessionDao
+    abstract fun presetDao(): PresetDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: StillnessDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE presets ADD COLUMN start_bell_strikes INTEGER NOT NULL DEFAULT 1"
+                )
+                val cursor = db.query("SELECT COUNT(*) FROM presets WHERE duration_sec <= 0")
+                val hasFreeSit = cursor.use { c -> c.moveToFirst() && c.getInt(0) > 0 }
+                if (!hasFreeSit) {
+                    db.execSQL(
+                        """
+                        INSERT INTO presets (
+                            name, duration_sec, warmup_sec, start_bell, start_bell_strikes,
+                            interval_mode, interval_sec, interval_bell, end_bell, end_bell_strikes, ambient_sound
+                        ) VALUES (
+                            'Free Sit', 0, 10, '${BellSound.TIBETAN_BOWL.id}', 1,
+                            '${IntervalMode.OFF.id}', 600, '${BellSound.CHIME.id}',
+                            '${BellSound.ZEN_GONG.id}', 3, '${AmbientSound.SILENCE.id}'
+                        )
+                        """.trimIndent()
+                    )
+                }
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE presets ADD COLUMN bell_strike_interval_sec INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE presets ADD COLUMN auto_dnd INTEGER DEFAULT NULL"
+                )
+                db.execSQL(
+                    "ALTER TABLE presets ADD COLUMN overtime_enabled INTEGER DEFAULT NULL"
+                )
+                db.execSQL(
+                    "ALTER TABLE presets ADD COLUMN keep_screen_awake INTEGER DEFAULT NULL"
+                )
+            }
+        }
+
+        fun getInstance(context: Context): StillnessDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    StillnessDatabase::class.java,
+                    "stillness.db",
+                )
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .build()
+                    .also { INSTANCE = it }
+            }
+        }
+
+        val DEFAULT_PRESETS = listOf(
+            MeditationPreset(
+                name = "Morning Sit",
+                durationSec = 20 * 60,
+                warmupSec = 10,
+                startBell = BellSound.TIBETAN_BOWL.id,
+                startBellStrikes = 1,
+                intervalMode = IntervalMode.HALFWAY.id,
+                intervalSec = 5 * 60,
+                intervalBell = BellSound.CHIME.id,
+                endBell = BellSound.ZEN_GONG.id,
+                endBellStrikes = 3,
+                ambientSound = AmbientSound.SILENCE.id,
+            ),
+            MeditationPreset(
+                name = "Free Sit",
+                durationSec = 0,
+                warmupSec = 10,
+                startBell = BellSound.TIBETAN_BOWL.id,
+                startBellStrikes = 1,
+                intervalMode = IntervalMode.OFF.id,
+                intervalSec = 10 * 60,
+                intervalBell = BellSound.CHIME.id,
+                endBell = BellSound.ZEN_GONG.id,
+                endBellStrikes = 3,
+                ambientSound = AmbientSound.SILENCE.id,
+            ),
+            MeditationPreset(
+                name = "Quick Reset",
+                durationSec = 5 * 60,
+                warmupSec = 5,
+                startBell = BellSound.TINGSHA.id,
+                startBellStrikes = 1,
+                intervalMode = IntervalMode.OFF.id,
+                intervalSec = 5 * 60,
+                intervalBell = BellSound.WOODBLOCK.id,
+                endBell = BellSound.TINGSHA.id,
+                endBellStrikes = 1,
+                ambientSound = AmbientSound.SILENCE.id,
+            ),
+            MeditationPreset(
+                name = "Deep Session",
+                durationSec = 45 * 60,
+                warmupSec = 15,
+                startBell = BellSound.TIBETAN_BOWL.id,
+                startBellStrikes = 1,
+                intervalMode = IntervalMode.FIXED.id,
+                intervalSec = 15 * 60,
+                intervalBell = BellSound.WOODBLOCK.id,
+                endBell = BellSound.ZEN_GONG.id,
+                endBellStrikes = 3,
+                ambientSound = AmbientSound.RAIN.id,
+            ),
+        )
+    }
+}

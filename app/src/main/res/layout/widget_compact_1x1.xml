@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_pure_black"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingLeft="8dp"
+    android:paddingTop="7dp"
+    android:paddingRight="8dp"
+    android:paddingBottom="7dp">
+
+    <!-- Top indicators: active flame (left) + daily goal met status (right) -->
+    <RelativeLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <ImageView
+            android:id="@+id/widget_flame_icon"
+            android:layout_width="13dp"
+            android:layout_height="13dp"
+            android:layout_alignParentStart="true"
+            android:layout_centerVertical="true"
+            android:contentDescription="@string/cd_streak_icon"
+            android:src="@drawable/ic_widget_flame" />
+
+        <ImageView
+            android:id="@+id/widget_goal_icon"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
+            android:layout_alignParentEnd="true"
+            android:layout_centerVertical="true"
+            android:contentDescription="@string/cd_widget_daily_goal"
+            android:src="@drawable/ic_widget_goal_pending" />
+    </RelativeLayout>
+
+    <!-- Center: Current streak count -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_current_streak"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-light"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="0"
+            android:textColor="#F2EFE9"
+            android:textSize="22sp" />
+    </LinearLayout>
+
+    <!-- Bottom: Longest streak record -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:contentDescription="@string/cd_widget_longest_streak"
+            android:src="@drawable/ic_widget_trophy" />
+
+        <TextView
+            android:id="@+id/widget_longest_streak"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="3dp"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="0"
+            android:textColor="#8D8981"
+            android:textSize="10sp" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,1000 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.local.MeditationSession
+import com.example.data.stats.CalendarDay
+import com.example.data.stats.StreakCalculator
+import com.example.ui.StillnessUiState
+import com.example.ui.components.HabitCalendarGrid
+import com.example.ui.components.MinimalDailyBarChart
+import com.example.ui.components.monthShortName
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class HistoryListFilter { DAY, RECENT, NOTES }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HistoryScreen(
+    uiState: StillnessUiState,
+    onNavigateBack: () -> Unit,
+    onLogManualSession: (CalendarDay, Int, String, String) -> Unit,
+    onUpdateSession: (MeditationSession, Int, String, String) -> Unit,
+    onDeleteSession: (Long) -> Unit,
+    onUndoDeleteSession: () -> Unit,
+    onClearStatusMessage: () -> Unit,
+) {
+    val today = remember { CalendarDay.today() }
+    var displayYear by remember { mutableIntStateOf(today.year) }
+    var displayMonth by remember { mutableIntStateOf(today.month) }
+    var selectedDay by remember { mutableStateOf(today) }
+    var listFilter by remember { mutableStateOf(HistoryListFilter.DAY) }
+    var chartRangeDays by remember { mutableIntStateOf(7) }
+    var showManualEntrySheet by remember { mutableStateOf(false) }
+    var activeDetailSessionId by remember { mutableStateOf<Long?>(null) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage
+        if (msg != null) {
+            val result = if (msg == "Session deleted" && uiState.canUndoDelete) {
+                snackbarHostState.showSnackbar(
+                    message = msg,
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short,
+                )
+            } else {
+                snackbarHostState.showSnackbar(msg)
+            }
+            onClearStatusMessage()
+            if (result == SnackbarResult.ActionPerformed) {
+                onUndoDeleteSession()
+            }
+        }
+    }
+
+    val stats = uiState.stats
+    val barPoints = remember(stats, chartRangeDays, today) {
+        StreakCalculator.buildDailySeries(stats, chartRangeDays, today)
+    }
+    val daysWithNotes = remember(stats.sessionsByDay) {
+        stats.sessionsByDay
+            .filterValues { list -> list.any { it.notes.isNotBlank() } }
+            .keys
+    }
+    val notedSessions = remember(uiState.sessions) {
+        uiState.sessions
+            .filter { it.notes.isNotBlank() }
+            .sortedByDescending { it.startTimestamp }
+    }
+    val recentSessions = remember(uiState.sessions) {
+        uiState.sessions
+            .sortedByDescending { it.startTimestamp }
+            .take(20)
+    }
+    val selectedDaySessions = stats.sessionsByDay[selectedDay].orEmpty()
+    val displayedSessions = when (listFilter) {
+        HistoryListFilter.DAY -> selectedDaySessions
+        HistoryListFilter.RECENT -> recentSessions
+        HistoryListFilter.NOTES -> notedSessions
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = "History & Practice",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("history_back_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                ),
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { showManualEntrySheet = true },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = CircleShape,
+                modifier = Modifier.testTag("manual_entry_fab"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = stringResource(R.string.cd_manual_entry),
+                )
+            }
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 600.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                // Core metrics 2x2 grid
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            MetricTile(
+                                icon = Icons.Rounded.LocalFireDepartment,
+                                label = "CURRENT STREAK",
+                                value = "${stats.currentStreak}",
+                                unit = if (stats.currentStreak == 1) "day" else "days",
+                                highlight = stats.currentStreak > 0,
+                                modifier = Modifier.weight(1f),
+                            )
+                            MetricTile(
+                                icon = Icons.Rounded.EmojiEvents,
+                                label = "LONGEST STREAK",
+                                value = "${stats.longestStreak}",
+                                unit = if (stats.longestStreak == 1) "day" else "days",
+                                highlight = false,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            MetricTile(
+                                icon = Icons.Rounded.SelfImprovement,
+                                label = "TOTAL TIME",
+                                value = formatHoursMinutes(stats.totalSeconds),
+                                unit = "${stats.totalSessions} sessions",
+                                highlight = false,
+                                modifier = Modifier.weight(1f),
+                            )
+                            MetricTile(
+                                icon = Icons.Rounded.Schedule,
+                                label = "AVG SESSION",
+                                value = "${(stats.averageSessionSeconds / 60)}",
+                                unit = "min avg",
+                                highlight = false,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
+                // 7-day / 30-day minimal bar chart
+                item {
+                    MinimalDailyBarChart(
+                        points = barPoints,
+                        rangeDays = chartRangeDays,
+                        onSelectRange = { chartRangeDays = it },
+                    )
+                }
+
+                // Monthly habit calendar (with subtle dots on dates that have reflection notes)
+                item {
+                    HabitCalendarGrid(
+                        displayYear = displayYear,
+                        displayMonth = displayMonth,
+                        selectedDay = selectedDay,
+                        completedDays = stats.sessionsByDay.keys,
+                        daysWithNotes = daysWithNotes,
+                        today = today,
+                        onSelectDay = {
+                            selectedDay = it
+                            listFilter = HistoryListFilter.DAY
+                        },
+                        onPrevMonth = {
+                            if (displayMonth == 1) {
+                                displayMonth = 12
+                                displayYear--
+                            } else {
+                                displayMonth--
+                            }
+                        },
+                        onNextMonth = {
+                            if (displayMonth == 12) {
+                                displayMonth = 1
+                                displayYear++
+                            } else {
+                                displayMonth++
+                            }
+                        },
+                    )
+                }
+
+                // Filter chips: Selected Day | Recent | Notes
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = listFilter == HistoryListFilter.DAY,
+                            onClick = { listFilter = HistoryListFilter.DAY },
+                            label = {
+                                Text(
+                                    if (selectedDay == today) "Today"
+                                    else "${monthShortName(selectedDay.month)} ${selectedDay.dayOfMonth}"
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier.testTag("history_filter_day"),
+                        )
+                        FilterChip(
+                            selected = listFilter == HistoryListFilter.RECENT,
+                            onClick = { listFilter = HistoryListFilter.RECENT },
+                            label = { Text("Recent") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier.testTag("history_filter_recent"),
+                        )
+                        FilterChip(
+                            selected = listFilter == HistoryListFilter.NOTES,
+                            onClick = { listFilter = HistoryListFilter.NOTES },
+                            label = {
+                                Text(
+                                    if (notedSessions.isNotEmpty()) "Notes (${notedSessions.size})"
+                                    else "Notes"
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier.testTag("history_filter_notes"),
+                        )
+                    }
+                }
+
+                // Section header
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        val sectionTitle = when (listFilter) {
+                            HistoryListFilter.DAY -> if (selectedDay == today) {
+                                "Today · ${monthShortName(selectedDay.month)} ${selectedDay.dayOfMonth}"
+                            } else {
+                                "${monthShortName(selectedDay.month)} ${selectedDay.dayOfMonth}, ${selectedDay.year}"
+                            }
+                            HistoryListFilter.RECENT -> "Recent Sessions"
+                            HistoryListFilter.NOTES -> "Practice Reflections"
+                        }
+                        Text(
+                            text = sectionTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        TextButton(
+                            onClick = { showManualEntrySheet = true },
+                            modifier = Modifier.testTag("log_selected_day_button"),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Log sit")
+                        }
+                    }
+                }
+
+                if (displayedSessions.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = when (listFilter) {
+                                    HistoryListFilter.DAY -> "No sessions recorded on this date."
+                                    HistoryListFilter.RECENT -> "No sessions recorded yet."
+                                    HistoryListFilter.NOTES -> "No reflection notes recorded yet. Add one after a sit or by tapping any session."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(18.dp),
+                            )
+                        }
+                    }
+                } else {
+                    items(displayedSessions, key = { it.id }) { session ->
+                        SessionLogCard(
+                            session = session,
+                            showDate = listFilter != HistoryListFilter.DAY,
+                            onClick = { activeDetailSessionId = session.id },
+                            onDelete = { onDeleteSession(session.id) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val activeDetailSession = activeDetailSessionId?.let { id ->
+        uiState.sessions.firstOrNull { it.id == id }
+    }
+    if (activeDetailSession != null) {
+        val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { activeDetailSessionId = null },
+            sheetState = detailSheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            SessionDetailSheet(
+                session = activeDetailSession,
+                onSave = { updatedMinutes, updatedLabel, updatedNotes ->
+                    onUpdateSession(activeDetailSession, updatedMinutes, updatedLabel, updatedNotes)
+                    activeDetailSessionId = null
+                },
+                onDelete = {
+                    onDeleteSession(activeDetailSession.id)
+                    activeDetailSessionId = null
+                },
+            )
+        }
+    }
+
+    if (showManualEntrySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showManualEntrySheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            ManualEntrySheet(
+                initialDay = selectedDay,
+                today = today,
+                onConfirm = { day, minutes, label, notes ->
+                    onLogManualSession(day, minutes, label, notes)
+                    selectedDay = day
+                    displayYear = day.year
+                    displayMonth = day.month
+                    showManualEntrySheet = false
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MetricTile(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    unit: String,
+    highlight: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (highlight) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+        ),
+        modifier = modifier,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineMedium,
+                color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = unit,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionLogCard(
+    session: MeditationSession,
+    showDate: Boolean,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val timeFormatter = remember(showDate) {
+        SimpleDateFormat(if (showDate) "MMM d · h:mm a" else "h:mm a", Locale.getDefault())
+    }
+    val timeText = timeFormatter.format(Date(session.startTimestamp))
+    val durationMin = (session.durationSeconds / 60).coerceAtLeast(1)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("session_card_${session.id}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "${durationMin}m",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "·",
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    Text(
+                        text = session.presetName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = timeText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (session.notes.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.EditNote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = session.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = stringResource(R.string.cd_delete_session),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionDetailSheet(
+    session: MeditationSession,
+    onSave: (Int, String, String) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val dateTimeFormatter = remember {
+        SimpleDateFormat("EEE, MMM d · h:mm a", Locale.getDefault())
+    }
+    val dateText = dateTimeFormatter.format(Date(session.startTimestamp))
+    val initialMinutes = (session.durationSeconds / 60).coerceIn(1, 360)
+
+    var isEditing by remember(session.id) { mutableStateOf(false) }
+    var durationDraft by remember(session.id, session.durationSeconds) { mutableIntStateOf(initialMinutes) }
+    var labelDraft by remember(session.id, session.presetName) { mutableStateOf(session.presetName) }
+    var noteDraft by remember(session.id, session.notes) { mutableStateOf(session.notes) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${initialMinutes} min · ${session.presetName}",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = dateText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("detail_delete_session_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = stringResource(R.string.cd_delete_session),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        if (isEditing) {
+            Text(
+                text = "DURATION",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                TextButton(
+                    onClick = { durationDraft = (durationDraft - 5).coerceAtLeast(1) },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) { Text("-5") }
+                OutlinedButton(
+                    onClick = { if (durationDraft > 1) durationDraft-- },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("detail_duration_minus"),
+                ) {
+                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease minutes")
+                }
+                Text(
+                    text = "$durationDraft min",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                OutlinedButton(
+                    onClick = { if (durationDraft < 360) durationDraft++ },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("detail_duration_plus"),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Increase minutes")
+                }
+                TextButton(
+                    onClick = { durationDraft = (durationDraft + 5).coerceAtMost(360) },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) { Text("+5") }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            OutlinedTextField(
+                value = labelDraft,
+                onValueChange = { labelDraft = it },
+                label = { Text("Session label") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("detail_label_input"),
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = noteDraft,
+                onValueChange = { noteDraft = it },
+                label = { Text("Reflection note") },
+                placeholder = { Text("Write a reflection on this sit...") },
+                minLines = 3,
+                maxLines = 6,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("detail_note_input"),
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        durationDraft = initialMinutes
+                        labelDraft = session.presetName
+                        noteDraft = session.notes
+                        isEditing = false
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = { onSave(durationDraft, labelDraft, noteDraft) },
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("detail_save_note_button"),
+                ) {
+                    Text("Save Changes")
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "REFLECTION NOTE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                TextButton(
+                    onClick = { isEditing = true },
+                    modifier = Modifier.testTag("detail_edit_note_button"),
+                ) {
+                    Text("Edit session")
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("detail_note_display"),
+            ) {
+                Text(
+                    text = session.notes.ifBlank { "No reflection recorded for this session." },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (session.notes.isBlank()) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ManualEntrySheet(
+    initialDay: CalendarDay,
+    today: CalendarDay,
+    onConfirm: (CalendarDay, Int, String, String) -> Unit,
+) {
+    var chosenDay by remember { mutableStateOf(if (initialDay > today) today else initialDay) }
+    var minutes by remember { mutableIntStateOf(20) }
+    var presetLabel by remember { mutableStateOf("Offline Practice") }
+    var notes by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = "Log Offline Session",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Record an untracked meditation so your streak stays accurate.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        // Date selector stepper
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                IconButton(
+                    onClick = { chosenDay = chosenDay.minusDays(1) },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous day")
+                }
+
+                Text(
+                    text = when (chosenDay) {
+                        today -> "Today · ${monthShortName(chosenDay.month)} ${chosenDay.dayOfMonth}"
+                        today.minusDays(1) -> "Yesterday · ${monthShortName(chosenDay.month)} ${chosenDay.dayOfMonth}"
+                        else -> "${monthShortName(chosenDay.month)} ${chosenDay.dayOfMonth}, ${chosenDay.year}"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+
+                IconButton(
+                    onClick = {
+                        val next = chosenDay.plusDays(1)
+                        if (next <= today) chosenDay = next
+                    },
+                    enabled = chosenDay < today,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next day")
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Duration chips + stepper
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(5, 10, 15, 20, 30, 45, 60).forEach { m ->
+                FilterChip(
+                    selected = minutes == m,
+                    onClick = { minutes = m },
+                    label = { Text("${m}m") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    ),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            OutlinedButton(
+                onClick = { if (minutes > 1) minutes-- },
+                shape = CircleShape,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(Icons.Rounded.Remove, contentDescription = "Decrease minutes")
+            }
+            Spacer(modifier = Modifier.width(20.dp))
+            Text(
+                text = "$minutes min",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.width(20.dp))
+            OutlinedButton(
+                onClick = { if (minutes < 240) minutes++ },
+                shape = CircleShape,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "Increase minutes")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        OutlinedTextField(
+            value = presetLabel,
+            onValueChange = { presetLabel = it },
+            label = { Text("Label") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedTextField(
+            value = notes,
+            onValueChange = { notes = it },
+            label = { Text("Notes (optional)") },
+            maxLines = 2,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        Button(
+            onClick = { onConfirm(chosenDay, minutes, presetLabel, notes) },
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("confirm_manual_entry_button"),
+        ) {
+            Text("Log $minutes Minutes")
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+    }
+}
+
+private fun formatHoursMinutes(totalSeconds: Long): String {
+    val totalMinutes = (totalSeconds / 60L).toInt()
+    val hours = totalMinutes / 60
+    val mins = totalMinutes % 60
+    return when {
+        hours == 0 -> "${mins}m"
+        mins == 0 -> "${hours}h"
+        else -> "${hours}h ${mins}m"
+    }
+}

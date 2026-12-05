@@ -1,0 +1,60 @@
+package com.example
+
+import android.app.Application
+import com.example.audio.AcousticAudioEngine
+import com.example.data.MeditationRepository
+import com.example.data.backup.BackupManager
+import com.example.data.local.StillnessDatabase
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.reminder.ReminderScheduler
+import com.example.service.DndManager
+import com.example.widget.StillnessWidgetUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class StillnessApplication : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    lateinit var database: StillnessDatabase
+        private set
+    lateinit var repository: MeditationRepository
+        private set
+    lateinit var preferencesRepository: UserPreferencesRepository
+        private set
+    lateinit var audioEngine: AcousticAudioEngine
+        private set
+    lateinit var dndManager: DndManager
+        private set
+    lateinit var reminderScheduler: ReminderScheduler
+        private set
+    lateinit var backupManager: BackupManager
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        database = StillnessDatabase.getInstance(this)
+        repository = MeditationRepository(
+            sessionDao = database.sessionDao(),
+            presetDao = database.presetDao(),
+        )
+        preferencesRepository = UserPreferencesRepository(this)
+        audioEngine = AcousticAudioEngine(this)
+        dndManager = DndManager(this)
+        reminderScheduler = ReminderScheduler(this)
+        backupManager = BackupManager(this)
+
+        appScope.launch {
+            repository.ensureDefaultPresets()
+            val prefs = preferencesRepository.getPreferencesOnce()
+            audioEngine.setBellVolume(prefs.bellVolume)
+            audioEngine.setAmbientVolume(prefs.ambientVolume)
+            if (prefs.reminderEnabled) {
+                reminderScheduler.scheduleDaily(prefs.reminderHour, prefs.reminderMinute)
+            }
+            StillnessWidgetUpdater.updateAllBlocking(this@StillnessApplication)
+        }
+    }
+}

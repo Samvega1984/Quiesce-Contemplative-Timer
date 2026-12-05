@@ -1,0 +1,302 @@
+package com.example
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.example.service.TimerPhase
+import com.example.ui.ScreenBrightnessHelper
+import com.example.ui.StillnessViewModel
+import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TimerScreen
+import com.example.ui.theme.StillnessTheme
+
+private const val ROUTE_TIMER = "timer"
+private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_HISTORY = "history"
+
+class MainActivity : ComponentActivity() {
+
+    private var quickStartSignal = mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        consumeQuickStartIntent(intent)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+        setContent {
+            val viewModel: StillnessViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val signal by quickStartSignal
+
+            LaunchedEffect(signal) {
+                if (signal > 0) {
+                    viewModel.quickStartFromTile()
+                }
+            }
+
+            // Keep screen dimly awake during active sessions while always yielding
+            // to a lower system or Adaptive Brightness setting in dark rooms.
+            val effectiveKeepScreenAwake = uiState.activePreset.effectiveKeepScreenAwake(
+                uiState.preferences.keepScreenAwake
+            )
+            val keepAwake = effectiveKeepScreenAwake && (
+                uiState.timer.phase == TimerPhase.RUNNING ||
+                    uiState.timer.phase == TimerPhase.WARMUP ||
+                    uiState.timer.phase == TimerPhase.OVERTIME
+                )
+
+            DisposableEffect(keepAwake) {
+                if (!keepAwake) {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    val params = window.attributes
+                    if (params.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                        params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        window.attributes = params
+                    }
+                    onDispose { }
+                } else {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    var latestAmbientLux: Float? = null
+
+                    fun applyAdaptiveSafeDimBrightness() {
+                        val systemFraction = ScreenBrightnessHelper.readSystemBrightnessFraction(this@MainActivity)
+                        val isAdaptive = ScreenBrightnessHelper.isAdaptiveBrightnessEnabled(this@MainActivity)
+                        val desired = ScreenBrightnessHelper.computeDimBrightnessOverride(
+                            currentSystemBrightness = systemFraction,
+                            isAdaptiveMode = isAdaptive,
+                            ambientLux = latestAmbientLux,
+                        )
+                        val params = window.attributes
+                        if (params.screenBrightness != desired) {
+                            params.screenBrightness = desired
+                            window.attributes = params
+                        }
+                    }
+
+                    applyAdaptiveSafeDimBrightness()
+
+                    val brightnessObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                        override fun onChange(selfChange: Boolean) {
+                            applyAdaptiveSafeDimBrightness()
+                        }
+                    }
+                    runCatching {
+                        contentResolver.registerContentObserver(
+                            Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS),
+                            false,
+                            brightnessObserver,
+                        )
+                        contentResolver.registerContentObserver(
+                            Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE),
+                            false,
+                            brightnessObserver,
+                        )
+                        contentResolver.registerContentObserver(
+                            Settings.System.getUriFor("screen_brightness_float"),
+                            false,
+                            brightnessObserver,
+                        )
+                    }
+
+                    val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                    val lightSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
+                    val lightListener = if (lightSensor != null) {
+                        object : SensorEventListener {
+                            override fun onSensorChanged(event: SensorEvent?) {
+                                val lux = event?.values?.firstOrNull() ?: return
+                                if (!lux.isNaN() && lux >= 0f) {
+                                    latestAmbientLux = lux
+                                    applyAdaptiveSafeDimBrightness()
+                                }
+                            }
+
+                            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                        }
+                    } else {
+                        null
+                    }
+                    if (sensorManager != null && lightSensor != null && lightListener != null) {
+                        sensorManager.registerListener(
+                            lightListener,
+                            lightSensor,
+                            SensorManager.SENSOR_DELAY_NORMAL,
+                        )
+                    }
+
+                    onDispose {
+                        runCatching { contentResolver.unregisterContentObserver(brightnessObserver) }
+                        if (sensorManager != null && lightListener != null) {
+                            runCatching { sensorManager.unregisterListener(lightListener) }
+                        }
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        val params = window.attributes
+                        params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        window.attributes = params
+                    }
+                }
+            }
+
+            StillnessTheme(pureBlackBackground = uiState.preferences.pureBlackBackground) {
+                StillnessAppNav(viewModel = viewModel, uiState = uiState)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeQuickStartIntent(intent)
+    }
+
+    private fun consumeQuickStartIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_QUICK_START, false) == true) {
+            intent.removeExtra(EXTRA_QUICK_START)
+            quickStartSignal.intValue += 1
+        }
+    }
+
+    companion object {
+        const val EXTRA_QUICK_START = "com.example.extra.QUICK_START"
+    }
+}
+
+@Composable
+private fun StillnessAppNav(
+    viewModel: StillnessViewModel,
+    uiState: com.example.ui.StillnessUiState,
+) {
+    val navController = rememberNavController()
+    val context = LocalContext.current
+    var askedAodNotifPermission by remember { mutableStateOf(false) }
+
+    val aodNotifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
+
+    NavHost(
+        navController = navController,
+        startDestination = ROUTE_TIMER,
+    ) {
+        composable(ROUTE_TIMER) {
+            TimerScreen(
+                uiState = uiState,
+                onNavigateHistory = { navController.navigate(ROUTE_HISTORY) },
+                onNavigateSettings = { navController.navigate(ROUTE_SETTINGS) },
+                onSelectPreset = viewModel::selectPreset,
+                onUpdateDuration = viewModel::updateActiveDuration,
+                onStartTimer = {
+                    if (uiState.preferences.aodTimerEnabled &&
+                        !askedAodNotifPermission &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            askedAodNotifPermission = true
+                            aodNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                    viewModel.startTimer()
+                },
+                onPauseTimer = viewModel::pauseTimer,
+                onResumeTimer = viewModel::resumeTimer,
+                onStopEarly = viewModel::stopTimerEarly,
+                onFinishOvertime = viewModel::finishOvertime,
+                onStrikeBell = viewModel::strikeManualBell,
+                onDismissCompletion = viewModel::dismissCompletion,
+                onToggleQuickDnd = viewModel::toggleActivePresetDnd,
+                onToggleQuickOvertime = viewModel::toggleActivePresetOvertime,
+                onToggleQuickKeepAwake = viewModel::toggleActivePresetKeepAwake,
+                onRefreshDndPermission = viewModel::refreshDndPermission,
+            )
+        }
+
+        composable(ROUTE_SETTINGS) {
+            SettingsScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onSelectPreset = viewModel::selectPreset,
+                onUpdatePreset = viewModel::updatePreset,
+                onRenamePreset = viewModel::renamePreset,
+                onCreatePreset = viewModel::createPreset,
+                onDeletePreset = viewModel::deletePreset,
+                onResetPresetBehaviorOverrides = viewModel::resetPresetBehaviorOverrides,
+                onPreviewBell = viewModel::previewBell,
+                onPreviewBellStrikes = viewModel::previewBellStrikes,
+                onStopBellPreview = viewModel::stopBellPreview,
+                onPreviewAmbient = viewModel::previewAmbient,
+                onStopPreviewAmbient = viewModel::stopPreviewAmbient,
+                onSetBellVolume = viewModel::setBellVolume,
+                onSetAmbientVolume = viewModel::setAmbientVolume,
+                onSetAutoDnd = viewModel::setAutoDnd,
+                onRefreshDndPermission = viewModel::refreshDndPermission,
+                onSetPauseOnInterruption = viewModel::setPauseOnInterruption,
+                onSetOvertimeEnabled = viewModel::setOvertimeEnabled,
+                onSetKeepScreenAwake = viewModel::setKeepScreenAwake,
+                onSetAodTimerEnabled = viewModel::setAodTimerEnabled,
+                onSetShowDailyQuote = viewModel::setShowDailyQuote,
+                onSetVibrationFallback = viewModel::setVibrationFallback,
+                onSetPureBlackBackground = viewModel::setPureBlackBackground,
+                onSetDailyGoalMinutes = viewModel::setDailyGoalMinutes,
+                onSetReminderEnabled = viewModel::setReminderEnabled,
+                onSetReminderTime = viewModel::setReminderTime,
+                onSetReminderMessage = viewModel::setReminderMessage,
+                onExportJson = viewModel::exportJson,
+                onExportCsv = viewModel::exportCsv,
+                onImportBackup = viewModel::importBackup,
+                onClearStatusMessage = viewModel::clearStatusMessage,
+            )
+        }
+
+        composable(ROUTE_HISTORY) {
+            HistoryScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onLogManualSession = viewModel::logManualSession,
+                onUpdateSession = viewModel::updateSession,
+                onDeleteSession = viewModel::deleteSession,
+                onUndoDeleteSession = viewModel::undoDeleteSession,
+                onClearStatusMessage = viewModel::clearStatusMessage,
+            )
+        }
+    }
+}

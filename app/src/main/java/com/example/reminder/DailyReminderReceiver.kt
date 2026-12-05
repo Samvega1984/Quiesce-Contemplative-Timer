@@ -1,0 +1,107 @@
+package com.example.reminder
+
+import android.Manifest
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.StillnessApplication
+import com.example.widget.StillnessWidgetUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+class DailyReminderReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        val pendingResult = goAsync()
+        val app = context.applicationContext as? StillnessApplication ?: run {
+            pendingResult.finish()
+            return
+        }
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val prefs = app.preferencesRepository.getPreferencesOnce()
+                if (!prefs.reminderEnabled) return@launch
+
+                // Suppress reminder automatically if a session was already logged today
+                val alreadyMeditatedToday = app.repository.hasSessionToday()
+                if (!alreadyMeditatedToday) {
+                    showReminderNotification(context, prefs.reminderMessage.ifBlank {
+                        context.getString(R.string.default_reminder_message)
+                    })
+                }
+
+                // Reschedule for tomorrow at the same time
+                app.reminderScheduler.scheduleDaily(
+                    hour = prefs.reminderHour,
+                    minute = prefs.reminderMinute,
+                    forceNextDay = true,
+                )
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun showReminderNotification(context: Context, message: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val openIntent = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(message)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openIntent)
+            .build()
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.notify(ReminderScheduler.NOTIFICATION_ID, notification)
+    }
+}
+
+class BootCompletedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
+        val pendingResult = goAsync()
+        val app = context.applicationContext as? StillnessApplication ?: run {
+            pendingResult.finish()
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val prefs = app.preferencesRepository.getPreferencesOnce()
+                if (prefs.reminderEnabled) {
+                    app.reminderScheduler.scheduleDaily(prefs.reminderHour, prefs.reminderMinute)
+                }
+                StillnessWidgetUpdater.updateAllBlocking(context)
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}
