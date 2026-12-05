@@ -118,7 +118,7 @@ class WidgetConfigActivity : ComponentActivity() {
             var dailyGoalMinutes by remember { mutableIntStateOf(10) }
             var highVisibilityMode by remember { mutableStateOf(false) }
             var pureBlackBackground by remember { mutableStateOf(true) }
-            var quoteTradition by remember { mutableStateOf(QuoteTradition.EARLY_BUDDHIST) }
+            var quoteTraditions by remember { mutableStateOf(setOf(QuoteTradition.EARLY_BUDDHIST)) }
             var previewSnapshot by remember {
                 mutableStateOf(
                     WidgetSnapshot(
@@ -137,7 +137,7 @@ class WidgetConfigActivity : ComponentActivity() {
                 dailyGoalMinutes = prefs.dailyGoalMinutes
                 highVisibilityMode = prefs.highVisibilityMode
                 pureBlackBackground = prefs.pureBlackBackground
-                quoteTradition = prefs.quoteTradition
+                quoteTraditions = prefs.quoteTraditions
                 previewSnapshot = StillnessWidgetUpdater.computeSnapshot(sessions, prefs.dailyGoalMinutes)
             }
 
@@ -149,7 +149,7 @@ class WidgetConfigActivity : ComponentActivity() {
                     surfaceStyle = surfaceStyle,
                     displayMode = displayMode,
                     dailyGoalMinutes = dailyGoalMinutes,
-                    quoteTradition = quoteTradition,
+                    quoteTraditions = quoteTraditions,
                     snapshot = previewSnapshot.copy(
                         dailyGoalMinutes = dailyGoalMinutes,
                         dailyGoalMet = if (dailyGoalMinutes <= 1) {
@@ -200,7 +200,7 @@ private fun WidgetConfigScreen(
     surfaceStyle: WidgetSurfaceStyle,
     displayMode: WidgetDisplayMode,
     dailyGoalMinutes: Int,
-    quoteTradition: QuoteTradition,
+    quoteTraditions: Set<QuoteTradition>,
     snapshot: WidgetSnapshot,
     onSelectSurface: (WidgetSurfaceStyle) -> Unit,
     onSelectMode: (WidgetDisplayMode) -> Unit,
@@ -208,7 +208,7 @@ private fun WidgetConfigScreen(
     onCancel: () -> Unit,
     onSave: () -> Unit,
 ) {
-    val sampleQuote = remember(quoteTradition) { ContemplativeQuotes.quoteForDay(quoteTradition) }
+    val sampleQuote = remember(quoteTraditions) { ContemplativeQuotes.quoteForDay(quoteTraditions) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,

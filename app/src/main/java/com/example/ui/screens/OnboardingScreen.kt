@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -82,13 +83,13 @@ import com.example.ui.theme.StillnessTheme
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(
-    initialTradition: QuoteTradition,
+    initialTraditions: Set<QuoteTradition>,
     initialDurationSec: Int,
     initialHighVisibility: Boolean,
     initialKeepScreenAwake: Boolean,
     pureBlackBackground: Boolean,
     onComplete: (
-        tradition: QuoteTradition,
+        traditions: Set<QuoteTradition>,
         durationSec: Int,
         highVisibilityMode: Boolean,
         keepScreenAwake: Boolean,
@@ -99,9 +100,13 @@ fun OnboardingScreen(
     val reduceMotion = remember(context) { StillnessAccessibility.isReduceMotionEnabled(context) }
 
     var step by rememberSaveable { mutableIntStateOf(0) }
-    var selectedTraditionId by rememberSaveable { mutableStateOf(initialTradition.id) }
-    val selectedTradition = remember(selectedTraditionId) { QuoteTradition.fromId(selectedTraditionId) }
-    var sampleOffset by remember(selectedTradition) { mutableIntStateOf(0) }
+    var selectedTraditionsEncoded by rememberSaveable {
+        mutableStateOf(QuoteTradition.encodeSelection(initialTraditions))
+    }
+    val selectedTraditions = remember(selectedTraditionsEncoded) {
+        QuoteTradition.decodeSelection(selectedTraditionsEncoded)
+    }
+    var sampleOffset by remember(selectedTraditions) { mutableIntStateOf(0) }
     var selectedDurationSec by rememberSaveable {
         mutableIntStateOf(if (initialDurationSec >= 0) initialDurationSec else 20 * 60)
     }
@@ -230,7 +235,7 @@ fun OnboardingScreen(
                                     onClick = {
                                         StillnessAccessibility.hapticStart(context)
                                         onComplete(
-                                            selectedTradition,
+                                            selectedTraditions,
                                             selectedDurationSec,
                                             highVisibility,
                                             keepScreenAwake,
@@ -277,12 +282,21 @@ fun OnboardingScreen(
                     ) {
                         if (currentStep == 0) {
                             OnboardingQuotesStep(
-                                selectedTradition = selectedTradition,
+                                selectedTraditions = selectedTraditions,
                                 sampleOffset = sampleOffset,
                                 cleanSans = cleanSans,
                                 reduceMotion = reduceMotion,
-                                onSelectTradition = { tradition ->
-                                    selectedTraditionId = tradition.id
+                                onToggleTradition = { tradition ->
+                                    val updated = when (tradition) {
+                                        QuoteTradition.NONE -> emptySet()
+                                        QuoteTradition.ALL -> QuoteTradition.selectableTraditions.toSet()
+                                        else -> if (tradition in selectedTraditions) {
+                                            selectedTraditions - tradition
+                                        } else {
+                                            selectedTraditions + tradition
+                                        }
+                                    }
+                                    selectedTraditionsEncoded = QuoteTradition.encodeSelection(updated)
                                     sampleOffset = 0
                                 },
                                 onNextSample = { sampleOffset += 1 },
@@ -310,24 +324,19 @@ fun OnboardingScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OnboardingQuotesStep(
-    selectedTradition: QuoteTradition,
+    selectedTraditions: Set<QuoteTradition>,
     sampleOffset: Int,
     cleanSans: Boolean,
     reduceMotion: Boolean,
-    onSelectTradition: (QuoteTradition) -> Unit,
+    onToggleTradition: (QuoteTradition) -> Unit,
     onNextSample: () -> Unit,
 ) {
-    val quotes = remember(selectedTradition) { ContemplativeQuotes.quotesFor(selectedTradition) }
-    val previewQuote = remember(selectedTradition, sampleOffset, quotes) {
-        if (quotes.isEmpty()) {
-            null
-        } else if (sampleOffset == 0) {
-            ContemplativeQuotes.sampleQuote(selectedTradition) ?: quotes.first()
-        } else {
-            val baseIdx = quotes.indexOf(ContemplativeQuotes.sampleQuote(selectedTradition)).coerceAtLeast(0)
-            quotes[(baseIdx + sampleOffset) % quotes.size]
-        }
+    val quotes = remember(selectedTraditions) { ContemplativeQuotes.quotesFor(selectedTraditions) }
+    val previewQuote = remember(selectedTraditions, sampleOffset) {
+        ContemplativeQuotes.sampleQuote(selectedTraditions, offset = sampleOffset)
     }
+    val allSelected = selectedTraditions.size == QuoteTradition.selectableTraditions.size
+    val noneSelected = selectedTraditions.isEmpty()
 
     StillnessHaloEmblem(modifier = Modifier.padding(top = 6.dp, bottom = 14.dp))
 
@@ -349,7 +358,7 @@ private fun OnboardingQuotesStep(
     Spacer(modifier = Modifier.height(8.dp))
 
     Text(
-        text = "A quiet, distraction-free space for daily meditation. Choose the contemplative tradition you’d like reflected on your home screen—or keep it completely quote-free.",
+        text = "A quiet, distraction-free space for daily meditation. Choose one or more contemplative traditions for your home screen—or keep it completely quote-free.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
@@ -360,7 +369,7 @@ private fun OnboardingQuotesStep(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = "CONTEMPLATIVE QUOTES",
+            text = "CONTEMPLATIVE QUOTES · SELECT ONE OR MORE",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.semantics { heading() },
@@ -372,18 +381,77 @@ private fun OnboardingQuotesStep(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            QuoteTradition.entries.forEach { tradition ->
+            QuoteTradition.selectableTraditions.forEach { tradition ->
+                val isSelected = tradition in selectedTraditions
                 FilterChip(
-                    selected = selectedTradition == tradition,
-                    onClick = { onSelectTradition(tradition) },
+                    selected = isSelected,
+                    onClick = { onToggleTradition(tradition) },
                     label = { Text(tradition.shortName) },
+                    leadingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
                     ),
                     modifier = Modifier.testTag("onboarding_tradition_${tradition.id}"),
                 )
             }
+
+            FilterChip(
+                selected = allSelected,
+                onClick = { onToggleTradition(QuoteTradition.ALL) },
+                label = { Text(QuoteTradition.ALL.shortName) },
+                leadingIcon = if (allSelected) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                        )
+                    }
+                } else {
+                    null
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
+                ),
+                modifier = Modifier.testTag("onboarding_tradition_${QuoteTradition.ALL.id}"),
+            )
+
+            FilterChip(
+                selected = noneSelected,
+                onClick = { onToggleTradition(QuoteTradition.NONE) },
+                label = { Text(QuoteTradition.NONE.shortName) },
+                leadingIcon = if (noneSelected) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                        )
+                    }
+                } else {
+                    null
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
+                ),
+                modifier = Modifier.testTag("onboarding_tradition_${QuoteTradition.NONE.id}"),
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -404,12 +472,12 @@ private fun OnboardingQuotesStep(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = selectedTradition.displayName,
+                            text = ContemplativeQuotes.selectionTitle(selectedTraditions),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = selectedTradition.subtitle,
+                            text = ContemplativeQuotes.selectionSubtitle(selectedTraditions),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

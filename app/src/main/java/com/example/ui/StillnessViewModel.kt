@@ -398,15 +398,25 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun setQuoteTradition(tradition: QuoteTradition) {
+    fun setQuoteTraditions(traditions: Set<QuoteTradition>) {
         viewModelScope.launch {
-            prefsRepo.setQuoteTradition(tradition)
+            prefsRepo.setQuoteTraditions(traditions)
             StillnessWidgetUpdater.updateAllAsync(app)
         }
     }
 
+    fun toggleQuoteTradition(tradition: QuoteTradition) {
+        val current = uiState.value.preferences.quoteTraditions
+        val updated = when (tradition) {
+            QuoteTradition.NONE -> emptySet()
+            QuoteTradition.ALL -> QuoteTradition.selectableTraditions.toSet()
+            else -> if (tradition in current) current - tradition else current + tradition
+        }
+        setQuoteTraditions(updated)
+    }
+
     fun completeOnboarding(
-        tradition: QuoteTradition,
+        traditions: Set<QuoteTradition>,
         durationSec: Int,
         highVisibilityMode: Boolean,
         keepScreenAwake: Boolean,
@@ -414,7 +424,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.ensureDefaultPresets()
             prefsRepo.applyInitialSetup(
-                quoteTradition = tradition,
+                quoteTraditions = traditions,
                 highVisibilityMode = highVisibilityMode,
                 keepScreenAwake = keepScreenAwake,
             )

@@ -70,8 +70,42 @@ enum class QuoteTradition(
     );
 
     companion object {
+        val selectableTraditions: List<QuoteTradition> = listOf(
+            EARLY_BUDDHIST,
+            ZEN_MAHAYANA,
+            CHRISTIAN,
+            HINDU_YOGA,
+            ISLAMIC_SUFI,
+            JEWISH,
+            TAOIST,
+            SECULAR,
+        )
+
         fun fromId(id: String?): QuoteTradition {
             return entries.firstOrNull { it.id == id } ?: EARLY_BUDDHIST
+        }
+
+        fun normalizeSelection(traditions: Collection<QuoteTradition>): Set<QuoteTradition> {
+            if (traditions.isEmpty()) return emptySet()
+            if (ALL in traditions) return selectableTraditions.toSet()
+            return selectableTraditions.filter { it in traditions }.toSet()
+        }
+
+        fun encodeSelection(traditions: Collection<QuoteTradition>): String {
+            val normalized = normalizeSelection(traditions)
+            return selectableTraditions
+                .filter { it in normalized }
+                .joinToString(",") { it.id }
+        }
+
+        fun decodeSelection(encoded: String): Set<QuoteTradition> {
+            if (encoded.isBlank()) return emptySet()
+            val parsed = encoded.split(",")
+                .mapNotNull { token ->
+                    val trimmed = token.trim()
+                    entries.firstOrNull { it.id == trimmed }
+                }
+            return normalizeSelection(parsed)
         }
     }
 }
@@ -598,22 +632,7 @@ object ContemplativeQuotes {
         secular,
     )
 
-    /**
-     * Interleaved round-robin blend of all traditions so cycling day-by-day or tapping
-     * "next quote" moves gracefully across traditions rather than clustering one at a time.
-     */
-    val allCombined: List<ContemplativeQuote> by lazy {
-        val maxLen = traditionLists.maxOf { it.size }
-        buildList {
-            for (i in 0 until maxLen) {
-                for (list in traditionLists) {
-                    if (i < list.size) add(list[i])
-                }
-            }
-        }
-    }
-
-    fun quotesFor(tradition: QuoteTradition): List<ContemplativeQuote> {
+    private fun singleTraditionList(tradition: QuoteTradition): List<ContemplativeQuote> {
         return when (tradition) {
             QuoteTradition.EARLY_BUDDHIST -> PaliQuotes.all
             QuoteTradition.ZEN_MAHAYANA -> zenAndMahayana
@@ -628,11 +647,55 @@ object ContemplativeQuotes {
         }
     }
 
+    private fun interleaveLists(lists: List<List<ContemplativeQuote>>): List<ContemplativeQuote> {
+        val nonEmpty = lists.filter { it.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return emptyList()
+        if (nonEmpty.size == 1) return nonEmpty.first()
+        val maxLen = nonEmpty.maxOf { it.size }
+        return buildList {
+            for (i in 0 until maxLen) {
+                for (list in nonEmpty) {
+                    if (i < list.size) add(list[i])
+                }
+            }
+        }
+    }
+
+    /**
+     * Interleaved round-robin blend of all traditions so cycling day-by-day or tapping
+     * "next quote" moves gracefully across traditions rather than clustering one at a time.
+     */
+    val allCombined: List<ContemplativeQuote> by lazy {
+        interleaveLists(traditionLists)
+    }
+
+    fun quotesFor(tradition: QuoteTradition): List<ContemplativeQuote> {
+        return singleTraditionList(tradition)
+    }
+
+    fun quotesFor(traditions: Set<QuoteTradition>): List<ContemplativeQuote> {
+        val ordered = QuoteTradition.selectableTraditions.filter {
+            it in QuoteTradition.normalizeSelection(traditions)
+        }
+        return when {
+            ordered.isEmpty() -> emptyList()
+            ordered.size == QuoteTradition.selectableTraditions.size -> allCombined
+            ordered.size == 1 -> singleTraditionList(ordered.first())
+            else -> interleaveLists(ordered.map { singleTraditionList(it) })
+        }
+    }
+
     fun indexForDay(
         tradition: QuoteTradition,
         day: CalendarDay = CalendarDay.today(),
-    ): Int {
-        val list = quotesFor(tradition)
+    ): Int = indexForList(quotesFor(tradition), day)
+
+    fun indexForDay(
+        traditions: Set<QuoteTradition>,
+        day: CalendarDay = CalendarDay.today(),
+    ): Int = indexForList(quotesFor(traditions), day)
+
+    private fun indexForList(list: List<ContemplativeQuote>, day: CalendarDay): Int {
         if (list.isEmpty()) return 0
         val seed = (day.year * 372 + day.month * 31 + day.dayOfMonth)
         return ((seed % list.size) + list.size) % list.size
@@ -642,10 +705,21 @@ object ContemplativeQuotes {
         tradition: QuoteTradition,
         day: CalendarDay = CalendarDay.today(),
         offset: Int = 0,
+    ): ContemplativeQuote? = quoteFromList(quotesFor(tradition), day, offset)
+
+    fun quoteForDay(
+        traditions: Set<QuoteTradition>,
+        day: CalendarDay = CalendarDay.today(),
+        offset: Int = 0,
+    ): ContemplativeQuote? = quoteFromList(quotesFor(traditions), day, offset)
+
+    private fun quoteFromList(
+        list: List<ContemplativeQuote>,
+        day: CalendarDay,
+        offset: Int,
     ): ContemplativeQuote? {
-        val list = quotesFor(tradition)
         if (list.isEmpty()) return null
-        val base = indexForDay(tradition, day)
+        val base = indexForList(list, day)
         val idx = ((base + offset) % list.size + list.size) % list.size
         return list[idx]
     }
@@ -662,6 +736,45 @@ object ContemplativeQuotes {
             QuoteTradition.SECULAR -> secular.first()
             QuoteTradition.ALL -> allCombined.first()
             QuoteTradition.NONE -> null
+        }
+    }
+
+    fun sampleQuote(traditions: Set<QuoteTradition>, offset: Int = 0): ContemplativeQuote? {
+        val ordered = QuoteTradition.selectableTraditions.filter {
+            it in QuoteTradition.normalizeSelection(traditions)
+        }
+        if (ordered.isEmpty()) return null
+        if (ordered.size == 1 && offset == 0) {
+            return sampleQuote(ordered.first())
+        }
+        val blended = quotesFor(ordered.toSet())
+        if (blended.isEmpty()) return null
+        val idx = ((offset % blended.size) + blended.size) % blended.size
+        return blended[idx]
+    }
+
+    fun selectionTitle(traditions: Set<QuoteTradition>): String {
+        val ordered = QuoteTradition.selectableTraditions.filter {
+            it in QuoteTradition.normalizeSelection(traditions)
+        }
+        return when {
+            ordered.isEmpty() -> QuoteTradition.NONE.displayName
+            ordered.size == QuoteTradition.selectableTraditions.size -> QuoteTradition.ALL.displayName
+            ordered.size == 1 -> ordered.first().displayName
+            ordered.size <= 3 -> ordered.joinToString(" · ") { it.shortName }
+            else -> "${ordered.take(2).joinToString(" · ") { it.shortName }} + ${ordered.size - 2} more"
+        }
+    }
+
+    fun selectionSubtitle(traditions: Set<QuoteTradition>): String {
+        val ordered = QuoteTradition.selectableTraditions.filter {
+            it in QuoteTradition.normalizeSelection(traditions)
+        }
+        return when {
+            ordered.isEmpty() -> QuoteTradition.NONE.subtitle
+            ordered.size == QuoteTradition.selectableTraditions.size -> QuoteTradition.ALL.subtitle
+            ordered.size == 1 -> ordered.first().subtitle
+            else -> "Blending ${quotesFor(ordered.toSet()).size} quotes across ${ordered.size} selected traditions"
         }
     }
 }

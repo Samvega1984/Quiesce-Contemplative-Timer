@@ -47,9 +47,11 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -84,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -153,7 +156,7 @@ fun SettingsScreen(
     onSetOvertimeEnabled: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
     onSetAodTimerEnabled: (Boolean) -> Unit,
-    onSetQuoteTradition: (QuoteTradition) -> Unit,
+    onToggleQuoteTradition: (QuoteTradition) -> Unit,
     onSetVibrationFallback: (Boolean) -> Unit,
     onSetPureBlackBackground: (Boolean) -> Unit,
     onSetHighVisibilityMode: (Boolean) -> Unit,
@@ -1240,44 +1243,117 @@ fun SettingsScreen(
                     }
                 }
 
-                // 5a. Contemplative Quotes Tradition
+                // 5a. Contemplative Quotes Traditions (multi-select)
                 item {
                     val highVis = LocalHighVisibilityMode.current
                     val fontScale = LocalDensity.current.fontScale
                     val cleanSansQuote = highVis || fontScale >= 1.3f
-                    val selectedTradition = prefs.quoteTradition
-                    val sampleQuote = remember(selectedTradition) {
-                        ContemplativeQuotes.sampleQuote(selectedTradition)
+                    val selectedTraditions = prefs.quoteTraditions
+                    var sampleOffset by remember(selectedTraditions) { mutableIntStateOf(0) }
+                    val blendedQuotes = remember(selectedTraditions) {
+                        ContemplativeQuotes.quotesFor(selectedTraditions)
                     }
+                    val sampleQuote = remember(selectedTraditions, sampleOffset) {
+                        ContemplativeQuotes.sampleQuote(selectedTraditions, offset = sampleOffset)
+                    }
+                    val allSelected = selectedTraditions.size == QuoteTradition.selectableTraditions.size
+                    val noneSelected = selectedTraditions.isEmpty()
 
                     SettingsSectionCard(title = "CONTEMPLATIVE QUOTES") {
-                        Text(
-                            text = selectedTradition.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "${selectedTradition.subtitle}. Shown beneath the timer and on home screen widgets.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ContemplativeQuotes.selectionTitle(selectedTraditions),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "${ContemplativeQuotes.selectionSubtitle(selectedTraditions)}. Select one or more to blend on your timer and widgets.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(12.dp))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            QuoteTradition.entries.forEach { tradition ->
+                            QuoteTradition.selectableTraditions.forEach { tradition ->
+                                val isSelected = tradition in selectedTraditions
                                 FilterChip(
-                                    selected = selectedTradition == tradition,
-                                    onClick = { onSetQuoteTradition(tradition) },
+                                    selected = isSelected,
+                                    onClick = { onToggleQuoteTradition(tradition) },
                                     label = { Text(tradition.shortName) },
+                                    leadingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                         selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
                                     ),
                                     modifier = Modifier.testTag("quote_tradition_${tradition.id}"),
                                 )
                             }
+
+                            FilterChip(
+                                selected = allSelected,
+                                onClick = { onToggleQuoteTradition(QuoteTradition.ALL) },
+                                label = { Text(QuoteTradition.ALL.shortName) },
+                                leadingIcon = if (allSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
+                                ),
+                                modifier = Modifier.testTag("quote_tradition_${QuoteTradition.ALL.id}"),
+                            )
+
+                            FilterChip(
+                                selected = noneSelected,
+                                onClick = { onToggleQuoteTradition(QuoteTradition.NONE) },
+                                label = { Text(QuoteTradition.NONE.shortName) },
+                                leadingIcon = if (noneSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
+                                ),
+                                modifier = Modifier.testTag("quote_tradition_${QuoteTradition.NONE.id}"),
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(14.dp))
@@ -1286,35 +1362,53 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics(mergeDescendants = true) {},
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                                 if (sampleQuote != null) {
-                                    Text(
-                                        text = "“${sampleQuote.text}”",
-                                        style = if (cleanSansQuote) {
-                                            MaterialTheme.typography.bodyMedium.copy(
-                                                fontFamily = FontFamily.SansSerif,
-                                                fontWeight = FontWeight.Medium,
+                                    Column(modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                                        Text(
+                                            text = "“${sampleQuote.text}”",
+                                            style = if (cleanSansQuote) {
+                                                MaterialTheme.typography.bodyMedium.copy(
+                                                    fontFamily = FontFamily.SansSerif,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            } else {
+                                                MaterialTheme.typography.bodyLarge.copy(
+                                                    fontFamily = CormorantFontFamily,
+                                                    fontStyle = FontStyle.Italic,
+                                                    fontSize = 17.sp,
+                                                    lineHeight = 22.sp,
+                                                )
+                                            },
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "— ${sampleQuote.source}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (blendedQuotes.size > 1) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        TextButton(
+                                            onClick = { sampleOffset += 1 },
+                                            modifier = Modifier
+                                                .align(Alignment.End)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("settings_next_sample_quote_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
                                             )
-                                        } else {
-                                            MaterialTheme.typography.bodyLarge.copy(
-                                                fontFamily = CormorantFontFamily,
-                                                fontStyle = FontStyle.Italic,
-                                                fontSize = 17.sp,
-                                                lineHeight = 22.sp,
-                                            )
-                                        },
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "— ${sampleQuote.source}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Next sample", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
                                 } else {
                                     Text(
                                         text = "Quotes are turned off. Your timer screen and widgets will remain completely quote-free.",

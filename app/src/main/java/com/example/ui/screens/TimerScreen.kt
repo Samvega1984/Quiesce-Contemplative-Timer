@@ -220,10 +220,10 @@ fun TimerScreen(
     var showDndRationaleDialog by remember { mutableStateOf(false) }
     var showPresetMenu by remember { mutableStateOf(false) }
     var hideClockDigits by remember { mutableStateOf(false) }
-    val quoteTradition = uiState.preferences.quoteTradition
-    val activeQuotes = remember(quoteTradition) { ContemplativeQuotes.quotesFor(quoteTradition) }
-    var quoteIndex by remember(uiState.today, quoteTradition) {
-        mutableIntStateOf(ContemplativeQuotes.indexForDay(quoteTradition, uiState.today))
+    val quoteTraditions = uiState.preferences.quoteTraditions
+    val activeQuotes = remember(quoteTraditions) { ContemplativeQuotes.quotesFor(quoteTraditions) }
+    var quoteIndex by remember(uiState.today, quoteTraditions) {
+        mutableIntStateOf(ContemplativeQuotes.indexForDay(quoteTraditions, uiState.today))
     }
 
     // Visual Bell Cue pulse (helpful for deaf/hard-of-hearing users or silent sits)
@@ -566,9 +566,9 @@ fun TimerScreen(
                 )
             }
 
-            // Quiet contemplative quote from user's chosen tradition (hidden during active meditation or when set to None)
+            // Quiet contemplative quote from user's chosen tradition(s) (hidden during active meditation or when none selected)
             AnimatedVisibility(
-                visible = !isActive && activeQuotes.isNotEmpty() && quoteTradition != QuoteTradition.NONE,
+                visible = !isActive && activeQuotes.isNotEmpty() && quoteTraditions.isNotEmpty(),
                 enter = fadeIn(tween(if (reduceMotion) 0 else 450)),
                 exit = fadeOut(tween(if (reduceMotion) 0 else 300)),
             ) {

@@ -29,7 +29,7 @@ data class UserPreferences(
     val keepScreenAwake: Boolean = true,
     val aodTimerEnabled: Boolean = true,
     val showDailyQuote: Boolean = true,
-    val quoteTradition: QuoteTradition = QuoteTradition.EARLY_BUDDHIST,
+    val quoteTraditions: Set<QuoteTradition> = setOf(QuoteTradition.EARLY_BUDDHIST),
     val hasCompletedOnboarding: Boolean = false,
     val vibrationFallback: Boolean = true,
     val pureBlackBackground: Boolean = true,
@@ -40,7 +40,15 @@ data class UserPreferences(
     val reminderHour: Int = 8,
     val reminderMinute: Int = 0,
     val reminderMessage: String = "Time to sit",
-)
+) {
+    val quoteTradition: QuoteTradition
+        get() = when {
+            quoteTraditions.isEmpty() -> QuoteTradition.NONE
+            quoteTraditions.size >= QuoteTradition.selectableTraditions.size -> QuoteTradition.ALL
+            quoteTraditions.size == 1 -> quoteTraditions.first()
+            else -> QuoteTradition.ALL
+        }
+}
 
 class UserPreferencesRepository(private val context: Context) {
 
@@ -55,6 +63,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AOD_TIMER_ENABLED = booleanPreferencesKey("aod_timer_enabled")
         val SHOW_DAILY_QUOTE = booleanPreferencesKey("show_daily_quote")
         val QUOTE_TRADITION = stringPreferencesKey("quote_tradition")
+        val QUOTE_TRADITIONS_CSV = stringPreferencesKey("quote_traditions_csv")
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
         val VIBRATION_FALLBACK = booleanPreferencesKey("vibration_fallback")
         val PURE_BLACK_BACKGROUND = booleanPreferencesKey("pure_black_background")
@@ -68,12 +77,18 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.stillnessDataStore.data.map { prefs ->
-        val rawTradition = prefs[Keys.QUOTE_TRADITION]
+        val rawCsv = prefs[Keys.QUOTE_TRADITIONS_CSV]
+        val rawLegacyTradition = prefs[Keys.QUOTE_TRADITION]
         val legacyShowQuote = prefs[Keys.SHOW_DAILY_QUOTE]
-        val resolvedTradition = when {
-            rawTradition != null -> QuoteTradition.fromId(rawTradition)
-            legacyShowQuote == false -> QuoteTradition.NONE
-            else -> QuoteTradition.EARLY_BUDDHIST
+        val resolvedTraditions: Set<QuoteTradition> = when {
+            rawCsv != null -> QuoteTradition.decodeSelection(rawCsv)
+            rawLegacyTradition != null -> when (val legacy = QuoteTradition.fromId(rawLegacyTradition)) {
+                QuoteTradition.NONE -> emptySet()
+                QuoteTradition.ALL -> QuoteTradition.selectableTraditions.toSet()
+                else -> setOf(legacy)
+            }
+            legacyShowQuote == false -> emptySet()
+            else -> setOf(QuoteTradition.EARLY_BUDDHIST)
         }
         UserPreferences(
             activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: 1L,
@@ -84,8 +99,8 @@ class UserPreferencesRepository(private val context: Context) {
             overtimeEnabled = prefs[Keys.OVERTIME_ENABLED] ?: false,
             keepScreenAwake = prefs[Keys.KEEP_SCREEN_AWAKE] ?: true,
             aodTimerEnabled = prefs[Keys.AOD_TIMER_ENABLED] ?: true,
-            showDailyQuote = resolvedTradition != QuoteTradition.NONE,
-            quoteTradition = resolvedTradition,
+            showDailyQuote = resolvedTraditions.isNotEmpty(),
+            quoteTraditions = resolvedTraditions,
             hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
             vibrationFallback = prefs[Keys.VIBRATION_FALLBACK] ?: true,
             pureBlackBackground = prefs[Keys.PURE_BLACK_BACKGROUND] ?: true,
@@ -134,24 +149,34 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setShowDailyQuote(enabled: Boolean) {
+        val current = getPreferencesOnce().quoteTraditions
+        if (!enabled) {
+            setQuoteTraditions(emptySet())
+        } else if (current.isEmpty()) {
+            setQuoteTraditions(setOf(QuoteTradition.EARLY_BUDDHIST))
+        }
+    }
+
+    suspend fun setQuoteTraditions(traditions: Set<QuoteTradition>) {
+        val normalized = QuoteTradition.normalizeSelection(traditions)
         context.stillnessDataStore.edit { prefs ->
-            prefs[Keys.SHOW_DAILY_QUOTE] = enabled
-            if (!enabled) {
-                prefs[Keys.QUOTE_TRADITION] = QuoteTradition.NONE.id
-            } else {
-                val current = QuoteTradition.fromId(prefs[Keys.QUOTE_TRADITION])
-                if (current == QuoteTradition.NONE) {
-                    prefs[Keys.QUOTE_TRADITION] = QuoteTradition.EARLY_BUDDHIST.id
-                }
+            prefs[Keys.QUOTE_TRADITIONS_CSV] = QuoteTradition.encodeSelection(normalized)
+            prefs[Keys.SHOW_DAILY_QUOTE] = normalized.isNotEmpty()
+            prefs[Keys.QUOTE_TRADITION] = when {
+                normalized.isEmpty() -> QuoteTradition.NONE.id
+                normalized.size == 1 -> normalized.first().id
+                else -> QuoteTradition.ALL.id
             }
         }
     }
 
     suspend fun setQuoteTradition(tradition: QuoteTradition) {
-        context.stillnessDataStore.edit { prefs ->
-            prefs[Keys.QUOTE_TRADITION] = tradition.id
-            prefs[Keys.SHOW_DAILY_QUOTE] = tradition != QuoteTradition.NONE
+        val selection = when (tradition) {
+            QuoteTradition.NONE -> emptySet()
+            QuoteTradition.ALL -> QuoteTradition.selectableTraditions.toSet()
+            else -> setOf(tradition)
         }
+        setQuoteTraditions(selection)
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
@@ -159,13 +184,19 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun applyInitialSetup(
-        quoteTradition: QuoteTradition,
+        quoteTraditions: Set<QuoteTradition>,
         highVisibilityMode: Boolean,
         keepScreenAwake: Boolean,
     ) {
+        val normalized = QuoteTradition.normalizeSelection(quoteTraditions)
         context.stillnessDataStore.edit { prefs ->
-            prefs[Keys.QUOTE_TRADITION] = quoteTradition.id
-            prefs[Keys.SHOW_DAILY_QUOTE] = quoteTradition != QuoteTradition.NONE
+            prefs[Keys.QUOTE_TRADITIONS_CSV] = QuoteTradition.encodeSelection(normalized)
+            prefs[Keys.SHOW_DAILY_QUOTE] = normalized.isNotEmpty()
+            prefs[Keys.QUOTE_TRADITION] = when {
+                normalized.isEmpty() -> QuoteTradition.NONE.id
+                normalized.size == 1 -> normalized.first().id
+                else -> QuoteTradition.ALL.id
+            }
             prefs[Keys.HIGH_VISIBILITY_MODE] = highVisibilityMode
             prefs[Keys.KEEP_SCREEN_AWAKE] = keepScreenAwake
             prefs[Keys.HAS_COMPLETED_ONBOARDING] = true

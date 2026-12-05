@@ -210,7 +210,7 @@ class MainActivity : ComponentActivity() {
                     }
                     !uiState.preferences.hasCompletedOnboarding && !uiState.timer.isActiveSession -> {
                         OnboardingScreen(
-                            initialTradition = uiState.preferences.quoteTradition,
+                            initialTraditions = uiState.preferences.quoteTraditions,
                             initialDurationSec = uiState.activePreset.durationSec,
                             initialHighVisibility = uiState.preferences.highVisibilityMode,
                             initialKeepScreenAwake = uiState.preferences.keepScreenAwake,
@@ -321,7 +321,7 @@ private fun StillnessAppNav(
                 onSetOvertimeEnabled = viewModel::setOvertimeEnabled,
                 onSetKeepScreenAwake = viewModel::setKeepScreenAwake,
                 onSetAodTimerEnabled = viewModel::setAodTimerEnabled,
-                onSetQuoteTradition = viewModel::setQuoteTradition,
+                onToggleQuoteTradition = viewModel::toggleQuoteTradition,
                 onSetVibrationFallback = viewModel::setVibrationFallback,
                 onSetPureBlackBackground = viewModel::setPureBlackBackground,
                 onSetHighVisibilityMode = viewModel::setHighVisibilityMode,

@@ -88,7 +88,7 @@ object StillnessWidgetUpdater {
                 appWidgetId = id,
                 options = options,
                 snapshot = snapshot,
-                quoteTradition = prefs.quoteTradition,
+                quoteTraditions = prefs.quoteTraditions,
                 defaultMode = WidgetDisplayMode.AUTO,
                 providerClass = StillnessCompactWidgetProvider::class.java,
             )
@@ -102,7 +102,7 @@ object StillnessWidgetUpdater {
                 appWidgetId = id,
                 options = options,
                 snapshot = snapshot,
-                quoteTradition = prefs.quoteTradition,
+                quoteTraditions = prefs.quoteTraditions,
                 defaultMode = WidgetDisplayMode.QUOTE,
                 providerClass = StillnessQuoteWidgetProvider::class.java,
             )
@@ -128,7 +128,7 @@ object StillnessWidgetUpdater {
             appWidgetId = appWidgetId,
             options = options,
             snapshot = snapshot,
-            quoteTradition = prefs.quoteTradition,
+            quoteTraditions = prefs.quoteTraditions,
             defaultMode = defaultMode,
             providerClass = providerClass,
         )
@@ -140,17 +140,17 @@ object StillnessWidgetUpdater {
         appWidgetId: Int,
         options: Bundle,
         snapshot: WidgetSnapshot,
-        quoteTradition: QuoteTradition,
+        quoteTraditions: Set<QuoteTradition>,
         defaultMode: WidgetDisplayMode,
         providerClass: Class<*>,
     ): RemoteViews {
         val config = WidgetPrefsStore.load(context, appWidgetId, defaultMode)
         val compact1x1 = buildCompact1x1(context, snapshot, config)
         val mediumWide = buildMediumWide(context, snapshot, config)
-        val largeQuote = if (quoteTradition == QuoteTradition.NONE) {
+        val largeQuote = if (quoteTraditions.isEmpty()) {
             mediumWide
         } else {
-            buildLargeQuote(context, appWidgetId, snapshot, quoteTradition, config, providerClass)
+            buildLargeQuote(context, appWidgetId, snapshot, quoteTraditions, config, providerClass)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -250,7 +250,7 @@ object StillnessWidgetUpdater {
         context: Context,
         appWidgetId: Int,
         snapshot: WidgetSnapshot,
-        quoteTradition: QuoteTradition,
+        quoteTraditions: Set<QuoteTradition>,
         config: WidgetInstanceConfig,
         providerClass: Class<*>,
     ): RemoteViews {
@@ -276,7 +276,7 @@ object StillnessWidgetUpdater {
         views.setTextViewText(R.id.widget_goal_label, formatGoalLabel(snapshot))
 
         val quote = ContemplativeQuotes.quoteForDay(
-            tradition = quoteTradition,
+            traditions = quoteTraditions,
             offset = config.quoteOffset,
         )
         if (quote != null) {

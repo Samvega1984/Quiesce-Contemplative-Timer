@@ -543,6 +543,53 @@ class ExampleRobolectricTest {
         )
         val defaults = com.example.data.preferences.UserPreferences()
         assertEquals(com.example.data.quotes.QuoteTradition.EARLY_BUDDHIST, defaults.quoteTradition)
+        assertEquals(setOf(com.example.data.quotes.QuoteTradition.EARLY_BUDDHIST), defaults.quoteTraditions)
         assertEquals(false, defaults.hasCompletedOnboarding)
+    }
+
+    @Test
+    fun `multi-tradition selection interleaves chosen traditions and encodes cleanly`() {
+        val selected = setOf(
+            com.example.data.quotes.QuoteTradition.EARLY_BUDDHIST,
+            com.example.data.quotes.QuoteTradition.ZEN_MAHAYANA,
+            com.example.data.quotes.QuoteTradition.SECULAR,
+        )
+        val blended = com.example.data.quotes.ContemplativeQuotes.quotesFor(selected)
+        val expectedSize = com.example.data.quotes.PaliQuotes.all.size +
+            com.example.data.quotes.ContemplativeQuotes.zenAndMahayana.size +
+            com.example.data.quotes.ContemplativeQuotes.secular.size
+        assertEquals(expectedSize, blended.size)
+
+        // First three entries interleave one from each selected tradition in canonical order
+        assertEquals(com.example.data.quotes.PaliQuotes.all.first(), blended[0])
+        assertEquals(com.example.data.quotes.ContemplativeQuotes.zenAndMahayana.first(), blended[1])
+        assertEquals(com.example.data.quotes.ContemplativeQuotes.secular.first(), blended[2])
+
+        // Encode / decode round-trip preserves exact multi-selection and handles empty set (No Quotes)
+        val encoded = com.example.data.quotes.QuoteTradition.encodeSelection(selected)
+        assertEquals(selected, com.example.data.quotes.QuoteTradition.decodeSelection(encoded))
+        assertEquals("", com.example.data.quotes.QuoteTradition.encodeSelection(emptySet()))
+        assertEquals(
+            emptySet<com.example.data.quotes.QuoteTradition>(),
+            com.example.data.quotes.QuoteTradition.decodeSelection(""),
+        )
+
+        // Display titles & sample cycling
+        assertEquals(
+            "Theravada · Zen · Secular",
+            com.example.data.quotes.ContemplativeQuotes.selectionTitle(selected),
+        )
+        assertEquals(
+            "No Quotes",
+            com.example.data.quotes.ContemplativeQuotes.selectionTitle(emptySet()),
+        )
+        assertEquals(
+            "All Traditions",
+            com.example.data.quotes.ContemplativeQuotes.selectionTitle(
+                com.example.data.quotes.QuoteTradition.selectableTraditions.toSet(),
+            ),
+        )
+        assertEquals(null, com.example.data.quotes.ContemplativeQuotes.quoteForDay(emptySet()))
+        assertEquals(true, com.example.data.quotes.ContemplativeQuotes.quoteForDay(selected) != null)
     }
 }
