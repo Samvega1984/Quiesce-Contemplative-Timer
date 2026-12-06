@@ -37,12 +37,12 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SelfImprovement
-import androidx.compose.material.icons.rounded.Spa
+import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -291,7 +291,7 @@ fun HistoryScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 MetricTile(
-                                    icon = Icons.Rounded.Spa,
+                                    icon = Icons.Rounded.EventAvailable,
                                     label = "PAST 7 DAYS",
                                     value = "${stats.daysLast7}/7",
                                     unit = "days practiced",
@@ -322,7 +322,7 @@ fun HistoryScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             MetricTile(
-                                icon = Icons.Rounded.SelfImprovement,
+                                icon = Icons.Rounded.Timelapse,
                                 label = "TOTAL TIME",
                                 value = formatHoursMinutes(stats.totalSeconds),
                                 unit = "${stats.totalSessions} sessions",

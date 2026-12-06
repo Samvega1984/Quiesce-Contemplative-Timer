@@ -133,6 +133,7 @@ import com.example.health.HealthConnectStatus
 import com.example.service.StillnessTileService
 import com.example.ui.StillnessUiState
 import com.example.ui.components.MultiStageEditorContent
+import com.example.ui.components.QuiesceBrandMark
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.LocalHighVisibilityMode
 import com.example.widget.StillnessCompactWidgetProvider
@@ -1850,6 +1851,36 @@ fun SettingsScreen(
                             .testTag("replay_onboarding_button"),
                     ) {
                         Text("Run Welcome Setup Again")
+                    }
+                }
+
+                // Quiet brand colophon
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp, bottom = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        QuiesceBrandMark(
+                            size = 30.dp,
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Quiesce",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = CormorantFontFamily,
+                                fontSize = 20.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "CONTEMPLATIVE TIMER · OFFLINE & PRIVATE",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        )
                     }
                 }
                     }

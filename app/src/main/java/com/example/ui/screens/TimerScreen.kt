@@ -77,7 +77,6 @@ import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -163,6 +162,7 @@ import com.example.data.quotes.QuoteTradition
 import com.example.service.TimerPhase
 import com.example.ui.StillnessAccessibility
 import com.example.ui.StillnessUiState
+import com.example.ui.components.QuiesceBrandMark
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.HighVisTimerDigitsTextStyle
 import com.example.ui.theme.LocalHighVisibilityMode
@@ -2012,14 +2012,13 @@ private fun CompletionOverlay(
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(68.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.size(72.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.SelfImprovement,
-                        contentDescription = null,
+                    QuiesceBrandMark(
+                        size = 42.dp,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(32.dp),
                     )
                 }
             }

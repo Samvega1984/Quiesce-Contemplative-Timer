@@ -97,6 +97,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.QuoteTradition
 import com.example.ui.StillnessAccessibility
+import com.example.ui.components.QuiesceBrandMark
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.StillnessTheme
 import java.util.Locale
@@ -512,7 +513,11 @@ private fun OnboardingQuotesStep(
     val allSelected = selectedTraditions.size == QuoteTradition.selectableTraditions.size
     val noneSelected = selectedTraditions.isEmpty()
 
-    StillnessHaloEmblem(modifier = Modifier.padding(top = 6.dp, bottom = 14.dp))
+    QuiesceBrandMark(
+        size = 76.dp,
+        showHalo = true,
+        modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+    )
 
     Text(
         text = "Welcome to Quiesce",
@@ -529,7 +534,16 @@ private fun OnboardingQuotesStep(
         modifier = Modifier.semantics { heading() },
     )
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(4.dp))
+
+    Text(
+        text = "CONTEMPLATIVE TIMER",
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.4.sp),
+        color = MaterialTheme.colorScheme.primary,
+        textAlign = TextAlign.Center,
+    )
+
+    Spacer(modifier = Modifier.height(10.dp))
 
     Text(
         text = "A quiet, distraction-free space for daily meditation. Choose one or more contemplative traditions for your home screen—or keep it completely quote-free.",
@@ -1141,39 +1155,6 @@ private fun OnboardingSwitchRow(
                 checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                 checkedTrackColor = MaterialTheme.colorScheme.primary,
             ),
-        )
-    }
-}
-
-@Composable
-private fun StillnessHaloEmblem(modifier: Modifier = Modifier) {
-    val primary = MaterialTheme.colorScheme.primary
-    val outline = MaterialTheme.colorScheme.outline
-    Canvas(modifier = modifier.size(64.dp)) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val outerRadius = size.minDimension * 0.45f
-        val innerRadius = size.minDimension * 0.27f
-        drawCircle(
-            color = primary.copy(alpha = 0.08f),
-            radius = outerRadius,
-            center = center,
-        )
-        drawCircle(
-            color = outline.copy(alpha = 0.85f),
-            radius = outerRadius,
-            center = center,
-            style = Stroke(width = 1.5.dp.toPx()),
-        )
-        drawCircle(
-            color = primary.copy(alpha = 0.72f),
-            radius = innerRadius,
-            center = center,
-            style = Stroke(width = 1.75.dp.toPx()),
-        )
-        drawCircle(
-            color = primary,
-            radius = 3.5.dp.toPx(),
-            center = center,
         )
     }
 }
