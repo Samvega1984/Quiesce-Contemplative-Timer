@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import com.example.data.local.MeditationPreset
 import com.example.data.local.MeditationSession
+import com.example.data.preferences.UserPreferences
+import com.example.data.quotes.QuoteTradition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -14,15 +16,56 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class RestoredPreferences(
+    val quoteTraditionsCsv: String? = null,
+    val dailyGoalMinutes: Int? = null,
+    val bellVolume: Float? = null,
+    val ambientVolume: Float? = null,
+    val autoDndEnabled: Boolean? = null,
+    val pauseOnInterruption: Boolean? = null,
+    val overtimeEnabled: Boolean? = null,
+    val keepScreenAwake: Boolean? = null,
+    val aodTimerEnabled: Boolean? = null,
+    val vibrationFallback: Boolean? = null,
+    val pureBlackBackground: Boolean? = null,
+    val highVisibilityMode: Boolean? = null,
+    val visualBellCue: Boolean? = null,
+    val reminderEnabled: Boolean? = null,
+    val reminderHour: Int? = null,
+    val reminderMinute: Int? = null,
+    val reminderMessage: String? = null,
+) {
+    val hasAnyValues: Boolean
+        get() = quoteTraditionsCsv != null ||
+            dailyGoalMinutes != null ||
+            bellVolume != null ||
+            ambientVolume != null ||
+            autoDndEnabled != null ||
+            pauseOnInterruption != null ||
+            overtimeEnabled != null ||
+            keepScreenAwake != null ||
+            aodTimerEnabled != null ||
+            vibrationFallback != null ||
+            pureBlackBackground != null ||
+            highVisibilityMode != null ||
+            visualBellCue != null ||
+            reminderEnabled != null ||
+            reminderHour != null ||
+            reminderMinute != null ||
+            reminderMessage != null
+}
+
 data class ImportResult(
     val importedSessions: Int,
     val skippedDuplicates: Int,
     val importedPresets: Int = 0,
+    val restoredPreferences: Boolean = false,
 )
 
 data class ParsedBackup(
     val sessionsToInsert: List<MeditationSession>,
     val presetsToInsert: List<MeditationPreset>,
+    val preferences: RestoredPreferences? = null,
     val summary: ImportResult,
 )
 
@@ -34,50 +77,10 @@ class BackupManager(private val context: Context) {
         uri: Uri,
         sessions: List<MeditationSession>,
         presets: List<MeditationPreset>,
+        preferences: UserPreferences? = null,
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val root = JSONObject().apply {
-                put("app", "Stillness")
-                put("version", 1)
-                put("exported_at", isoFormat.format(Date()))
-
-                val sessionsArr = JSONArray()
-                sessions.forEach { s ->
-                    sessionsArr.put(
-                        JSONObject().apply {
-                            put("start_timestamp", s.startTimestamp)
-                            put("duration_seconds", s.durationSeconds)
-                            put("preset_name", s.presetName)
-                            put("notes", s.notes)
-                        }
-                    )
-                }
-                put("sessions", sessionsArr)
-
-                val presetsArr = JSONArray()
-                presets.forEach { p ->
-                    presetsArr.put(
-                        JSONObject().apply {
-                            put("name", p.name)
-                            put("duration_sec", p.durationSec)
-                            put("warmup_sec", p.warmupSec)
-                            put("start_bell", p.startBell)
-                            put("start_bell_strikes", p.startBellStrikes)
-                            put("interval_mode", p.intervalMode)
-                            put("interval_sec", p.intervalSec)
-                            put("interval_bell", p.intervalBell)
-                            put("end_bell", p.endBell)
-                            put("end_bell_strikes", p.endBellStrikes)
-                            put("bell_strike_interval_sec", p.bellStrikeIntervalSec)
-                            put("ambient_sound", p.ambientSound)
-                            p.autoDnd?.let { put("auto_dnd", it) }
-                            p.overtimeEnabled?.let { put("overtime_enabled", it) }
-                            p.keepScreenAwake?.let { put("keep_screen_awake", it) }
-                        }
-                    )
-                }
-                put("presets", presetsArr)
-            }
+            val root = buildExportJson(sessions, presets, preferences)
 
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(root.toString(2).toByteArray(Charsets.UTF_8))
@@ -85,6 +88,82 @@ class BackupManager(private val context: Context) {
             } ?: error("Unable to open destination file")
 
             sessions.size
+        }
+    }
+
+    internal fun buildExportJson(
+        sessions: List<MeditationSession>,
+        presets: List<MeditationPreset>,
+        preferences: UserPreferences? = null,
+    ): JSONObject = JSONObject().apply {
+        put("app", "Stillness")
+        put("version", 2)
+        put("exported_at", isoFormat.format(Date()))
+
+        val sessionsArr = JSONArray()
+        sessions.forEach { s ->
+            sessionsArr.put(
+                JSONObject().apply {
+                    put("start_timestamp", s.startTimestamp)
+                    put("duration_seconds", s.durationSeconds)
+                    put("preset_name", s.presetName)
+                    put("notes", s.notes)
+                }
+            )
+        }
+        put("sessions", sessionsArr)
+
+        val presetsArr = JSONArray()
+        presets.forEach { p ->
+            presetsArr.put(
+                JSONObject().apply {
+                    put("name", p.name)
+                    put("duration_sec", p.durationSec)
+                    put("warmup_sec", p.warmupSec)
+                    put("start_bell", p.startBell)
+                    put("start_bell_strikes", p.startBellStrikes)
+                    put("interval_mode", p.intervalMode)
+                    put("interval_sec", p.intervalSec)
+                    put("interval_bell", p.intervalBell)
+                    put("end_bell", p.endBell)
+                    put("end_bell_strikes", p.endBellStrikes)
+                    put("bell_strike_interval_sec", p.bellStrikeIntervalSec)
+                    put("ambient_sound", p.ambientSound)
+                    p.autoDnd?.let { put("auto_dnd", it) }
+                    p.overtimeEnabled?.let { put("overtime_enabled", it) }
+                    p.keepScreenAwake?.let { put("keep_screen_awake", it) }
+                }
+            )
+        }
+        put("presets", presetsArr)
+
+        if (preferences != null) {
+            put(
+                "preferences",
+                JSONObject().apply {
+                    val traditionsArr = JSONArray()
+                    QuoteTradition.normalizeSelection(preferences.quoteTraditions).forEach {
+                        traditionsArr.put(it.id)
+                    }
+                    put("quote_traditions", traditionsArr)
+                    put("daily_goal_minutes", preferences.dailyGoalMinutes)
+                    put("bell_volume", preferences.bellVolume.toDouble())
+                    put("ambient_volume", preferences.ambientVolume.toDouble())
+                    put("auto_dnd", preferences.autoDndEnabled)
+                    put("pause_on_interruption", preferences.pauseOnInterruption)
+                    put("overtime_enabled", preferences.overtimeEnabled)
+                    put("keep_screen_awake", preferences.keepScreenAwake)
+                    put("aod_timer_enabled", preferences.aodTimerEnabled)
+                    put("vibration_fallback", preferences.vibrationFallback)
+                    put("pure_black_background", preferences.pureBlackBackground)
+                    put("high_visibility_mode", preferences.highVisibilityMode)
+                    put("visual_bell_cue", preferences.visualBellCue)
+                    put("reminder_enabled", preferences.reminderEnabled)
+                    put("reminder_hour", preferences.reminderHour)
+                    put("reminder_minute", preferences.reminderMinute)
+                    put("reminder_message", preferences.reminderMessage)
+                }
+            )
         }
     }
 
@@ -145,6 +224,11 @@ class BackupManager(private val context: Context) {
         } else {
             emptyList()
         }
+        val parsedPreferences = if (trimmed.startsWith("{")) {
+            parseJsonPreferences(trimmed)
+        } else {
+            null
+        }
 
         val existingKeys = existingSessions
             .map { it.startTimestamp to it.durationSeconds }
@@ -175,10 +259,12 @@ class BackupManager(private val context: Context) {
         return ParsedBackup(
             sessionsToInsert = sessionsToInsert,
             presetsToInsert = presetsToInsert,
+            preferences = parsedPreferences,
             summary = ImportResult(
                 importedSessions = sessionsToInsert.size,
                 skippedDuplicates = skipped,
                 importedPresets = presetsToInsert.size,
+                restoredPreferences = parsedPreferences != null,
             ),
         )
     }
@@ -240,8 +326,75 @@ class BackupManager(private val context: Context) {
         return list
     }
 
+    private fun parseJsonPreferences(content: String): RestoredPreferences? {
+        val obj = JSONObject(content).optJSONObject("preferences") ?: return null
+        val quoteTraditionsCsv: String? = when {
+            !obj.has("quote_traditions") || obj.isNull("quote_traditions") -> null
+            obj.optJSONArray("quote_traditions") != null -> {
+                val arr = obj.optJSONArray("quote_traditions")!!
+                val selected = buildSet {
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optString(i, "").trim()
+                        if (id.isNotEmpty()) {
+                            val t = QuoteTradition.fromId(id)
+                            if (t in QuoteTradition.selectableTraditions) add(t)
+                        }
+                    }
+                }
+                QuoteTradition.encodeSelection(selected)
+            }
+            else -> {
+                val raw = obj.optString("quote_traditions", "")
+                QuoteTradition.encodeSelection(QuoteTradition.decodeSelection(raw))
+            }
+        }
+
+        val restored = RestoredPreferences(
+            quoteTraditionsCsv = quoteTraditionsCsv,
+            dailyGoalMinutes = obj.optNullableInt("daily_goal_minutes")?.coerceIn(1, 180),
+            bellVolume = obj.optNullableFloat("bell_volume")?.coerceIn(0f, 1f),
+            ambientVolume = obj.optNullableFloat("ambient_volume")?.coerceIn(0f, 1f),
+            autoDndEnabled = obj.optNullableBoolean("auto_dnd"),
+            pauseOnInterruption = obj.optNullableBoolean("pause_on_interruption"),
+            overtimeEnabled = obj.optNullableBoolean("overtime_enabled"),
+            keepScreenAwake = obj.optNullableBoolean("keep_screen_awake"),
+            aodTimerEnabled = obj.optNullableBoolean("aod_timer_enabled"),
+            vibrationFallback = obj.optNullableBoolean("vibration_fallback"),
+            pureBlackBackground = obj.optNullableBoolean("pure_black_background"),
+            highVisibilityMode = obj.optNullableBoolean("high_visibility_mode"),
+            visualBellCue = obj.optNullableBoolean("visual_bell_cue"),
+            reminderEnabled = obj.optNullableBoolean("reminder_enabled"),
+            reminderHour = obj.optNullableInt("reminder_hour")?.coerceIn(0, 23),
+            reminderMinute = obj.optNullableInt("reminder_minute")?.coerceIn(0, 59),
+            reminderMessage = obj.optNullableString("reminder_message"),
+        )
+        return restored.takeIf { it.hasAnyValues }
+    }
+
     private fun JSONObject.optNullableBoolean(key: String): Boolean? {
         return if (has(key) && !isNull(key)) optBoolean(key) else null
+    }
+
+    private fun JSONObject.optNullableInt(key: String): Int? {
+        return if (has(key) && !isNull(key)) {
+            val value = optDouble(key, Double.NaN)
+            if (value.isNaN()) null else value.toInt()
+        } else {
+            null
+        }
+    }
+
+    private fun JSONObject.optNullableFloat(key: String): Float? {
+        return if (has(key) && !isNull(key)) {
+            val value = optDouble(key, Double.NaN)
+            if (value.isNaN()) null else value.toFloat()
+        } else {
+            null
+        }
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        return if (has(key) && !isNull(key)) optString(key) else null
     }
 
     private fun parseCsvSessions(content: String): List<MeditationSession> {

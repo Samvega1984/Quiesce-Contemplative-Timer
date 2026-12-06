@@ -423,6 +423,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         viewModelScope.launch {
             repository.ensureDefaultPresets()
+            val currentPrefs = prefsRepo.getPreferencesOnce()
             prefsRepo.applyInitialSetup(
                 quoteTraditions = traditions,
                 highVisibilityMode = highVisibilityMode,
@@ -437,7 +438,9 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } else {
                 val clamped = durationSec.coerceIn(60, 180 * 60)
-                val target = allPresets.firstOrNull { !it.isFreeSit } ?: allPresets.firstOrNull()
+                val target = allPresets.firstOrNull { it.id == currentPrefs.activePresetId && !it.isFreeSit }
+                    ?: allPresets.firstOrNull { !it.isFreeSit }
+                    ?: allPresets.firstOrNull()
                 if (target != null) {
                     val updated = target.copy(durationSec = clamped)
                     repository.savePreset(updated)
@@ -603,9 +606,12 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val sessions = repository.getAllSessionsOnce()
             val presets = repository.getAllPresetsOnce()
-            val result = backupManager.exportJson(uri, sessions, presets)
+            val prefs = prefsRepo.getPreferencesOnce()
+            val result = backupManager.exportJson(uri, sessions, presets, prefs)
             statusMessage.value = result.fold(
-                onSuccess = { count -> "Exported $count sessions and ${presets.size} profiles to JSON" },
+                onSuccess = { count ->
+                    "Exported $count sessions, ${presets.size} profiles, and settings to JSON"
+                },
                 onFailure = { "Export failed: ${it.localizedMessage ?: "Unknown error"}" },
             )
         }
@@ -629,25 +635,45 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             val result = backupManager.parseImportFile(uri, existingSessions, existingPresets)
             statusMessage.value = result.fold(
                 onSuccess = { parsed ->
+                    var shouldRefreshWidgets = false
                     if (parsed.sessionsToInsert.isNotEmpty()) {
                         repository.insertSessions(parsed.sessionsToInsert)
-                        StillnessWidgetUpdater.updateAllAsync(app)
+                        shouldRefreshWidgets = true
                     }
                     if (parsed.presetsToInsert.isNotEmpty()) {
                         parsed.presetsToInsert.forEach { preset ->
                             repository.savePreset(preset)
                         }
                     }
+                    if (parsed.preferences != null) {
+                        prefsRepo.restoreFromBackup(parsed.preferences)
+                        val updatedPrefs = prefsRepo.getPreferencesOnce()
+                        audioEngine.setBellVolume(updatedPrefs.bellVolume)
+                        audioEngine.setAmbientVolume(updatedPrefs.ambientVolume)
+                        if (updatedPrefs.reminderEnabled) {
+                            reminderScheduler.scheduleDaily(
+                                updatedPrefs.reminderHour,
+                                updatedPrefs.reminderMinute,
+                            )
+                        } else {
+                            reminderScheduler.cancel()
+                        }
+                        shouldRefreshWidgets = true
+                    }
+                    if (shouldRefreshWidgets) {
+                        StillnessWidgetUpdater.updateAllAsync(app)
+                    }
                     val s = parsed.summary
                     val parts = buildList {
                         if (s.importedSessions > 0) add("${s.importedSessions} sessions")
                         if (s.importedPresets > 0) add("${s.importedPresets} profiles")
+                        if (s.restoredPreferences) add("settings")
                     }
                     when {
                         parts.isNotEmpty() && s.skippedDuplicates > 0 ->
-                            "Imported ${parts.joinToString(" and ")} (${s.skippedDuplicates} duplicates skipped)"
+                            "Imported ${parts.joinToString(", ")} (${s.skippedDuplicates} duplicates skipped)"
                         parts.isNotEmpty() ->
-                            "Imported ${parts.joinToString(" and ")}"
+                            "Imported ${parts.joinToString(", ")}"
                         s.skippedDuplicates > 0 ->
                             "All ${s.skippedDuplicates} sessions already exist"
                         else -> "No new sessions or profiles found in file"

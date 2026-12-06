@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -54,6 +59,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Settings
@@ -147,6 +153,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.local.MeditationPreset
 import com.example.data.model.AmbientSound
+import com.example.data.model.BellSound
 import com.example.data.model.IntervalMode
 import com.example.data.quotes.ContemplativeQuote
 import com.example.data.quotes.ContemplativeQuotes
@@ -195,17 +202,46 @@ fun TimerScreen(
     val fontScale = LocalDensity.current.fontScale
     val useLargeLabels = highVis || fontScale >= 1.35f
 
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
     var reduceMotion by remember { mutableStateOf(StillnessAccessibility.isReduceMotionEnabled(context)) }
+    var isDeviceMediaMuted by remember {
+        mutableStateOf((audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) == 0)
+    }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, audioManager) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 onRefreshDndPermission()
                 reduceMotion = StillnessAccessibility.isReduceMotionEnabled(context)
+                isDeviceMediaMuted = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) == 0
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(context, audioManager) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                isDeviceMediaMuted = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) == 0
+            }
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            true
+        }.getOrDefault(false)
+        onDispose {
+            if (registered) {
+                runCatching { context.unregisterReceiver(receiver) }
+            }
+        }
     }
 
     val dailyGoalMet = uiState.dailyGoalMet
@@ -218,6 +254,7 @@ fun TimerScreen(
     var showDurationSheet by remember { mutableStateOf(false) }
     var showStopConfirmDialog by remember { mutableStateOf(false) }
     var showDndRationaleDialog by remember { mutableStateOf(false) }
+    var pendingEnableDndAfterSettings by remember { mutableStateOf(false) }
     var showPresetMenu by remember { mutableStateOf(false) }
     var hideClockDigits by remember { mutableStateOf(false) }
     val quoteTraditions = uiState.preferences.quoteTraditions
@@ -226,12 +263,31 @@ fun TimerScreen(
         mutableIntStateOf(ContemplativeQuotes.indexForDay(quoteTraditions, uiState.today))
     }
 
+    LaunchedEffect(uiState.hasDndPermission, pendingEnableDndAfterSettings) {
+        if (pendingEnableDndAfterSettings && uiState.hasDndPermission) {
+            pendingEnableDndAfterSettings = false
+            if (!uiState.activePreset.effectiveAutoDnd(uiState.preferences.autoDndEnabled)) {
+                onToggleQuickDnd()
+            }
+        }
+    }
+
+    val presetHasAudibleBell = remember(uiState.activePreset) {
+        val p = uiState.activePreset
+        p.startBellEnum != BellSound.NONE ||
+            p.endBellEnum != BellSound.NONE ||
+            (p.intervalModeEnum != IntervalMode.OFF && p.intervalBellEnum != BellSound.NONE)
+    }
+    val isAppBellMuted = uiState.preferences.bellVolume <= 0.01f
+    val showMutedHeadsUp = !isActive && presetHasAudibleBell && (isDeviceMediaMuted || isAppBellMuted)
+
     // Visual Bell Cue pulse (helpful for deaf/hard-of-hearing users or silent sits)
     var lastSeenBellPulse by remember { mutableIntStateOf(timer.bellPulseCount) }
     val visualBellPulseAlpha = remember { Animatable(0f) }
+    val allowVisualBellPulse = isActive || timer.phase == TimerPhase.COMPLETED
 
-    LaunchedEffect(timer.bellPulseCount, uiState.preferences.visualBellCue, isActive, reduceMotion) {
-        if (uiState.preferences.visualBellCue && isActive && timer.bellPulseCount > lastSeenBellPulse) {
+    LaunchedEffect(timer.bellPulseCount, uiState.preferences.visualBellCue, allowVisualBellPulse, reduceMotion) {
+        if (uiState.preferences.visualBellCue && allowVisualBellPulse && timer.bellPulseCount > lastSeenBellPulse) {
             if (reduceMotion) {
                 visualBellPulseAlpha.snapTo(0.65f)
                 delay(1100L)
@@ -247,6 +303,7 @@ fun TimerScreen(
 
     LaunchedEffect(isActive) {
         if (!isActive) hideClockDigits = false
+        if (isActive) pendingEnableDndAfterSettings = false
     }
 
     val chromeAlpha by animateFloatAsState(
@@ -267,17 +324,6 @@ fun TimerScreen(
             .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        // Soft warm screen-edge glow on bell strikes when Visual Bell Pulse is enabled
-        if (visualBellPulseAlpha.value > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .border(
-                        width = 5.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = visualBellPulseAlpha.value * 0.85f),
-                    ),
-            )
-        }
 
         Column(
             modifier = Modifier
@@ -512,8 +558,8 @@ fun TimerScreen(
             // Whisper-quiet per-session quick toggles (visible only while idle so active meditation stays distraction-free)
             AnimatedVisibility(
                 visible = !isActive,
-                enter = fadeIn(tween(320)),
-                exit = fadeOut(tween(220)),
+                enter = fadeIn(tween(if (reduceMotion) 0 else 320)),
+                exit = fadeOut(tween(if (reduceMotion) 0 else 220)),
             ) {
                 QuickSessionTogglesRow(
                     dndActive = effectiveDnd,
@@ -538,6 +584,66 @@ fun TimerScreen(
                     },
                     modifier = Modifier.padding(top = 6.dp),
                 )
+            }
+
+            // Whisper-quiet heads-up only if bells are enabled on this preset but media/bell volume is 0
+            AnimatedVisibility(
+                visible = showMutedHeadsUp,
+                enter = fadeIn(tween(if (reduceMotion) 0 else 260)),
+                exit = fadeOut(tween(if (reduceMotion) 0 else 180)),
+            ) {
+                val warningLabel = stringResource(
+                    if (isDeviceMediaMuted) R.string.muted_media_warning else R.string.muted_bell_warning
+                )
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (isDeviceMediaMuted && audioManager != null) {
+                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                            val targetVol = (maxVol * 0.5f).toInt().coerceAtLeast(1)
+                            runCatching {
+                                audioManager.setStreamVolume(
+                                    AudioManager.STREAM_MUSIC,
+                                    targetVol,
+                                    AudioManager.FLAG_SHOW_UI,
+                                )
+                            }
+                            isDeviceMediaMuted =
+                                (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) == 0
+                        } else {
+                            onNavigateSettings()
+                        }
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.16f else 0.10f),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.55f else 0.30f),
+                    ),
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("muted_volume_warning"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = warningLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             // Center countdown / Free Sit dial
@@ -679,7 +785,7 @@ fun TimerScreen(
                         ActiveSessionControls(
                             isPaused = timer.phase == TimerPhase.PAUSED,
                             isFreeSit = timer.isFreeSit,
-                            canStrikeBell = timer.isFreeSit && timer.phase == TimerPhase.RUNNING,
+                            canStrikeBell = timer.phase == TimerPhase.RUNNING,
                             useLargeLabels = useLargeLabels,
                             onTogglePause = {
                                 if (timer.phase == TimerPhase.PAUSED) {
@@ -728,14 +834,26 @@ fun TimerScreen(
         // Completion calm overlay
         AnimatedVisibility(
             visible = timer.phase == TimerPhase.COMPLETED,
-            enter = fadeIn(tween(450)),
-            exit = fadeOut(tween(300)),
+            enter = fadeIn(tween(if (reduceMotion) 0 else 450)),
+            exit = fadeOut(tween(if (reduceMotion) 0 else 300)),
         ) {
             CompletionOverlay(
                 durationSec = timer.completedDurationSec,
                 streakCount = timer.completedStreak,
                 presetName = timer.presetName,
                 onDismiss = onDismissCompletion,
+            )
+        }
+
+        // Soft warm screen-edge glow on every bell strike (rendered above active & completion layers)
+        if (visualBellPulseAlpha.value > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(
+                        width = 5.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = visualBellPulseAlpha.value * 0.85f),
+                    ),
             )
         }
     }
@@ -857,6 +975,7 @@ fun TimerScreen(
                 Button(
                     onClick = {
                         showDndRationaleDialog = false
+                        pendingEnableDndAfterSettings = true
                         context.startActivity(
                             Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
                         )
@@ -867,7 +986,12 @@ fun TimerScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDndRationaleDialog = false }) {
+                TextButton(
+                    onClick = {
+                        pendingEnableDndAfterSettings = false
+                        showDndRationaleDialog = false
+                    }
+                ) {
                     Text("Not now")
                 }
             },
@@ -1060,16 +1184,16 @@ private fun TimerDialDisplay(
         TimerPhase.WARMUP -> "Settle in"
         TimerPhase.RUNNING -> when {
             timer.isFreeSit && activePreset.ambientSoundEnum != AmbientSound.SILENCE ->
-                "${activePreset.ambientSoundEnum.displayName} · Free sit"
+                "${activePreset.ambientSoundEnum.displayName} · tap to hide"
             timer.isFreeSit ->
                 "Free sit · tap to hide clock"
             activePreset.ambientSoundEnum != AmbientSound.SILENCE ->
-                activePreset.ambientSoundEnum.displayName
+                "${activePreset.ambientSoundEnum.displayName} · tap to hide"
             else ->
                 "In stillness · tap to hide"
         }
         TimerPhase.OVERTIME ->
-            "Overtime · ${formatSessionDurationReadable(timer.totalDurationSec)} complete"
+            "Overtime · tap to hide"
         TimerPhase.PAUSED ->
             if (timer.pausedByInterruption) "Paused · Call or audio" else "Paused"
         TimerPhase.COMPLETED -> "Complete"
@@ -1333,6 +1457,7 @@ private fun TimerDialDisplay(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActiveSessionControls(
     isPaused: Boolean,
@@ -1383,9 +1508,12 @@ private fun ActiveSessionControls(
     }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(if (useLargeLabels) 14.dp else 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(
+                space = if (useLargeLabels) 12.dp else 24.dp,
+                alignment = Alignment.CenterHorizontally,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
         ) {
             // Pause / Resume button
             if (useLargeLabels) {
@@ -1542,7 +1670,7 @@ private fun ActiveSessionControls(
                 }
             }
 
-            // Quiet manual mindfulness bell button during active Free Sit
+            // Quiet manual mindfulness bell button during active running sits
             if (canStrikeBell) {
                 Surface(
                     onClick = onStrikeBell,
@@ -1554,6 +1682,7 @@ private fun ActiveSessionControls(
                         MaterialTheme.colorScheme.outline.copy(alpha = 0.8f),
                     ),
                     modifier = Modifier
+                        .align(Alignment.CenterVertically)
                         .size(if (useLargeLabels) 62.dp else 54.dp)
                         .testTag("strike_bell_button"),
                 ) {

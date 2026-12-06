@@ -98,6 +98,7 @@ class AcousticAudioEngine(private val context: Context) {
         vibrate: Boolean = false,
         volume: Float = 0.92f,
         strikeIntervalSec: Int = 0,
+        onStrike: (() -> Unit)? = null,
     ) {
         playBellInternal(
             sound = sound,
@@ -106,6 +107,7 @@ class AcousticAudioEngine(private val context: Context) {
             volume = volume,
             isPreview = false,
             strikeIntervalSec = strikeIntervalSec,
+            onStrike = onStrike,
         )
     }
 
@@ -150,16 +152,19 @@ class AcousticAudioEngine(private val context: Context) {
         volume: Float,
         isPreview: Boolean,
         strikeIntervalSec: Int,
+        onStrike: (() -> Unit)? = null,
     ) {
         multiStrikeJob?.cancel()
         val clampedStrikes = strikes.coerceIn(1, 3)
         val strikeSpacingMs = computeStrikeSpacingMs(sound, strikeIntervalSec)
 
         if (sound == BellSound.NONE) {
-            if (vibrate) {
+            if (vibrate || onStrike != null) {
                 multiStrikeJob = scope.launch {
                     repeat(clampedStrikes) { index ->
-                        triggerHapticPulse(strong = true)
+                        if (!isActive) return@launch
+                        if (vibrate) triggerHapticPulse(strong = true)
+                        onStrike?.invoke()
                         if (index < clampedStrikes - 1) delay(strikeSpacingMs)
                     }
                 }
@@ -173,6 +178,7 @@ class AcousticAudioEngine(private val context: Context) {
             repeat(clampedStrikes) { index ->
                 if (!isActive) return@launch
                 if (vibrate) triggerHapticPulse(strong = index == 0)
+                onStrike?.invoke()
                 val effectiveVolume = (volume * bellVolume).coerceIn(0f, 1f)
                 if (effectiveVolume > 0.005f) {
                     enqueueBellVoice(pcm, effectiveVolume, isPreview)

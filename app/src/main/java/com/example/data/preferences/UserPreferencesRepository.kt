@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.backup.RestoredPreferences
 import com.example.data.quotes.QuoteTradition
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -236,5 +237,36 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setReminderMessage(message: String) {
         context.stillnessDataStore.edit { it[Keys.REMINDER_MESSAGE] = message }
+    }
+
+    suspend fun restoreFromBackup(restored: RestoredPreferences) {
+        context.stillnessDataStore.edit { prefs ->
+            restored.quoteTraditionsCsv?.let { csv ->
+                val normalized = QuoteTradition.normalizeSelection(QuoteTradition.decodeSelection(csv))
+                prefs[Keys.QUOTE_TRADITIONS_CSV] = QuoteTradition.encodeSelection(normalized)
+                prefs[Keys.SHOW_DAILY_QUOTE] = normalized.isNotEmpty()
+                prefs[Keys.QUOTE_TRADITION] = when {
+                    normalized.isEmpty() -> QuoteTradition.NONE.id
+                    normalized.size == 1 -> normalized.first().id
+                    else -> QuoteTradition.ALL.id
+                }
+            }
+            restored.dailyGoalMinutes?.let { prefs[Keys.DAILY_GOAL_MINUTES] = it.coerceIn(1, 180) }
+            restored.bellVolume?.let { prefs[Keys.BELL_VOLUME] = it.coerceIn(0f, 1f) }
+            restored.ambientVolume?.let { prefs[Keys.AMBIENT_VOLUME] = it.coerceIn(0f, 1f) }
+            restored.autoDndEnabled?.let { prefs[Keys.AUTO_DND_ENABLED] = it }
+            restored.pauseOnInterruption?.let { prefs[Keys.PAUSE_ON_INTERRUPTION] = it }
+            restored.overtimeEnabled?.let { prefs[Keys.OVERTIME_ENABLED] = it }
+            restored.keepScreenAwake?.let { prefs[Keys.KEEP_SCREEN_AWAKE] = it }
+            restored.aodTimerEnabled?.let { prefs[Keys.AOD_TIMER_ENABLED] = it }
+            restored.vibrationFallback?.let { prefs[Keys.VIBRATION_FALLBACK] = it }
+            restored.pureBlackBackground?.let { prefs[Keys.PURE_BLACK_BACKGROUND] = it }
+            restored.highVisibilityMode?.let { prefs[Keys.HIGH_VISIBILITY_MODE] = it }
+            restored.visualBellCue?.let { prefs[Keys.VISUAL_BELL_CUE] = it }
+            restored.reminderEnabled?.let { prefs[Keys.REMINDER_ENABLED] = it }
+            restored.reminderHour?.let { prefs[Keys.REMINDER_HOUR] = it.coerceIn(0, 23) }
+            restored.reminderMinute?.let { prefs[Keys.REMINDER_MINUTE] = it.coerceIn(0, 59) }
+            restored.reminderMessage?.let { prefs[Keys.REMINDER_MESSAGE] = it }
+        }
     }
 }

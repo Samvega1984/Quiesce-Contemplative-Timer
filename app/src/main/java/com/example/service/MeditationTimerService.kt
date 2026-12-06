@@ -64,6 +64,7 @@ class MeditationTimerService : Service() {
     private var firedIntervals = mutableSetOf<Int>()
     private var lastNotificationSec: Long = -1L
     private var lastAodProgressBucket: Int = -1
+    private var notifiedCanFinish: Boolean = false
 
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -111,6 +112,7 @@ class MeditationTimerService : Service() {
         firedIntervals.clear()
         lastNotificationSec = -1L
         lastAodProgressBucket = -1
+        notifiedCanFinish = false
         autoResumeOnFocusGain = false
 
         serviceScope.launch {
@@ -221,12 +223,14 @@ class MeditationTimerService : Service() {
             phaseEndRealtime = nowRealtime + totalMs
         }
         firedIntervals.clear()
+        notifiedCanFinish = false
 
         app.audioEngine.playBell(
             sound = preset.startBellEnum,
             strikes = preset.startBellStrikes,
             vibrate = vibrationFallback || preset.startBellEnum == BellSound.NONE,
             strikeIntervalSec = preset.bellStrikeIntervalSec,
+            onStrike = { TimerStateHolder.recordBellPulse() },
         )
         if (preset.ambientSoundEnum != AmbientSound.SILENCE) {
             app.audioEngine.startAmbient(preset.ambientSoundEnum)
@@ -247,7 +251,7 @@ class MeditationTimerService : Service() {
                 pausedByInterruption = false,
                 intervalMilestonesSec = milestones,
                 sessionStartWallMillis = sessionStartWallMillis,
-                bellPulseCount = it.bellPulseCount + 1,
+                bellPulseCount = it.bellPulseCount,
             )
         }
         lastNotificationSec = -1L
@@ -297,8 +301,8 @@ class MeditationTimerService : Service() {
                                 strikes = 1,
                                 vibrate = vibrationFallback && preset.intervalBellEnum == BellSound.NONE,
                                 volume = 0.72f,
+                                onStrike = { TimerStateHolder.recordBellPulse() },
                             )
-                            TimerStateHolder.recordBellPulse()
                         }
                     }
 
@@ -310,12 +314,21 @@ class MeditationTimerService : Service() {
                         )
                     }
 
+                    val canFinish = elapsedSec >= 30
+                    if (canFinish && !notifiedCanFinish) {
+                        notifiedCanFinish = true
+                        if (aodTimerEnabled) {
+                            postActiveNotificationForCurrentState()
+                        }
+                    }
+
                     if (!aodTimerEnabled) {
                         updateNotificationIfNeeded(
                             spec = NotificationTimerSpec(
                                 title = preset.name,
                                 text = "Free sit · ${formatElapsedClock(elapsedMs)}",
                                 isPaused = false,
+                                canFinishAndLog = canFinish,
                             ),
                             secKey = elapsedSec.toLong(),
                         )
@@ -335,8 +348,8 @@ class MeditationTimerService : Service() {
                                 strikes = 1,
                                 vibrate = vibrationFallback && preset.intervalBellEnum == BellSound.NONE,
                                 volume = 0.72f,
+                                onStrike = { TimerStateHolder.recordBellPulse() },
                             )
-                            TimerStateHolder.recordBellPulse()
                         }
                     }
 
@@ -348,17 +361,24 @@ class MeditationTimerService : Service() {
                         )
                     }
 
+                    val canFinish = elapsedSec >= 30
+                    val crossedFinishThreshold = canFinish && !notifiedCanFinish
+                    if (crossedFinishThreshold) {
+                        notifiedCanFinish = true
+                    }
+
                     if (aodTimerEnabled) {
                         // Gently sync progress bar every 30s without waking/flickering AOD every second;
                         // the native OS chronometer ticks every second smoothly on AOD & Lock Screen.
                         val bucket = elapsedSec / 30
-                        if (bucket != lastAodProgressBucket && remaining > 1000L) {
+                        if ((bucket != lastAodProgressBucket || crossedFinishThreshold) && remaining > 1000L) {
                             lastAodProgressBucket = bucket
                             updateNotification(
                                 NotificationTimerSpec(
                                     title = preset.name,
                                     text = "${(preset.durationSec / 60).coerceAtLeast(1)}m meditation",
                                     isPaused = false,
+                                    canFinishAndLog = canFinish,
                                     chronometerBaseWallMs = System.currentTimeMillis() + remaining,
                                     chronometerCountDown = true,
                                     progressMax = preset.durationSec,
@@ -372,6 +392,7 @@ class MeditationTimerService : Service() {
                                 title = preset.name,
                                 text = "${formatClock(remaining)} remaining",
                                 isPaused = false,
+                                canFinishAndLog = canFinish,
                                 progressMax = preset.durationSec,
                                 progressCurrent = elapsedSec,
                             ),
@@ -401,6 +422,7 @@ class MeditationTimerService : Service() {
             strikes = preset.endBellStrikes,
             vibrate = vibrationFallback || preset.endBellEnum == BellSound.NONE,
             strikeIntervalSec = preset.bellStrikeIntervalSec,
+            onStrike = { TimerStateHolder.recordBellPulse() },
         )
         overtimeAccumulatedMillis = 0L
         overtimeSegmentStartRealtime = SystemClock.elapsedRealtime()
@@ -414,7 +436,6 @@ class MeditationTimerService : Service() {
                 overtimeMillis = 0L,
                 elapsedMeditationSec = preset.durationSec,
                 pausedByInterruption = false,
-                bellPulseCount = it.bellPulseCount + 1,
             )
         }
         postActiveNotificationForCurrentState()
@@ -701,8 +722,8 @@ class MeditationTimerService : Service() {
             strikes = 1,
             vibrate = vibrationFallback || sound == BellSound.NONE,
             volume = 0.85f,
+            onStrike = { TimerStateHolder.recordBellPulse() },
         )
-        TimerStateHolder.recordBellPulse()
     }
 
     private fun stopEarly(logElapsed: Boolean) {
@@ -730,6 +751,7 @@ class MeditationTimerService : Service() {
                     strikes = preset.endBellStrikes,
                     vibrate = vibrationFallback || preset.endBellEnum == BellSound.NONE,
                     strikeIntervalSec = preset.bellStrikeIntervalSec,
+                    onStrike = { TimerStateHolder.recordBellPulse() },
                 )
             } else {
                 releaseWakeLock()
@@ -781,6 +803,7 @@ class MeditationTimerService : Service() {
             strikes = preset.endBellStrikes,
             vibrate = vibrationFallback || preset.endBellEnum == BellSound.NONE,
             strikeIntervalSec = preset.bellStrikeIntervalSec,
+            onStrike = { TimerStateHolder.recordBellPulse() },
         )
         abandonAudioFocus()
         app.dndManager.restoreDndIfChanged()
@@ -897,6 +920,7 @@ class MeditationTimerService : Service() {
                         title = preset.name,
                         text = if (aodTimerEnabled) "Free sit · Mindfulness" else "Free sit · ${formatElapsedClock(elapsedMs)}",
                         isPaused = false,
+                        canFinishAndLog = (elapsedMs / 1000L) >= 30L,
                         chronometerBaseWallMs = nowWall - elapsedMs,
                         chronometerCountDown = false,
                     )
@@ -914,6 +938,7 @@ class MeditationTimerService : Service() {
                             "${formatClock(remaining)} remaining"
                         },
                         isPaused = false,
+                        canFinishAndLog = elapsedSec >= 30,
                         chronometerBaseWallMs = nowWall + remaining,
                         chronometerCountDown = true,
                         progressMax = preset.durationSec,
@@ -929,6 +954,7 @@ class MeditationTimerService : Service() {
                     text = if (aodTimerEnabled) "Overtime · Keep sitting" else "Overtime · +${formatElapsedClock(overtimeMs)}",
                     isPaused = false,
                     isOvertime = true,
+                    canFinishAndLog = true,
                     chronometerBaseWallMs = nowWall - overtimeMs,
                     chronometerCountDown = false,
                 )
@@ -947,6 +973,7 @@ class MeditationTimerService : Service() {
                     text = detail,
                     isPaused = true,
                     isOvertime = wasPausedInOvertime,
+                    canFinishAndLog = current.elapsedMeditationSec >= 30,
                     shortCriticalText = "Paused",
                 )
             }
@@ -992,6 +1019,7 @@ class MeditationTimerService : Service() {
         val text: String,
         val isPaused: Boolean,
         val isOvertime: Boolean = false,
+        val canFinishAndLog: Boolean = false,
         val chronometerBaseWallMs: Long? = null,
         val chronometerCountDown: Boolean = true,
         val progressMax: Int = 0,
@@ -1092,14 +1120,14 @@ class MeditationTimerService : Service() {
                 this,
                 2,
                 Intent(this, MeditationTimerService::class.java).apply {
-                    action = ACTION_STOP_DISCARD
+                    action = ACTION_STOP_FINISH
                 },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
 
             builder
                 .addAction(0, if (spec.isPaused) "Resume" else "Pause", toggleActionIntent)
-                .addAction(0, "Stop", stopIntent)
+                .addAction(0, if (spec.canFinishAndLog) "Finish & Log" else "Stop", stopIntent)
         }
 
         return builder.build()

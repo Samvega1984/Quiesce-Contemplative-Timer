@@ -1,10 +1,15 @@
 package com.example
 
+import com.example.audio.AcousticAudioEngine
+import com.example.data.backup.RestoredPreferences
+import com.example.data.local.MeditationPreset
+import com.example.data.model.BellSound
 import com.example.data.preferences.UserPreferences
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.PaliQuotes
 import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.CalendarDay
+import com.example.service.TimerStateHolder
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -51,5 +56,40 @@ class ExampleUnitTest {
     assertNull(ContemplativeQuotes.quoteForDay(emptySet(), CalendarDay(2026, 12, 5)))
     assertNotNull(ContemplativeQuotes.quoteForDay(selected, CalendarDay(2026, 12, 5)))
     assertEquals(setOf(QuoteTradition.EARLY_BUDDHIST), UserPreferences().quoteTraditions)
+  }
+
+  @Test
+  fun restoredPreferences_detectsEmptyAndPopulatedPayloads() {
+    assertFalse(RestoredPreferences().hasAnyValues)
+    assertTrue(RestoredPreferences(dailyGoalMinutes = 25).hasAnyValues)
+    assertTrue(RestoredPreferences(quoteTraditionsCsv = "").hasAnyValues)
+    assertTrue(RestoredPreferences(highVisibilityMode = true).hasAnyValues)
+  }
+
+  @Test
+  fun bellPulseAndStrikeSpacing_workForMultiStrikeBowingAndDefaults() {
+    val startPulse = TimerStateHolder.state.value.bellPulseCount
+    TimerStateHolder.recordBellPulse()
+    TimerStateHolder.recordBellPulse()
+    TimerStateHolder.recordBellPulse()
+    assertEquals(startPulse + 3, TimerStateHolder.state.value.bellPulseCount)
+
+    // Custom bowing interval overrides default bell spacing
+    assertEquals(12_000L, AcousticAudioEngine.computeStrikeSpacingMs(BellSound.TIBETAN_BOWL, 12))
+    // Upper clamp at MAX_STRIKE_INTERVAL_SEC (30s)
+    assertEquals(30_000L, AcousticAudioEngine.computeStrikeSpacingMs(BellSound.ZEN_GONG, 99))
+    // Default natural spacing when strikeIntervalSec == 0
+    assertEquals(2_600L, AcousticAudioEngine.computeStrikeSpacingMs(BellSound.TIBETAN_BOWL, 0))
+  }
+
+  @Test
+  fun presetBehaviorOverrides_inheritDefaultsOrOverridePerSession() {
+    val defaultPreset = MeditationPreset(name = "Morning", durationSec = 20 * 60)
+    assertFalse(defaultPreset.effectiveAutoDnd(appDefault = false))
+    assertTrue(defaultPreset.effectiveAutoDnd(appDefault = true))
+
+    val morningDndOn = defaultPreset.copy(autoDnd = true, overtimeEnabled = false)
+    assertTrue(morningDndOn.effectiveAutoDnd(appDefault = false))
+    assertFalse(morningDndOn.effectiveOvertime(appDefault = true))
   }
 }
