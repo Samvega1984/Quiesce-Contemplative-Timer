@@ -47,7 +47,7 @@ class StillnessTileService : TileService() {
                     }
                 }
 
-                tile.label = "Stillness"
+                tile.label = "Quiesce"
                 tile.state = if (timer.isActiveSession) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     tile.subtitle = subtitleText

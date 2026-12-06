@@ -1784,7 +1784,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             OutlinedButton(
-                                onClick = { exportJsonLauncher.launch("stillness_backup.json") },
+                                onClick = { exportJsonLauncher.launch("quiesce_backup.json") },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
@@ -1799,7 +1799,7 @@ fun SettingsScreen(
                                 Text("Export JSON")
                             }
                             OutlinedButton(
-                                onClick = { exportCsvLauncher.launch("stillness_history.csv") },
+                                onClick = { exportCsvLauncher.launch("quiesce_history.csv") },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
@@ -2171,7 +2171,7 @@ private fun HealthConnectSettingsCard(
         when {
             status.availability == HealthConnectAvailability.UNAVAILABLE -> {
                 Text(
-                    text = "Health Connect is not installed or supported on this device. Your sessions remain safely stored locally in Stillness.",
+                    text = "Health Connect is not installed or supported on this device. Your sessions remain safely stored locally in Quiesce.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

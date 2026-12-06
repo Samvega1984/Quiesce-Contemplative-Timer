@@ -515,7 +515,7 @@ private fun OnboardingQuotesStep(
     StillnessHaloEmblem(modifier = Modifier.padding(top = 6.dp, bottom = 14.dp))
 
     Text(
-        text = "Welcome to Stillness",
+        text = "Welcome to Quiesce",
         style = if (cleanSans) {
             MaterialTheme.typography.headlineMedium.copy(
                 fontFamily = FontFamily.SansSerif,
@@ -969,7 +969,7 @@ private fun OnboardingComfortStep(
     Spacer(modifier = Modifier.height(8.dp))
 
     Text(
-        text = "Tailor Stillness for settling into practice, dim rooms, and glasses-off readability.",
+        text = "Tailor Quiesce for settling into practice, dim rooms, and glasses-off readability.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,

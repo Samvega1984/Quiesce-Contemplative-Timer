@@ -378,9 +378,9 @@ object StillnessWidgetUpdater {
             "${snapshot.todayMinutes} of ${snapshot.dailyGoalMinutes} daily minutes completed."
         }
         return if (hideStreak) {
-            "Stillness meditation widget. Practiced ${snapshot.daysLast7} of the last 7 days. $goalStatus"
+            "Quiesce contemplative timer widget. Practiced ${snapshot.daysLast7} of the last 7 days. $goalStatus"
         } else {
-            "Stillness meditation widget. Current streak ${snapshot.currentStreak} days. Longest streak ${snapshot.longestStreak} days. $goalStatus"
+            "Quiesce contemplative timer widget. Current streak ${snapshot.currentStreak} days. Longest streak ${snapshot.longestStreak} days. $goalStatus"
         }
     }
 

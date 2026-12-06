@@ -59,13 +59,13 @@ class HealthConnectRationaleActivity : ComponentActivity() {
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "Stillness only writes completed meditation sessions to Android Health Connect when you explicitly turn on Health Connect Sync in Settings.",
+                            text = "Quiesce only writes completed meditation sessions to Android Health Connect when you explicitly turn on Health Connect Sync in Settings.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Stillness never reads your other health records, never creates an account, and never sends your practice data to external servers. Everything remains strictly on your device.",
+                            text = "Quiesce never reads your other health records, never creates an account, and never sends your practice data to external servers. Everything remains strictly on your device.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

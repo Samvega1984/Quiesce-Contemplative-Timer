@@ -1022,7 +1022,7 @@ fun TimerScreen(
             },
             text = {
                 Text(
-                    text = "Stillness can silence notifications during \"${uiState.activePreset.name}\" and restore your previous setting automatically when you finish.",
+                    text = "Quiesce can silence notifications during \"${uiState.activePreset.name}\" and restore your previous setting automatically when you finish.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

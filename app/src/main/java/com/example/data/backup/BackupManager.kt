@@ -111,7 +111,7 @@ class BackupManager(private val context: Context) {
         presets: List<MeditationPreset>,
         preferences: UserPreferences? = null,
     ): JSONObject = JSONObject().apply {
-        put("app", "Stillness")
+        put("app", "Quiesce")
         put("version", 2)
         put("exported_at", formatIso(Date()))
 

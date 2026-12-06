@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Stillness</string>
+    <string name="app_name">Quiesce — Contemplative Timer</string>
+    <string name="app_short_name">Quiesce</string>
     <string name="cd_settings">Timer and audio settings</string>
     <string name="cd_history">History and statistics</string>
     <string name="cd_back">Navigate back</string>
@@ -26,14 +27,14 @@
     <string name="notif_channel_reminder_name">Daily Practice Reminder</string>
     <string name="notif_channel_reminder_desc">Single daily reminder for your contemplative practice</string>
     <string name="default_reminder_message">Time to practice</string>
-    <string name="widget_compact_label">Stillness · Streak (1×1)</string>
+    <string name="widget_compact_label">Quiesce · Streak (1×1)</string>
     <string name="widget_compact_description">1×1 square showing current streak, longest streak, and daily goal status. Expands to show a contemplative quote when resized larger.</string>
-    <string name="widget_quote_label">Stillness · Quote &amp; Streak</string>
+    <string name="widget_quote_label">Quiesce · Quote &amp; Streak</string>
     <string name="widget_quote_description">Shows your current streak, longest streak, daily goal progress, and a quiet contemplative quote from your chosen tradition.</string>
     <string name="cd_widget_daily_goal">Daily meditation goal status</string>
     <string name="cd_widget_longest_streak">Longest meditation streak</string>
     <string name="cd_widget_next_quote">Show next quote</string>
-    <string name="qs_tile_label">Stillness</string>
+    <string name="qs_tile_label">Quiesce</string>
     <string name="cd_quick_toggle_dnd">Do Not Disturb for this session</string>
     <string name="cd_quick_toggle_overtime">Overtime continue past bell for this session</string>
     <string name="cd_quick_toggle_awake">Keep screen dimly awake for this session</string>

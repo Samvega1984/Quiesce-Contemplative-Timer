@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Stillness"
+rootProject.name = "Quiesce"
 
 include(":app")

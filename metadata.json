@@ -1,6 +1,6 @@
 {
-  "name": "Stillness",
-  "description": "A minimalist, OLED-first meditation timer and local habit tracker with customizable chimes, ambient soundscapes, and streak tracking.",
+  "name": "Quiesce — Contemplative Timer",
+  "description": "A minimalist, OLED-first contemplative timer and local practice log with customizable bells, stereo ambient soundscapes, multi-tradition quotes, and gentle habit tracking.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
