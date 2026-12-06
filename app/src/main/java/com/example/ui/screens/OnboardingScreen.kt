@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -18,15 +25,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -34,9 +44,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -44,12 +58,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,30 +93,60 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.QuoteTradition
 import com.example.ui.StillnessAccessibility
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.StillnessTheme
+import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+private const val TOTAL_ONBOARDING_STEPS = 3
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun OnboardingScreen(
     initialTraditions: Set<QuoteTradition>,
     initialDurationSec: Int,
+    initialDailyGoalMinutes: Int,
+    initialReminderEnabled: Boolean,
+    initialReminderHour: Int,
+    initialReminderMinute: Int,
+    initialReminderSkipIfGoalMet: Boolean,
+    initialWarmupSec: Int,
     initialHighVisibility: Boolean,
     initialKeepScreenAwake: Boolean,
+    initialVisualBellCue: Boolean,
     pureBlackBackground: Boolean,
+    statusMessage: String?,
+    onClearStatusMessage: () -> Unit,
+    onRestoreBackup: (Uri) -> Unit,
     onComplete: (
         traditions: Set<QuoteTradition>,
         durationSec: Int,
+        dailyGoalMinutes: Int,
+        reminderEnabled: Boolean,
+        reminderHour: Int,
+        reminderMinute: Int,
+        reminderSkipIfGoalMet: Boolean,
+        warmupSec: Int,
         highVisibilityMode: Boolean,
         keepScreenAwake: Boolean,
+        visualBellCue: Boolean,
     ) -> Unit,
     onSkip: () -> Unit,
 ) {
     val context = LocalContext.current
     val reduceMotion = remember(context) { StillnessAccessibility.isReduceMotionEnabled(context) }
+    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(statusMessage) {
+        if (statusMessage != null) {
+            snackbarHostState.showSnackbar(statusMessage)
+            onClearStatusMessage()
+        }
+    }
 
     var step by rememberSaveable { mutableIntStateOf(0) }
     var selectedTraditionsEncoded by rememberSaveable {
@@ -107,14 +156,38 @@ fun OnboardingScreen(
         QuoteTradition.decodeSelection(selectedTraditionsEncoded)
     }
     var sampleOffset by remember(selectedTraditions) { mutableIntStateOf(0) }
+
     var selectedDurationSec by rememberSaveable {
         mutableIntStateOf(if (initialDurationSec >= 0) initialDurationSec else 20 * 60)
     }
+    var dailyGoalMinutes by rememberSaveable { mutableIntStateOf(initialDailyGoalMinutes.coerceIn(1, 180)) }
+    var reminderEnabled by rememberSaveable { mutableStateOf(initialReminderEnabled) }
+    var reminderHour by rememberSaveable { mutableIntStateOf(initialReminderHour.coerceIn(0, 23)) }
+    var reminderMinute by rememberSaveable { mutableIntStateOf(initialReminderMinute.coerceIn(0, 59)) }
+    var reminderSkipIfGoalMet by rememberSaveable { mutableStateOf(initialReminderSkipIfGoalMet) }
+    var showReminderTimePicker by remember { mutableStateOf(false) }
+
+    var selectedWarmupSec by rememberSaveable { mutableIntStateOf(initialWarmupSec.coerceIn(0, 60)) }
     var highVisibility by rememberSaveable { mutableStateOf(initialHighVisibility) }
     var keepScreenAwake by rememberSaveable { mutableStateOf(initialKeepScreenAwake) }
+    var visualBellCue by rememberSaveable { mutableStateOf(initialVisualBellCue) }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        uri?.let(onRestoreBackup)
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            reminderEnabled = true
+        }
+    }
 
     BackHandler(enabled = step > 0) {
-        step = 0
+        step = (step - 1).coerceAtLeast(0)
     }
 
     // Wrap in StillnessTheme with live highVisibility so toggling High-Visibility Mode previews immediately
@@ -128,10 +201,16 @@ fun OnboardingScreen(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                            )
+                        )
                         .padding(horizontal = 20.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -142,15 +221,14 @@ fun OnboardingScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        // Subtle 2-step indicator
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.semantics {
-                                stateDescription = "Step ${step + 1} of 2"
+                                stateDescription = "Step ${step + 1} of $TOTAL_ONBOARDING_STEPS"
                             },
                         ) {
-                            repeat(2) { idx ->
+                            repeat(TOTAL_ONBOARDING_STEPS) { idx ->
                                 val active = idx <= step
                                 Box(
                                     modifier = Modifier
@@ -191,6 +269,11 @@ fun OnboardingScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(
+                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                                )
+                            )
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -201,23 +284,9 @@ fun OnboardingScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (step == 0) {
-                                Button(
-                                    onClick = { step = 1 },
-                                    shape = RoundedCornerShape(28.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 54.dp)
-                                        .testTag("onboarding_continue_button"),
-                                ) {
-                                    Text(
-                                        text = "Continue",
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                }
-                            } else {
+                            if (step > 0) {
                                 OutlinedButton(
-                                    onClick = { step = 0 },
+                                    onClick = { step -= 1 },
                                     shape = RoundedCornerShape(28.dp),
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 54.dp)
@@ -231,14 +300,38 @@ fun OnboardingScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Back")
                                 }
+                            }
+
+                            if (step < TOTAL_ONBOARDING_STEPS - 1) {
+                                Button(
+                                    onClick = { step += 1 },
+                                    shape = RoundedCornerShape(28.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 54.dp)
+                                        .testTag("onboarding_continue_button"),
+                                ) {
+                                    Text(
+                                        text = "Continue",
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            } else {
                                 Button(
                                     onClick = {
                                         StillnessAccessibility.hapticStart(context)
                                         onComplete(
                                             selectedTraditions,
                                             selectedDurationSec,
+                                            dailyGoalMinutes,
+                                            reminderEnabled,
+                                            reminderHour,
+                                            reminderMinute,
+                                            reminderSkipIfGoalMet,
+                                            selectedWarmupSec,
                                             highVisibility,
                                             keepScreenAwake,
+                                            visualBellCue,
                                         )
                                     },
                                     shape = RoundedCornerShape(28.dp),
@@ -267,8 +360,8 @@ fun OnboardingScreen(
                 AnimatedContent(
                     targetState = step,
                     transitionSpec = {
-                        fadeIn(tween(if (reduceMotion) 0 else 280)) togetherWith
-                            fadeOut(tween(if (reduceMotion) 0 else 180))
+                        fadeIn(tween(if (reduceMotion) 0 else 260)) togetherWith
+                            fadeOut(tween(if (reduceMotion) 0 else 160))
                     },
                     label = "onboarding_step",
                 ) { currentStep ->
@@ -280,8 +373,8 @@ fun OnboardingScreen(
                             .padding(horizontal = 24.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        if (currentStep == 0) {
-                            OnboardingQuotesStep(
+                        when (currentStep) {
+                            0 -> OnboardingQuotesStep(
                                 selectedTraditions = selectedTraditions,
                                 sampleOffset = sampleOffset,
                                 cleanSans = cleanSans,
@@ -300,16 +393,59 @@ fun OnboardingScreen(
                                     sampleOffset = 0
                                 },
                                 onNextSample = { sampleOffset += 1 },
+                                onRestoreBackupClick = {
+                                    restoreBackupLauncher.launch(
+                                        arrayOf(
+                                            "application/json",
+                                            "text/csv",
+                                            "text/comma-separated-values",
+                                            "text/plain",
+                                            "*/*",
+                                        )
+                                    )
+                                },
                             )
-                        } else {
-                            OnboardingPracticeStep(
+                            1 -> OnboardingRhythmStep(
                                 selectedDurationSec = selectedDurationSec,
-                                highVisibility = highVisibility,
-                                keepScreenAwake = keepScreenAwake,
+                                dailyGoalMinutes = dailyGoalMinutes,
+                                reminderEnabled = reminderEnabled,
+                                reminderHour = reminderHour,
+                                reminderMinute = reminderMinute,
+                                reminderSkipIfGoalMet = reminderSkipIfGoalMet,
+                                is24Hour = is24Hour,
                                 cleanSans = cleanSans,
                                 onSelectDuration = { selectedDurationSec = it },
+                                onSelectDailyGoal = { dailyGoalMinutes = it },
+                                onToggleReminder = { enabled ->
+                                    if (!enabled) {
+                                        reminderEnabled = false
+                                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS,
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) {
+                                            reminderEnabled = true
+                                        } else {
+                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    } else {
+                                        reminderEnabled = true
+                                    }
+                                },
+                                onToggleReminderSkipIfGoalMet = { reminderSkipIfGoalMet = it },
+                                onEditReminderTime = { showReminderTimePicker = true },
+                            )
+                            else -> OnboardingComfortStep(
+                                selectedWarmupSec = selectedWarmupSec,
+                                highVisibility = highVisibility,
+                                keepScreenAwake = keepScreenAwake,
+                                visualBellCue = visualBellCue,
+                                cleanSans = cleanSans,
+                                onSelectWarmup = { selectedWarmupSec = it },
                                 onToggleHighVisibility = { highVisibility = it },
                                 onToggleKeepAwake = { keepScreenAwake = it },
+                                onToggleVisualBellCue = { visualBellCue = it },
                             )
                         }
 
@@ -317,6 +453,43 @@ fun OnboardingScreen(
                     }
                 }
             }
+        }
+
+        if (showReminderTimePicker) {
+            val pickerState = rememberTimePickerState(
+                initialHour = reminderHour,
+                initialMinute = reminderMinute,
+                is24Hour = is24Hour,
+            )
+            AlertDialog(
+                onDismissRequest = { showReminderTimePicker = false },
+                title = { Text("Daily Reminder Time") },
+                text = {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TimePicker(state = pickerState)
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            reminderHour = pickerState.hour
+                            reminderMinute = pickerState.minute
+                            showReminderTimePicker = false
+                        },
+                        modifier = Modifier.testTag("onboarding_reminder_time_confirm"),
+                    ) {
+                        Text("Save")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showReminderTimePicker = false }) {
+                        Text("Cancel")
+                    }
+                },
+            )
         }
     }
 }
@@ -330,6 +503,7 @@ private fun OnboardingQuotesStep(
     reduceMotion: Boolean,
     onToggleTradition: (QuoteTradition) -> Unit,
     onNextSample: () -> Unit,
+    onRestoreBackupClick: () -> Unit,
 ) {
     val quotes = remember(selectedTraditions) { ContemplativeQuotes.quotesFor(selectedTraditions) }
     val previewQuote = remember(selectedTraditions, sampleOffset) {
@@ -365,7 +539,7 @@ private fun OnboardingQuotesStep(
         modifier = Modifier.widthIn(max = 420.dp),
     )
 
-    Spacer(modifier = Modifier.height(24.dp))
+    Spacer(modifier = Modifier.height(22.dp))
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -547,24 +721,57 @@ private fun OnboardingQuotesStep(
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            TextButton(
+                onClick = onRestoreBackupClick,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("onboarding_restore_backup_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Upload,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Already have a backup file? Restore",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OnboardingPracticeStep(
+private fun OnboardingRhythmStep(
     selectedDurationSec: Int,
-    highVisibility: Boolean,
-    keepScreenAwake: Boolean,
+    dailyGoalMinutes: Int,
+    reminderEnabled: Boolean,
+    reminderHour: Int,
+    reminderMinute: Int,
+    reminderSkipIfGoalMet: Boolean,
+    is24Hour: Boolean,
     cleanSans: Boolean,
     onSelectDuration: (Int) -> Unit,
-    onToggleHighVisibility: (Boolean) -> Unit,
-    onToggleKeepAwake: (Boolean) -> Unit,
+    onSelectDailyGoal: (Int) -> Unit,
+    onToggleReminder: (Boolean) -> Unit,
+    onToggleReminderSkipIfGoalMet: (Boolean) -> Unit,
+    onEditReminderTime: () -> Unit,
 ) {
     Spacer(modifier = Modifier.height(10.dp))
 
     Text(
-        text = "Shape Your Practice",
+        text = "Daily Rhythm",
         style = if (cleanSans) {
             MaterialTheme.typography.headlineMedium.copy(
                 fontFamily = FontFamily.SansSerif,
@@ -581,16 +788,16 @@ private fun OnboardingPracticeStep(
     Spacer(modifier = Modifier.height(8.dp))
 
     Text(
-        text = "Pick a comfortable starting sit and display preference. Every option can be changed anytime in Settings.",
+        text = "Choose your usual session length, daily goal, and optional reminder. Bells, strike patterns, and profiles can be customized anytime in Settings.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
         modifier = Modifier.widthIn(max = 420.dp),
     )
 
-    Spacer(modifier = Modifier.height(24.dp))
+    Spacer(modifier = Modifier.height(22.dp))
 
-    // Duration section
+    // Starting Session Length
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -599,21 +806,14 @@ private fun OnboardingPracticeStep(
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text(
-                text = "STARTING SIT LENGTH",
+                text = "STARTING SESSION LENGTH",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.semantics { heading() },
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "You can tap the clock or create separate presets for different times of day.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-
+            Spacer(modifier = Modifier.height(10.dp))
             val durationOptions = listOf(
-                0 to "Free Sit",
+                0 to "Open Session",
                 5 * 60 to "5 min",
                 10 * 60 to "10 min",
                 15 * 60 to "15 min",
@@ -643,7 +843,7 @@ private fun OnboardingPracticeStep(
 
     Spacer(modifier = Modifier.height(14.dp))
 
-    // Display & Comfort section
+    // Daily Practice Goal & Reminder
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -652,7 +852,193 @@ private fun OnboardingPracticeStep(
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text(
-                text = "DISPLAY & COMFORT",
+                text = "DAILY PRACTICE GOAL",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Minutes per day to mark your daily practice goal complete.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            val goalOptions = listOf(1, 5, 10, 15, 20, 30, 45, 60)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                goalOptions.forEach { min ->
+                    FilterChip(
+                        selected = dailyGoalMinutes == min,
+                        onClick = { onSelectDailyGoal(min) },
+                        label = { Text(if (min == 1) "Any session" else "${min}m") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("onboarding_goal_$min"),
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 14.dp),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+            )
+
+            OnboardingSwitchRow(
+                title = "Gentle Daily Reminder",
+                subtitle = if (reminderEnabled) {
+                    "Quiet notification daily at ${formatReminderTimeLabel(reminderHour, reminderMinute, is24Hour)}"
+                } else {
+                    "Receive one calm nudge each day to practice."
+                },
+                checked = reminderEnabled,
+                onCheckedChange = onToggleReminder,
+                testTag = "onboarding_toggle_reminder",
+            )
+
+            if (reminderEnabled) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onEditReminderTime,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("onboarding_reminder_time_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Change time · ${formatReminderTimeLabel(reminderHour, reminderMinute, is24Hour)}")
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OnboardingSwitchRow(
+                    title = "Skip once daily goal is met",
+                    subtitle = if (reminderSkipIfGoalMet) {
+                        "Only notifies if you haven't reached today's goal yet."
+                    } else {
+                        "Always notifies at your scheduled time each day."
+                    },
+                    checked = reminderSkipIfGoalMet,
+                    onCheckedChange = onToggleReminderSkipIfGoalMet,
+                    testTag = "onboarding_toggle_reminder_skip_goal",
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OnboardingComfortStep(
+    selectedWarmupSec: Int,
+    highVisibility: Boolean,
+    keepScreenAwake: Boolean,
+    visualBellCue: Boolean,
+    cleanSans: Boolean,
+    onSelectWarmup: (Int) -> Unit,
+    onToggleHighVisibility: (Boolean) -> Unit,
+    onToggleKeepAwake: (Boolean) -> Unit,
+    onToggleVisualBellCue: (Boolean) -> Unit,
+) {
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Text(
+        text = "Comfort & Accessibility",
+        style = if (cleanSans) {
+            MaterialTheme.typography.headlineMedium.copy(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.SemiBold,
+            )
+        } else {
+            MaterialTheme.typography.displayMedium
+        },
+        color = MaterialTheme.colorScheme.onBackground,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.semantics { heading() },
+    )
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Text(
+        text = "Tailor Stillness for settling into practice, dim rooms, and glasses-off readability.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.widthIn(max = 420.dp),
+    )
+
+    Spacer(modifier = Modifier.height(22.dp))
+
+    // Warm-Up / Settle-In Delay
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = "SETTLE-IN WARM-UP DELAY",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Quiet countdown after pressing Start so you can set down your phone and settle in before the opening bell.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val warmupOptions = listOf(
+                0 to "None",
+                5 to "5s",
+                10 to "10s",
+                15 to "15s",
+                30 to "30s",
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                warmupOptions.forEach { (sec, label) ->
+                    FilterChip(
+                        selected = selectedWarmupSec == sec,
+                        onClick = { onSelectWarmup(sec) },
+                        label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("onboarding_warmup_$sec"),
+                    )
+                }
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    // Display & Accessibility toggles
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = "DISPLAY & ACCESSIBILITY",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.semantics { heading() },
@@ -679,8 +1065,34 @@ private fun OnboardingPracticeStep(
                 onCheckedChange = onToggleKeepAwake,
                 testTag = "onboarding_toggle_keep_awake",
             )
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 12.dp),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+            )
+
+            OnboardingSwitchRow(
+                title = "Visual Bell Pulse",
+                subtitle = "Soft amber ring glow whenever a bell chimes — helpful in silent rooms or for deaf and hard-of-hearing practice.",
+                checked = visualBellCue,
+                onCheckedChange = onToggleVisualBellCue,
+                testTag = "onboarding_toggle_visual_bell",
+            )
         }
     }
+}
+
+private fun formatReminderTimeLabel(hour: Int, minute: Int, is24Hour: Boolean): String {
+    if (is24Hour) {
+        return String.format(Locale.getDefault(), "%02d:%02d", hour, minute)
+    }
+    val amPm = if (hour < 12) "AM" else "PM"
+    val displayHour = when {
+        hour == 0 -> 12
+        hour > 12 -> hour - 12
+        else -> hour
+    }
+    return String.format(Locale.getDefault(), "%d:%02d %s", displayHour, minute, amPm)
 }
 
 @Composable

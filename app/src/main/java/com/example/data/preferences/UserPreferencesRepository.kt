@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.backup.RestoredPreferences
 import com.example.data.quotes.QuoteTradition
+import com.example.data.stats.CalendarDay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -36,11 +37,20 @@ data class UserPreferences(
     val pureBlackBackground: Boolean = true,
     val highVisibilityMode: Boolean = false,
     val visualBellCue: Boolean = false,
+    val hideStreak: Boolean = false,
+    val breathPacerEnabled: Boolean = false,
+    val breathInhaleSec: Int = 4,
+    val breathExhaleSec: Int = 6,
+    val volumeKeyControls: Boolean = false,
+    val healthConnectEnabled: Boolean = false,
     val dailyGoalMinutes: Int = 10,
     val reminderEnabled: Boolean = false,
     val reminderHour: Int = 8,
     val reminderMinute: Int = 0,
-    val reminderMessage: String = "Time to sit",
+    val reminderMessage: String = "Time to practice",
+    val reminderSkipIfGoalMet: Boolean = true,
+    val quoteOffset: Int = 0,
+    val quoteOffsetDayKey: Int = 0,
 ) {
     val quoteTradition: QuoteTradition
         get() = when {
@@ -49,6 +59,10 @@ data class UserPreferences(
             quoteTraditions.size == 1 -> quoteTraditions.first()
             else -> QuoteTradition.ALL
         }
+
+    fun effectiveQuoteOffset(day: CalendarDay = CalendarDay.today()): Int {
+        return if (quoteOffsetDayKey == day.toDayKey()) quoteOffset else 0
+    }
 }
 
 class UserPreferencesRepository(private val context: Context) {
@@ -70,11 +84,20 @@ class UserPreferencesRepository(private val context: Context) {
         val PURE_BLACK_BACKGROUND = booleanPreferencesKey("pure_black_background")
         val HIGH_VISIBILITY_MODE = booleanPreferencesKey("high_visibility_mode")
         val VISUAL_BELL_CUE = booleanPreferencesKey("visual_bell_cue")
+        val HIDE_STREAK = booleanPreferencesKey("hide_streak")
+        val BREATH_PACER_ENABLED = booleanPreferencesKey("breath_pacer_enabled")
+        val BREATH_INHALE_SEC = intPreferencesKey("breath_inhale_sec")
+        val BREATH_EXHALE_SEC = intPreferencesKey("breath_exhale_sec")
+        val VOLUME_KEY_CONTROLS = booleanPreferencesKey("volume_key_controls")
+        val HEALTH_CONNECT_ENABLED = booleanPreferencesKey("health_connect_enabled")
         val DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
         val REMINDER_ENABLED = booleanPreferencesKey("reminder_enabled")
         val REMINDER_HOUR = intPreferencesKey("reminder_hour")
         val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
         val REMINDER_MESSAGE = stringPreferencesKey("reminder_message")
+        val REMINDER_SKIP_IF_GOAL_MET = booleanPreferencesKey("reminder_skip_if_goal_met")
+        val QUOTE_OFFSET = intPreferencesKey("quote_offset")
+        val QUOTE_OFFSET_DAY_KEY = intPreferencesKey("quote_offset_day_key")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.stillnessDataStore.data.map { prefs ->
@@ -107,11 +130,20 @@ class UserPreferencesRepository(private val context: Context) {
             pureBlackBackground = prefs[Keys.PURE_BLACK_BACKGROUND] ?: true,
             highVisibilityMode = prefs[Keys.HIGH_VISIBILITY_MODE] ?: false,
             visualBellCue = prefs[Keys.VISUAL_BELL_CUE] ?: false,
+            hideStreak = prefs[Keys.HIDE_STREAK] ?: false,
+            breathPacerEnabled = prefs[Keys.BREATH_PACER_ENABLED] ?: false,
+            breathInhaleSec = (prefs[Keys.BREATH_INHALE_SEC] ?: 4).coerceIn(3, 8),
+            breathExhaleSec = (prefs[Keys.BREATH_EXHALE_SEC] ?: 6).coerceIn(3, 10),
+            volumeKeyControls = prefs[Keys.VOLUME_KEY_CONTROLS] ?: false,
+            healthConnectEnabled = prefs[Keys.HEALTH_CONNECT_ENABLED] ?: false,
             dailyGoalMinutes = (prefs[Keys.DAILY_GOAL_MINUTES] ?: 10).coerceIn(1, 180),
             reminderEnabled = prefs[Keys.REMINDER_ENABLED] ?: false,
             reminderHour = prefs[Keys.REMINDER_HOUR] ?: 8,
             reminderMinute = prefs[Keys.REMINDER_MINUTE] ?: 0,
-            reminderMessage = prefs[Keys.REMINDER_MESSAGE] ?: "Time to sit",
+            reminderMessage = prefs[Keys.REMINDER_MESSAGE] ?: "Time to practice",
+            reminderSkipIfGoalMet = prefs[Keys.REMINDER_SKIP_IF_GOAL_MET] ?: true,
+            quoteOffset = prefs[Keys.QUOTE_OFFSET] ?: 0,
+            quoteOffsetDayKey = prefs[Keys.QUOTE_OFFSET_DAY_KEY] ?: 0,
         )
     }
 
@@ -168,7 +200,22 @@ class UserPreferencesRepository(private val context: Context) {
                 normalized.size == 1 -> normalized.first().id
                 else -> QuoteTradition.ALL.id
             }
+            prefs[Keys.QUOTE_OFFSET] = 0
+            prefs[Keys.QUOTE_OFFSET_DAY_KEY] = 0
         }
+    }
+
+    suspend fun advanceQuoteOffset(day: CalendarDay = CalendarDay.today()): Int {
+        val todayKey = day.toDayKey()
+        var nextOffset = 1
+        context.stillnessDataStore.edit { prefs ->
+            val storedDayKey = prefs[Keys.QUOTE_OFFSET_DAY_KEY] ?: 0
+            val storedOffset = prefs[Keys.QUOTE_OFFSET] ?: 0
+            nextOffset = if (storedDayKey == todayKey) storedOffset + 1 else 1
+            prefs[Keys.QUOTE_OFFSET] = nextOffset
+            prefs[Keys.QUOTE_OFFSET_DAY_KEY] = todayKey
+        }
+        return nextOffset
     }
 
     suspend fun setQuoteTradition(tradition: QuoteTradition) {
@@ -186,8 +233,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun applyInitialSetup(
         quoteTraditions: Set<QuoteTradition>,
+        dailyGoalMinutes: Int,
+        reminderEnabled: Boolean,
+        reminderHour: Int,
+        reminderMinute: Int,
+        reminderSkipIfGoalMet: Boolean,
         highVisibilityMode: Boolean,
         keepScreenAwake: Boolean,
+        visualBellCue: Boolean,
     ) {
         val normalized = QuoteTradition.normalizeSelection(quoteTraditions)
         context.stillnessDataStore.edit { prefs ->
@@ -198,8 +251,16 @@ class UserPreferencesRepository(private val context: Context) {
                 normalized.size == 1 -> normalized.first().id
                 else -> QuoteTradition.ALL.id
             }
+            prefs[Keys.QUOTE_OFFSET] = 0
+            prefs[Keys.QUOTE_OFFSET_DAY_KEY] = 0
+            prefs[Keys.DAILY_GOAL_MINUTES] = dailyGoalMinutes.coerceIn(1, 180)
+            prefs[Keys.REMINDER_ENABLED] = reminderEnabled
+            prefs[Keys.REMINDER_HOUR] = reminderHour.coerceIn(0, 23)
+            prefs[Keys.REMINDER_MINUTE] = reminderMinute.coerceIn(0, 59)
+            prefs[Keys.REMINDER_SKIP_IF_GOAL_MET] = reminderSkipIfGoalMet
             prefs[Keys.HIGH_VISIBILITY_MODE] = highVisibilityMode
             prefs[Keys.KEEP_SCREEN_AWAKE] = keepScreenAwake
+            prefs[Keys.VISUAL_BELL_CUE] = visualBellCue
             prefs[Keys.HAS_COMPLETED_ONBOARDING] = true
         }
     }
@@ -218,6 +279,29 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setVisualBellCue(enabled: Boolean) {
         context.stillnessDataStore.edit { it[Keys.VISUAL_BELL_CUE] = enabled }
+    }
+
+    suspend fun setHideStreak(hidden: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.HIDE_STREAK] = hidden }
+    }
+
+    suspend fun setBreathPacerEnabled(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.BREATH_PACER_ENABLED] = enabled }
+    }
+
+    suspend fun setBreathCadence(inhaleSec: Int, exhaleSec: Int) {
+        context.stillnessDataStore.edit {
+            it[Keys.BREATH_INHALE_SEC] = inhaleSec.coerceIn(3, 8)
+            it[Keys.BREATH_EXHALE_SEC] = exhaleSec.coerceIn(3, 10)
+        }
+    }
+
+    suspend fun setVolumeKeyControls(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.VOLUME_KEY_CONTROLS] = enabled }
+    }
+
+    suspend fun setHealthConnectEnabled(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.HEALTH_CONNECT_ENABLED] = enabled }
     }
 
     suspend fun setDailyGoalMinutes(minutes: Int) {
@@ -239,6 +323,10 @@ class UserPreferencesRepository(private val context: Context) {
         context.stillnessDataStore.edit { it[Keys.REMINDER_MESSAGE] = message }
     }
 
+    suspend fun setReminderSkipIfGoalMet(skipIfGoalMet: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.REMINDER_SKIP_IF_GOAL_MET] = skipIfGoalMet }
+    }
+
     suspend fun restoreFromBackup(restored: RestoredPreferences) {
         context.stillnessDataStore.edit { prefs ->
             restored.quoteTraditionsCsv?.let { csv ->
@@ -250,6 +338,8 @@ class UserPreferencesRepository(private val context: Context) {
                     normalized.size == 1 -> normalized.first().id
                     else -> QuoteTradition.ALL.id
                 }
+                prefs[Keys.QUOTE_OFFSET] = 0
+                prefs[Keys.QUOTE_OFFSET_DAY_KEY] = 0
             }
             restored.dailyGoalMinutes?.let { prefs[Keys.DAILY_GOAL_MINUTES] = it.coerceIn(1, 180) }
             restored.bellVolume?.let { prefs[Keys.BELL_VOLUME] = it.coerceIn(0f, 1f) }
@@ -263,10 +353,17 @@ class UserPreferencesRepository(private val context: Context) {
             restored.pureBlackBackground?.let { prefs[Keys.PURE_BLACK_BACKGROUND] = it }
             restored.highVisibilityMode?.let { prefs[Keys.HIGH_VISIBILITY_MODE] = it }
             restored.visualBellCue?.let { prefs[Keys.VISUAL_BELL_CUE] = it }
+            restored.hideStreak?.let { prefs[Keys.HIDE_STREAK] = it }
+            restored.breathPacerEnabled?.let { prefs[Keys.BREATH_PACER_ENABLED] = it }
+            restored.breathInhaleSec?.let { prefs[Keys.BREATH_INHALE_SEC] = it.coerceIn(3, 8) }
+            restored.breathExhaleSec?.let { prefs[Keys.BREATH_EXHALE_SEC] = it.coerceIn(3, 10) }
+            restored.volumeKeyControls?.let { prefs[Keys.VOLUME_KEY_CONTROLS] = it }
+            restored.healthConnectEnabled?.let { prefs[Keys.HEALTH_CONNECT_ENABLED] = it }
             restored.reminderEnabled?.let { prefs[Keys.REMINDER_ENABLED] = it }
             restored.reminderHour?.let { prefs[Keys.REMINDER_HOUR] = it.coerceIn(0, 23) }
             restored.reminderMinute?.let { prefs[Keys.REMINDER_MINUTE] = it.coerceIn(0, 59) }
             restored.reminderMessage?.let { prefs[Keys.REMINDER_MESSAGE] = it }
+            restored.reminderSkipIfGoalMet?.let { prefs[Keys.REMINDER_SKIP_IF_GOAL_MET] = it }
         }
     }
 }

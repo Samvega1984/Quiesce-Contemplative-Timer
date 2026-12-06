@@ -6,6 +6,9 @@ import androidx.room.PrimaryKey
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
 import com.example.data.model.IntervalMode
+import com.example.data.model.PracticeTags
+import com.example.data.model.SessionStage
+import com.example.data.model.SessionStageCodec
 
 @Entity(tableName = "sessions")
 data class MeditationSession(
@@ -19,7 +22,11 @@ data class MeditationSession(
     val presetName: String,
     @ColumnInfo(name = "notes")
     val notes: String = "",
-)
+    @ColumnInfo(name = "tags")
+    val tags: String = "",
+) {
+    val tagList: List<String> get() = PracticeTags.decode(tags)
+}
 
 @Entity(tableName = "presets")
 data class MeditationPreset(
@@ -55,8 +62,13 @@ data class MeditationPreset(
     val overtimeEnabled: Boolean? = null,
     @ColumnInfo(name = "keep_screen_awake")
     val keepScreenAwake: Boolean? = null,
+    @ColumnInfo(name = "stages_json")
+    val stagesJson: String = "",
 ) {
-    val isFreeSit: Boolean get() = durationSec <= 0
+    val stages: List<SessionStage> get() = SessionStageCodec.decode(stagesJson)
+    val hasStages: Boolean get() = stages.size >= 2
+    val effectiveDurationSec: Int get() = if (hasStages) stages.sumOf { it.durationSec } else durationSec
+    val isFreeSit: Boolean get() = !hasStages && durationSec <= 0
     val startBellEnum: BellSound get() = BellSound.fromId(startBell)
     val intervalModeEnum: IntervalMode get() = IntervalMode.fromId(intervalMode)
     val intervalBellEnum: BellSound get() = BellSound.fromId(intervalBell)

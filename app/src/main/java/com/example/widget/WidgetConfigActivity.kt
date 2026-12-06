@@ -118,7 +118,9 @@ class WidgetConfigActivity : ComponentActivity() {
             var dailyGoalMinutes by remember { mutableIntStateOf(10) }
             var highVisibilityMode by remember { mutableStateOf(false) }
             var pureBlackBackground by remember { mutableStateOf(true) }
+            var hideStreak by remember { mutableStateOf(false) }
             var quoteTraditions by remember { mutableStateOf(setOf(QuoteTradition.EARLY_BUDDHIST)) }
+            var quoteOffset by remember { mutableIntStateOf(0) }
             var previewSnapshot by remember {
                 mutableStateOf(
                     WidgetSnapshot(
@@ -137,7 +139,9 @@ class WidgetConfigActivity : ComponentActivity() {
                 dailyGoalMinutes = prefs.dailyGoalMinutes
                 highVisibilityMode = prefs.highVisibilityMode
                 pureBlackBackground = prefs.pureBlackBackground
+                hideStreak = prefs.hideStreak
                 quoteTraditions = prefs.quoteTraditions
+                quoteOffset = prefs.effectiveQuoteOffset()
                 previewSnapshot = StillnessWidgetUpdater.computeSnapshot(sessions, prefs.dailyGoalMinutes)
             }
 
@@ -150,6 +154,8 @@ class WidgetConfigActivity : ComponentActivity() {
                     displayMode = displayMode,
                     dailyGoalMinutes = dailyGoalMinutes,
                     quoteTraditions = quoteTraditions,
+                    quoteOffset = quoteOffset,
+                    hideStreak = hideStreak,
                     snapshot = previewSnapshot.copy(
                         dailyGoalMinutes = dailyGoalMinutes,
                         dailyGoalMet = if (dailyGoalMinutes <= 1) {
@@ -201,6 +207,8 @@ private fun WidgetConfigScreen(
     displayMode: WidgetDisplayMode,
     dailyGoalMinutes: Int,
     quoteTraditions: Set<QuoteTradition>,
+    quoteOffset: Int,
+    hideStreak: Boolean,
     snapshot: WidgetSnapshot,
     onSelectSurface: (WidgetSurfaceStyle) -> Unit,
     onSelectMode: (WidgetDisplayMode) -> Unit,
@@ -208,7 +216,9 @@ private fun WidgetConfigScreen(
     onCancel: () -> Unit,
     onSave: () -> Unit,
 ) {
-    val sampleQuote = remember(quoteTraditions) { ContemplativeQuotes.quoteForDay(quoteTraditions) }
+    val sampleQuote = remember(quoteTraditions, quoteOffset) {
+        ContemplativeQuotes.quoteForDay(quoteTraditions, offset = quoteOffset)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -249,6 +259,7 @@ private fun WidgetConfigScreen(
                 WidgetPreviewCard(
                     surfaceStyle = surfaceStyle,
                     showQuote = displayMode != WidgetDisplayMode.COMPACT,
+                    hideStreak = hideStreak,
                     snapshot = snapshot,
                     quoteText = sampleQuote?.text,
                     quoteSource = sampleQuote?.source,
@@ -318,7 +329,7 @@ private fun WidgetConfigScreen(
                             FilterChip(
                                 selected = dailyGoalMinutes == mins,
                                 onClick = { onSelectGoal(mins) },
-                                label = { Text(if (mins == 1) "Any sit" else "${mins}m") },
+                                label = { Text(if (mins == 1) "Any session" else "${mins}m") },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.secondary,
@@ -352,6 +363,7 @@ private fun WidgetConfigScreen(
 private fun WidgetPreviewCard(
     surfaceStyle: WidgetSurfaceStyle,
     showQuote: Boolean,
+    hideStreak: Boolean,
     snapshot: WidgetSnapshot,
     quoteText: String?,
     quoteSource: String?,
@@ -386,14 +398,16 @@ private fun WidgetPreviewCard(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = if (hideStreak) Arrangement.End else Arrangement.SpaceBetween,
                     ) {
-                        Icon(
-                            Icons.Rounded.LocalFireDepartment,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
-                        )
+                        if (!hideStreak) {
+                            Icon(
+                                Icons.Rounded.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                         Icon(
                             Icons.Rounded.CheckCircle,
                             contentDescription = null,
@@ -406,20 +420,22 @@ private fun WidgetPreviewCard(
                         )
                     }
                     Text(
-                        text = "${snapshot.currentStreak}",
+                        text = if (hideStreak) "${snapshot.daysLast7}/7" else "${snapshot.currentStreak}",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Rounded.EmojiEvents,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(11.dp),
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
+                        if (!hideStreak) {
+                            Icon(
+                                Icons.Rounded.EmojiEvents,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(11.dp),
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                        }
                         Text(
-                            text = "${snapshot.longestStreak}",
+                            text = if (hideStreak) "${snapshot.todayMinutes}m" else "${snapshot.longestStreak}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -433,28 +449,32 @@ private fun WidgetPreviewCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Rounded.LocalFireDepartment,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            if (!hideStreak) {
+                                Icon(
+                                    Icons.Rounded.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
                             Text(
-                                text = "${snapshot.currentStreak}d",
+                                text = if (hideStreak) "${snapshot.daysLast7}/7d" else "${snapshot.currentStreak}d",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onBackground,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                Icons.Rounded.EmojiEvents,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
+                            if (!hideStreak) {
+                                Icon(
+                                    Icons.Rounded.EmojiEvents,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                            }
                             Text(
-                                text = "Best ${snapshot.longestStreak}d",
+                                text = if (hideStreak) "Past 7 days" else "Best ${snapshot.longestStreak}d",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

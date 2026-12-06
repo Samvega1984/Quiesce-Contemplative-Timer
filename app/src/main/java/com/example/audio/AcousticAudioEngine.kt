@@ -19,11 +19,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.math.tanh
-import kotlin.random.Random
 
 /**
  * Artifact-free stereo acoustic playback engine built on Android AudioTrack.
@@ -47,6 +43,9 @@ class AcousticAudioEngine(private val context: Context) {
 
     @Volatile
     private var ambientDuckMultiplier: Float = 1.0f
+
+    @Volatile
+    private var ambientEndingFadeMultiplier: Float = 1.0f
 
     private var ambientJob: Job? = null
     private var ambientStopSignal: java.util.concurrent.atomic.AtomicBoolean? = null
@@ -85,6 +84,10 @@ class AcousticAudioEngine(private val context: Context) {
 
     fun setAmbientDucked(ducked: Boolean) {
         ambientDuckMultiplier = if (ducked) 0.28f else 1.0f
+    }
+
+    fun setAmbientEndingFade(multiplier: Float) {
+        ambientEndingFadeMultiplier = multiplier.coerceIn(0f, 1f)
     }
 
     fun fadeOutBells() {
@@ -330,8 +333,10 @@ class AcousticAudioEngine(private val context: Context) {
         val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
         previewAmbientStopSignal = stopSignal
         previewAmbientJob = scope.launch {
-            val pcm = ambientCache.getOrPut(sound) { synthesizeAmbientLoop(sound) }
-            runAmbientStream(pcm, previewDurationMs = 3800L, stopSignal = stopSignal)
+            val pcm = ambientCache.getOrPut(sound) {
+                AmbientSoundSynthesizer.synthesizeStereoLoop(sound)
+            }
+            runAmbientStream(pcm, previewDurationMs = 4500L, stopSignal = stopSignal, isPreview = true)
         }
     }
 
@@ -345,12 +350,15 @@ class AcousticAudioEngine(private val context: Context) {
         // Gracefully fade out any prior ambient stream before starting the new one
         ambientStopSignal?.set(true)
         ambientStopSignal = null
+        ambientEndingFadeMultiplier = 1.0f
         if (sound == AmbientSound.SILENCE) return
         val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
         ambientStopSignal = stopSignal
         ambientJob = scope.launch {
-            val pcm = ambientCache.getOrPut(sound) { synthesizeAmbientLoop(sound) }
-            runAmbientStream(pcm, previewDurationMs = null, stopSignal = stopSignal)
+            val pcm = ambientCache.getOrPut(sound) {
+                AmbientSoundSynthesizer.synthesizeStereoLoop(sound)
+            }
+            runAmbientStream(pcm, previewDurationMs = null, stopSignal = stopSignal, isPreview = false)
         }
     }
 
@@ -358,6 +366,7 @@ class AcousticAudioEngine(private val context: Context) {
         ambientStopSignal?.set(true)
         ambientStopSignal = null
         ambientJob = null
+        ambientEndingFadeMultiplier = 1.0f
     }
 
     fun stopAll() {
@@ -396,20 +405,24 @@ class AcousticAudioEngine(private val context: Context) {
     }
 
     private suspend fun runAmbientStream(
-        loopPcm: ShortArray,
+        interleavedStereoLoop: ShortArray,
         previewDurationMs: Long?,
         stopSignal: java.util.concurrent.atomic.AtomicBoolean,
+        isPreview: Boolean,
     ) {
+        val totalFrames = interleavedStereoLoop.size / 2
+        if (totalFrames <= 0) return
+
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(8192)
+        ).coerceAtLeast(16384)
 
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(sampleRate)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
             .build()
 
         var track: AudioTrack? = null
@@ -424,42 +437,47 @@ class AcousticAudioEngine(private val context: Context) {
             track.setVolume(1.0f)
             track.play()
 
-            val chunkSize = 2048
-            val outChunk = ShortArray(chunkSize)
-            var cursor = 0
+            val framesPerChunk = 1024
+            val outChunk = ShortArray(framesPerChunk * 2)
+            var frameCursor = 0
             var currentGain = 0f
             val startTime = System.currentTimeMillis()
-            // Gentle ~1.5s fade-in and ~1.2s fade-out at 44.1 kHz
-            val fadeInCoeff = if (previewDurationMs != null) 0.00018f else 0.000045f
-            val fadeOutCoeff = if (previewDurationMs != null) 0.00022f else 0.000065f
+            // Gentle ~1.8s fade-in and ~1.4s fade-out per frame at 44.1 kHz
+            val fadeInCoeff = if (previewDurationMs != null) 0.00016f else 0.000038f
+            val fadeOutCoeff = if (previewDurationMs != null) 0.00020f else 0.000058f
 
             while (scope.isActive && coroutineContextIsActive()) {
                 val elapsed = System.currentTimeMillis() - startTime
                 val isStopping = stopSignal.get() ||
-                    (previewDurationMs != null && elapsed >= previewDurationMs - 700L)
+                    (previewDurationMs != null && elapsed >= previewDurationMs - 800L)
+                val endingFade = if (isPreview) 1.0f else ambientEndingFadeMultiplier
                 val targetGain = if (isStopping) {
                     0f
                 } else {
-                    ambientVolume * ambientDuckMultiplier
+                    ambientVolume * ambientDuckMultiplier * endingFade
                 }
                 val smoothing = if (targetGain < currentGain) fadeOutCoeff else fadeInCoeff
 
-                for (i in 0 until chunkSize) {
+                for (f in 0 until framesPerChunk) {
                     currentGain += (targetGain - currentGain) * smoothing
-                    val sample = (loopPcm[cursor] * currentGain).toInt()
+                    val idx = frameCursor * 2
+                    val sampleL = (interleavedStereoLoop[idx] * currentGain).toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                    outChunk[i] = sample.toShort()
-                    cursor++
-                    if (cursor >= loopPcm.size) cursor = 0
+                    val sampleR = (interleavedStereoLoop[idx + 1] * currentGain).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    outChunk[f * 2] = sampleL.toShort()
+                    outChunk[f * 2 + 1] = sampleR.toShort()
+                    frameCursor++
+                    if (frameCursor >= totalFrames) frameCursor = 0
                 }
 
-                val written = track.write(outChunk, 0, chunkSize)
+                val written = track.write(outChunk, 0, outChunk.size)
                 if (written < 0) break
 
-                if (isStopping && currentGain < 0.0015f) {
-                    // Flush one brief zero chunk to prevent DAC stop click
+                if (isStopping && currentGain < 0.0012f) {
+                    // Flush one brief zero chunk to prevent hardware DAC stop click
                     outChunk.fill(0)
-                    track.write(outChunk, 0, chunkSize)
+                    track.write(outChunk, 0, outChunk.size)
                     break
                 }
             }
@@ -476,104 +494,4 @@ class AcousticAudioEngine(private val context: Context) {
     }
 
     private suspend fun coroutineContextIsActive(): Boolean = kotlin.coroutines.coroutineContext.isActive
-
-    private fun synthesizeAmbientLoop(sound: AmbientSound): ShortArray {
-        val loopSeconds = 6
-        val totalSamples = sampleRate * loopSeconds
-        val crossfadeSamples = (sampleRate * 0.5).toInt()
-        val rawLength = totalSamples + crossfadeSamples
-        val raw = DoubleArray(rawLength)
-        val rng = Random(sound.id.hashCode())
-
-        when (sound) {
-            AmbientSound.BROWN_NOISE -> {
-                var last = 0.0
-                for (i in 0 until rawLength) {
-                    val white = rng.nextDouble(-1.0, 1.0)
-                    last = (last + 0.025 * white) / 1.012
-                    raw[i] = last * 2.6
-                }
-            }
-
-            AmbientSound.PINK_NOISE -> {
-                var b0 = 0.0; var b1 = 0.0; var b2 = 0.0
-                var b3 = 0.0; var b4 = 0.0; var b5 = 0.0; var b6 = 0.0
-                for (i in 0 until rawLength) {
-                    val white = rng.nextDouble(-1.0, 1.0)
-                    b0 = 0.99886 * b0 + white * 0.0555179
-                    b1 = 0.99332 * b1 + white * 0.0750759
-                    b2 = 0.96900 * b2 + white * 0.1538520
-                    b3 = 0.86650 * b3 + white * 0.3104856
-                    b4 = 0.55000 * b4 + white * 0.5329522
-                    b5 = -0.7616 * b5 - white * 0.0168980
-                    val pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.085
-                    b6 = white * 0.115926
-                    raw[i] = pink
-                }
-            }
-
-            AmbientSound.RAIN -> {
-                var b0 = 0.0; var b1 = 0.0; var b2 = 0.0; var lp = 0.0
-                var dropAmp = 0.0
-                var dropPhase = 0.0
-                var dropFreq = 1800.0
-                for (i in 0 until rawLength) {
-                    val white = rng.nextDouble(-1.0, 1.0)
-                    b0 = 0.996 * b0 + white * 0.06
-                    b1 = 0.960 * b1 + white * 0.14
-                    b2 = 0.820 * b2 + white * 0.25
-                    val bed = (b0 + b1 + b2) * 0.22
-                    lp += (bed - lp) * 0.28
-
-                    if (dropAmp < 0.002 && rng.nextDouble() < 0.00055) {
-                        dropAmp = rng.nextDouble(0.05, 0.16)
-                        dropFreq = rng.nextDouble(1200.0, 3200.0)
-                        dropPhase = 0.0
-                    }
-                    var droplet = 0.0
-                    if (dropAmp > 0.001) {
-                        droplet = sin(dropPhase) * dropAmp
-                        dropPhase += 2.0 * PI * dropFreq / sampleRate
-                        dropAmp *= 0.992
-                    }
-                    raw[i] = (lp + droplet) * 0.85
-                }
-            }
-
-            AmbientSound.STREAM -> {
-                var brown = 0.0
-                var lp1 = 0.0
-                var lp2 = 0.0
-                val twoPi = 2.0 * PI
-                for (i in 0 until rawLength) {
-                    val t = i.toDouble() / sampleRate
-                    val white = rng.nextDouble(-1.0, 1.0)
-                    brown = (brown + 0.03 * white) / 1.02
-                    lp1 += (white * 0.35 - lp1) * 0.09
-                    lp2 += (lp1 - lp2) * 0.06
-                    val flowMod = 0.72 + 0.28 * sin(twoPi * (1.0 / loopSeconds) * t)
-                    val rippleMod = 0.82 + 0.18 * sin(twoPi * (3.0 / loopSeconds) * t + 1.1)
-                    raw[i] = (brown * 1.4 * flowMod + (lp1 - lp2) * 1.6 * rippleMod) * 0.72
-                }
-            }
-
-            AmbientSound.SILENCE -> return ShortArray(1024)
-        }
-
-        val output = ShortArray(totalSamples)
-        for (i in 0 until totalSamples) {
-            val v = if (i < crossfadeSamples) {
-                val frac = i.toDouble() / crossfadeSamples
-                val fadeIn = sin(frac * PI * 0.5)
-                val fadeOut = cos(frac * PI * 0.5)
-                raw[i] * fadeIn + raw[totalSamples + i] * fadeOut
-            } else {
-                raw[i]
-            }
-            val clamped = tanh(v) * 0.55
-            output[i] = (clamped * Short.MAX_VALUE).toInt()
-                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-        }
-        return output
-    }
 }

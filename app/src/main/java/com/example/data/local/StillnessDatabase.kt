@@ -12,7 +12,7 @@ import com.example.data.model.IntervalMode
 
 @Database(
     entities = [MeditationSession::class, MeditationPreset::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class StillnessDatabase : RoomDatabase() {
@@ -64,6 +64,17 @@ abstract class StillnessDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE presets ADD COLUMN stages_json TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE sessions ADD COLUMN tags TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun getInstance(context: Context): StillnessDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -72,7 +83,7 @@ abstract class StillnessDatabase : RoomDatabase() {
                     "stillness.db",
                 )
                     .setJournalMode(JournalMode.TRUNCATE)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -80,7 +91,7 @@ abstract class StillnessDatabase : RoomDatabase() {
 
         val DEFAULT_PRESETS = listOf(
             MeditationPreset(
-                name = "Morning Sit",
+                name = "Morning Practice",
                 durationSec = 20 * 60,
                 warmupSec = 10,
                 startBell = BellSound.TIBETAN_BOWL.id,
@@ -93,7 +104,7 @@ abstract class StillnessDatabase : RoomDatabase() {
                 ambientSound = AmbientSound.SILENCE.id,
             ),
             MeditationPreset(
-                name = "Free Sit",
+                name = "Open Session",
                 durationSec = 0,
                 warmupSec = 10,
                 startBell = BellSound.TIBETAN_BOWL.id,

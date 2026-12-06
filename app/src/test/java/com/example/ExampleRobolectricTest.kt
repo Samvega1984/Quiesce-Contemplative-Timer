@@ -152,13 +152,12 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `widget prefs store saves loads cycles quote offset and cleans up per instance`() {
+    fun `widget prefs store saves loads and cleans up per instance`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val widgetId = 42
         val config = com.example.widget.WidgetInstanceConfig(
             surfaceStyle = com.example.widget.WidgetSurfaceStyle.TRANSLUCENT,
             displayMode = com.example.widget.WidgetDisplayMode.QUOTE,
-            quoteOffset = 2,
         )
         com.example.widget.WidgetPrefsStore.save(context, widgetId, config)
 
@@ -169,10 +168,6 @@ class ExampleRobolectricTest {
         )
         assertEquals(com.example.widget.WidgetSurfaceStyle.TRANSLUCENT, loaded.surfaceStyle)
         assertEquals(com.example.widget.WidgetDisplayMode.QUOTE, loaded.displayMode)
-        assertEquals(2, loaded.quoteOffset)
-
-        val nextOffset = com.example.widget.WidgetPrefsStore.incrementQuoteOffset(context, widgetId)
-        assertEquals(3, nextOffset)
 
         com.example.widget.WidgetPrefsStore.remove(context, widgetId)
         val afterRemove = com.example.widget.WidgetPrefsStore.load(
@@ -181,7 +176,7 @@ class ExampleRobolectricTest {
             com.example.widget.WidgetDisplayMode.AUTO,
         )
         assertEquals(com.example.widget.WidgetDisplayMode.AUTO, afterRemove.displayMode)
-        assertEquals(0, afterRemove.quoteOffset)
+        assertEquals(com.example.widget.WidgetSurfaceStyle.PURE_BLACK, afterRemove.surfaceStyle)
     }
 
     @Test
@@ -189,7 +184,7 @@ class ExampleRobolectricTest {
         val freeSit = com.example.data.local.StillnessDatabase.DEFAULT_PRESETS
             .firstOrNull { it.isFreeSit }
         assertEquals(true, freeSit != null)
-        assertEquals("Free Sit", freeSit!!.name)
+        assertEquals("Open Session", freeSit!!.name)
         assertEquals(0, freeSit.durationSec)
         assertEquals(1, freeSit.startBellStrikes)
 

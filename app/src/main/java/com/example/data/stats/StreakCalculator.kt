@@ -23,6 +23,8 @@ data class CalendarDay(
 
     fun minusDays(days: Int): CalendarDay = plusDays(-days)
 
+    fun toDayKey(): Int = year * 10_000 + month * 100 + dayOfMonth
+
     fun toStartOfDayMillis(): Long = toCalendar().timeInMillis
 
     fun toCalendar(): Calendar = Calendar.getInstance().apply {
@@ -78,6 +80,11 @@ data class MeditationStats(
     val totalSeconds: Long = 0L,
     val averageSessionSeconds: Int = 0,
     val hasMeditatedToday: Boolean = false,
+    val daysLast7: Int = 0,
+    val daysLast30: Int = 0,
+    val daysThisMonth: Int = 0,
+    val daysElapsedThisMonth: Int = 1,
+    val unlockedMilestones: List<String> = emptyList(),
     val sessionsByDay: Map<CalendarDay, List<MeditationSession>> = emptyMap(),
     val minutesByDay: Map<CalendarDay, Float> = emptyMap(),
 ) {
@@ -90,7 +97,9 @@ object StreakCalculator {
         sessions: List<MeditationSession>,
         today: CalendarDay = CalendarDay.today(),
     ): MeditationStats {
-        if (sessions.isEmpty()) return MeditationStats()
+        if (sessions.isEmpty()) {
+            return MeditationStats(daysElapsedThisMonth = today.dayOfMonth.coerceAtLeast(1))
+        }
 
         val sessionsByDay = sessions.groupBy { CalendarDay.fromEpochMillis(it.startTimestamp) }
         val minutesByDay = sessionsByDay.mapValues { (_, list) ->
@@ -135,6 +144,22 @@ object StreakCalculator {
             }
         }
 
+        val startOf7 = today.minusDays(6)
+        val startOf30 = today.minusDays(29)
+        val daysLast7 = distinctDays.count { it >= startOf7 && it <= today }
+        val daysLast30 = distinctDays.count { it >= startOf30 && it <= today }
+        val daysThisMonth = distinctDays.count {
+            it.year == today.year && it.month == today.month && it <= today
+        }
+
+        val totalHours = totalSeconds / 3600.0
+        val milestones = buildList {
+            val sessionThreshold = listOf(500, 250, 100, 50, 25, 10).firstOrNull { totalSessions >= it }
+            if (sessionThreshold != null) add("$sessionThreshold sessions")
+            val hourThreshold = listOf(500, 250, 100, 50, 25, 10).firstOrNull { totalHours >= it }
+            if (hourThreshold != null) add("$hourThreshold hours")
+        }
+
         return MeditationStats(
             currentStreak = current,
             longestStreak = longest,
@@ -142,6 +167,11 @@ object StreakCalculator {
             totalSeconds = totalSeconds,
             averageSessionSeconds = avgSeconds,
             hasMeditatedToday = hasMeditatedToday,
+            daysLast7 = daysLast7,
+            daysLast30 = daysLast30,
+            daysThisMonth = daysThisMonth,
+            daysElapsedThisMonth = today.dayOfMonth.coerceAtLeast(1),
+            unlockedMilestones = milestones,
             sessionsByDay = sessionsByDay,
             minutesByDay = minutesByDay,
         )

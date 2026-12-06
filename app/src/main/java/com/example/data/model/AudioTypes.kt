@@ -42,7 +42,8 @@ enum class IntervalMode(
     OFF("off", "Off"),
     FIXED("fixed", "Fixed Interval"),
     HALFWAY("halfway", "Halfway Bell"),
-    QUARTERS("quarters", "Quarter Bells");
+    QUARTERS("quarters", "Quarter Bells"),
+    RANDOM("random", "Random Bells");
 
     companion object {
         fun fromId(id: String?): IntervalMode =

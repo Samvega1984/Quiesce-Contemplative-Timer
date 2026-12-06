@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -44,9 +45,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.service.MeditationTimerService
 import com.example.service.TimerPhase
 import com.example.ui.ScreenBrightnessHelper
+import com.example.ui.StillnessAccessibility
 import com.example.ui.StillnessViewModel
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.OnboardingScreen
@@ -61,6 +65,11 @@ private const val ROUTE_HISTORY = "history"
 class MainActivity : ComponentActivity() {
 
     private var quickStartSignal = mutableIntStateOf(0)
+    @Volatile
+    private var volumeControlsActive: Boolean = false
+    @Volatile
+    private var currentTimerPhase: TimerPhase = TimerPhase.IDLE
+    private var isOnTimerRoute = mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,13 +82,22 @@ class MainActivity : ComponentActivity() {
             val viewModel: StillnessViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val signal by quickStartSignal
+            val onTimerRoute by isOnTimerRoute
             val lifecycleOwner = LocalLifecycleOwner.current
+
+            LaunchedEffect(uiState.preferences.volumeKeyControls, uiState.timer.phase, onTimerRoute) {
+                currentTimerPhase = uiState.timer.phase
+                volumeControlsActive = onTimerRoute &&
+                    uiState.preferences.volumeKeyControls &&
+                    uiState.timer.isActiveSession
+            }
 
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
                         viewModel.refreshCurrentDay()
                         viewModel.refreshDndPermission()
+                        viewModel.refreshHealthConnectStatus()
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -211,20 +229,60 @@ class MainActivity : ComponentActivity() {
                     !uiState.preferences.hasCompletedOnboarding && !uiState.timer.isActiveSession -> {
                         OnboardingScreen(
                             initialTraditions = uiState.preferences.quoteTraditions,
-                            initialDurationSec = uiState.activePreset.durationSec,
+                            initialDurationSec = uiState.activePreset.effectiveDurationSec,
+                            initialDailyGoalMinutes = uiState.preferences.dailyGoalMinutes,
+                            initialReminderEnabled = uiState.preferences.reminderEnabled,
+                            initialReminderHour = uiState.preferences.reminderHour,
+                            initialReminderMinute = uiState.preferences.reminderMinute,
+                            initialReminderSkipIfGoalMet = uiState.preferences.reminderSkipIfGoalMet,
+                            initialWarmupSec = uiState.activePreset.warmupSec,
                             initialHighVisibility = uiState.preferences.highVisibilityMode,
                             initialKeepScreenAwake = uiState.preferences.keepScreenAwake,
+                            initialVisualBellCue = uiState.preferences.visualBellCue,
                             pureBlackBackground = uiState.preferences.pureBlackBackground,
+                            statusMessage = uiState.statusMessage,
+                            onClearStatusMessage = viewModel::clearStatusMessage,
+                            onRestoreBackup = viewModel::importBackupFromOnboarding,
                             onComplete = viewModel::completeOnboarding,
                             onSkip = viewModel::skipOnboarding,
                         )
                     }
                     else -> {
-                        StillnessAppNav(viewModel = viewModel, uiState = uiState)
+                        StillnessAppNav(
+                            viewModel = viewModel,
+                            uiState = uiState,
+                            onRouteChanged = { route -> isOnTimerRoute.value = route == ROUTE_TIMER },
+                        )
                     }
                 }
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (volumeControlsActive &&
+            (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_VOLUME_UP -> {
+                        StillnessAccessibility.hapticResume(this)
+                        MeditationTimerService.strikeBell(this)
+                    }
+                    KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                        if (currentTimerPhase == TimerPhase.PAUSED) {
+                            StillnessAccessibility.hapticResume(this)
+                            MeditationTimerService.resume(this)
+                        } else {
+                            StillnessAccessibility.hapticPause(this)
+                            MeditationTimerService.pause(this)
+                        }
+                    }
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -249,8 +307,13 @@ class MainActivity : ComponentActivity() {
 private fun StillnessAppNav(
     viewModel: StillnessViewModel,
     uiState: com.example.ui.StillnessUiState,
+    onRouteChanged: (String?) -> Unit,
 ) {
     val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    LaunchedEffect(backStackEntry?.destination?.route) {
+        onRouteChanged(backStackEntry?.destination?.route ?: ROUTE_TIMER)
+    }
     val context = LocalContext.current
     var askedAodNotifPermission by remember { mutableStateOf(false) }
 
@@ -295,6 +358,7 @@ private fun StillnessAppNav(
                 onToggleQuickOvertime = viewModel::toggleActivePresetOvertime,
                 onToggleQuickKeepAwake = viewModel::toggleActivePresetKeepAwake,
                 onRefreshDndPermission = viewModel::refreshDndPermission,
+                onNextQuote = viewModel::nextQuote,
             )
         }
 
@@ -326,10 +390,18 @@ private fun StillnessAppNav(
                 onSetPureBlackBackground = viewModel::setPureBlackBackground,
                 onSetHighVisibilityMode = viewModel::setHighVisibilityMode,
                 onSetVisualBellCue = viewModel::setVisualBellCue,
+                onSetHideStreak = viewModel::setHideStreak,
+                onSetBreathPacerEnabled = viewModel::setBreathPacerEnabled,
+                onSetBreathCadence = viewModel::setBreathCadence,
+                onSetVolumeKeyControls = viewModel::setVolumeKeyControls,
+                onSetHealthConnectEnabled = viewModel::setHealthConnectEnabled,
+                onRefreshHealthConnectStatus = viewModel::refreshHealthConnectStatus,
+                onSyncAllToHealthConnect = viewModel::syncAllToHealthConnect,
                 onSetDailyGoalMinutes = viewModel::setDailyGoalMinutes,
                 onSetReminderEnabled = viewModel::setReminderEnabled,
                 onSetReminderTime = viewModel::setReminderTime,
                 onSetReminderMessage = viewModel::setReminderMessage,
+                onSetReminderSkipIfGoalMet = viewModel::setReminderSkipIfGoalMet,
                 onExportJson = viewModel::exportJson,
                 onExportCsv = viewModel::exportCsv,
                 onImportBackup = viewModel::importBackup,

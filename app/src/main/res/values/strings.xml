@@ -8,7 +8,7 @@
     <string name="cd_pause_session">Pause meditation session</string>
     <string name="cd_resume_session">Resume meditation session</string>
     <string name="cd_stop_session">Hold to stop meditation session</string>
-    <string name="cd_finish_free_sit">Hold to finish free sit and ring ending bell</string>
+    <string name="cd_finish_free_sit">Hold to finish open session and ring ending bell</string>
     <string name="cd_strike_bell">Strike mindfulness bell</string>
     <string name="cd_manual_entry">Log offline meditation session</string>
     <string name="cd_prev_month">Previous month</string>
@@ -24,8 +24,8 @@
     <string name="notif_channel_aod_timer_name">Always-On Display Timer</string>
     <string name="notif_channel_aod_timer_desc">Silent live countdown shown on your Lock Screen and Always-On Display during sessions</string>
     <string name="notif_channel_reminder_name">Daily Practice Reminder</string>
-    <string name="notif_channel_reminder_desc">Single daily reminder if you have not yet meditated today</string>
-    <string name="default_reminder_message">Time to sit</string>
+    <string name="notif_channel_reminder_desc">Single daily reminder for your contemplative practice</string>
+    <string name="default_reminder_message">Time to practice</string>
     <string name="widget_compact_label">Stillness · Streak (1×1)</string>
     <string name="widget_compact_description">1×1 square showing current streak, longest streak, and daily goal status. Expands to show a contemplative quote when resized larger.</string>
     <string name="widget_quote_label">Stillness · Quote &amp; Streak</string>
@@ -35,7 +35,7 @@
     <string name="cd_widget_next_quote">Show next quote</string>
     <string name="qs_tile_label">Stillness</string>
     <string name="cd_quick_toggle_dnd">Do Not Disturb for this session</string>
-    <string name="cd_quick_toggle_overtime">Overtime keep sitting for this session</string>
+    <string name="cd_quick_toggle_overtime">Overtime continue past bell for this session</string>
     <string name="cd_quick_toggle_awake">Keep screen dimly awake for this session</string>
     <string name="cd_decrease_5_min">Decrease 5 minutes</string>
     <string name="cd_increase_5_min">Increase 5 minutes</string>

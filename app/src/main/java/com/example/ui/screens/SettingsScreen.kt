@@ -111,7 +111,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi
+import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.MindfulnessSessionRecord
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -123,8 +128,11 @@ import com.example.data.model.BellSound
 import com.example.data.model.IntervalMode
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.QuoteTradition
+import com.example.health.HealthConnectAvailability
+import com.example.health.HealthConnectStatus
 import com.example.service.StillnessTileService
 import com.example.ui.StillnessUiState
+import com.example.ui.components.MultiStageEditorContent
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.LocalHighVisibilityMode
 import com.example.widget.StillnessCompactWidgetProvider
@@ -161,10 +169,18 @@ fun SettingsScreen(
     onSetPureBlackBackground: (Boolean) -> Unit,
     onSetHighVisibilityMode: (Boolean) -> Unit,
     onSetVisualBellCue: (Boolean) -> Unit,
+    onSetHideStreak: (Boolean) -> Unit,
+    onSetBreathPacerEnabled: (Boolean) -> Unit,
+    onSetBreathCadence: (Int, Int) -> Unit,
+    onSetVolumeKeyControls: (Boolean) -> Unit,
+    onSetHealthConnectEnabled: (Boolean) -> Unit,
+    onRefreshHealthConnectStatus: () -> Unit,
+    onSyncAllToHealthConnect: () -> Unit,
     onSetDailyGoalMinutes: (Int) -> Unit,
     onSetReminderEnabled: (Boolean) -> Unit,
     onSetReminderTime: (Int, Int) -> Unit,
     onSetReminderMessage: (String) -> Unit,
+    onSetReminderSkipIfGoalMet: (Boolean) -> Unit,
     onExportJson: (android.net.Uri) -> Unit,
     onExportCsv: (android.net.Uri) -> Unit,
     onImportBackup: (android.net.Uri) -> Unit,
@@ -200,6 +216,7 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 onRefreshDndPermission()
+                onRefreshHealthConnectStatus()
                 if (Build.VERSION.SDK_INT >= 36) {
                     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                     canPostPromoted = nm?.canPostPromotedNotifications() ?: true
@@ -350,7 +367,7 @@ fun SettingsScreen(
                                         .testTag("active_session_settings_notice"),
                                 ) {
                                     Text(
-                                        text = "Session in progress — profile changes will apply to your next sit.",
+                                        text = "Session in progress — profile changes will apply to your next session.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -862,18 +879,32 @@ fun SettingsScreen(
                         ) {
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Percentage milestones apply to timed sits. Select Fixed Interval for periodic chimes during Free Sit.",
+                                text = "Percentage milestones apply to timed sessions. Select Fixed Interval or Random Bells for chimes during an Open Session.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
 
-                        if (preset.intervalModeEnum == IntervalMode.FIXED) {
+                        if (preset.intervalModeEnum == IntervalMode.FIXED ||
+                            preset.intervalModeEnum == IntervalMode.RANDOM
+                        ) {
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "Chime Every",
+                                text = if (preset.intervalModeEnum == IntervalMode.RANDOM) {
+                                    "Approximate Average Spacing"
+                                } else {
+                                    "Chime Every"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                             )
+                            if (preset.intervalModeEnum == IntervalMode.RANDOM) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Chimes ring at gentle, unpredictable moments so you stay present instead of counting down.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Spacer(modifier = Modifier.height(8.dp))
                             val intervalsMin = listOf(1, 2, 5, 10, 15)
                             FlowRow(
@@ -907,6 +938,16 @@ fun SettingsScreen(
                                 },
                             )
                         }
+                    }
+                }
+
+                // 3b. Multi-Stage Session Sequence
+                item {
+                    SettingsSectionCard(title = "MULTI-STAGE SESSION") {
+                        MultiStageEditorContent(
+                            preset = preset,
+                            onUpdatePreset = onUpdatePreset,
+                        )
                     }
                 }
 
@@ -1026,7 +1067,7 @@ fun SettingsScreen(
                                     SectionDivider()
                                     val sessionOvertime = preset.effectiveOvertime(prefs.overtimeEnabled)
                                     SettingsSwitchRow(
-                                        title = "Overtime / Keep Sitting",
+                                        title = "Overtime / Continue Past Bell",
                                         subtitle = if (preset.overtimeEnabled != null) {
                                             "Custom for ${preset.name}"
                                         } else {
@@ -1122,7 +1163,7 @@ fun SettingsScreen(
 
                         SettingsSwitchRow(
                             title = "Pause on Calls & Audio",
-                            subtitle = "Automatically holds your sit if a call or audio breaks through. Works cleanly alongside Auto DND.",
+                            subtitle = "Automatically pauses your session if a call or audio breaks through. Works cleanly alongside Auto DND.",
                             checked = prefs.pauseOnInterruption,
                             onCheckedChange = onSetPauseOnInterruption,
                             testTag = "toggle_pause_on_interruption",
@@ -1131,7 +1172,7 @@ fun SettingsScreen(
                         SectionDivider()
 
                         SettingsSwitchRow(
-                            title = "Overtime / Keep Sitting",
+                            title = "Overtime / Continue Past Bell",
                             subtitle = "Default for timed sessions. Quietly counts upward after the ending bell (can be toggled per profile).",
                             checked = prefs.overtimeEnabled,
                             onCheckedChange = onSetOvertimeEnabled,
@@ -1215,7 +1256,7 @@ fun SettingsScreen(
 
                         SettingsSwitchRow(
                             title = "Visual Bell Pulse",
-                            subtitle = "Soft warm glow around the timer when bells ring — helpful for silent sits or hearing accessibility.",
+                            subtitle = "Soft warm glow around the timer when bells ring — helpful for silent practice or hearing accessibility.",
                             checked = prefs.visualBellCue,
                             onCheckedChange = onSetVisualBellCue,
                             testTag = "toggle_visual_bell_cue",
@@ -1239,6 +1280,63 @@ fun SettingsScreen(
                             checked = prefs.pureBlackBackground,
                             onCheckedChange = onSetPureBlackBackground,
                             testTag = "toggle_pure_black",
+                        )
+
+                        SectionDivider()
+
+                        SettingsSwitchRow(
+                            title = "Breath-Pacing Halo",
+                            subtitle = "Silent visual breathing ring during settle-in and active sessions.",
+                            checked = prefs.breathPacerEnabled,
+                            onCheckedChange = onSetBreathPacerEnabled,
+                            testTag = "toggle_breath_pacer",
+                        )
+
+                        if (prefs.breathPacerEnabled) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            val cadences = listOf(
+                                Triple(4, 6, "4s / 6s Calm"),
+                                Triple(4, 4, "4s / 4s Even"),
+                                Triple(5, 7, "5s / 7s Deep"),
+                                Triple(4, 8, "4s / 8s Unwind"),
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                cadences.forEach { (inhale, exhale, label) ->
+                                    FilterChip(
+                                        selected = prefs.breathInhaleSec == inhale && prefs.breathExhaleSec == exhale,
+                                        onClick = { onSetBreathCadence(inhale, exhale) },
+                                        label = { Text(label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                                        ),
+                                        modifier = Modifier.testTag("breath_cadence_${inhale}_${exhale}"),
+                                    )
+                                }
+                            }
+                        }
+
+                        SectionDivider()
+
+                        SettingsSwitchRow(
+                            title = "Hide Streak Counters",
+                            subtitle = "Compassionate tracking — replaces streak flames with calm weekly and monthly consistency.",
+                            checked = prefs.hideStreak,
+                            onCheckedChange = onSetHideStreak,
+                            testTag = "toggle_hide_streak",
+                        )
+
+                        SectionDivider()
+
+                        SettingsSwitchRow(
+                            title = "Eyes-Closed & Walking Controls",
+                            subtitle = "During active sessions, press Volume Up to strike a bell, or Volume Down / double-tap the dial to pause or resume.",
+                            checked = prefs.volumeKeyControls,
+                            onCheckedChange = onSetVolumeKeyControls,
+                            testTag = "toggle_volume_key_controls",
                         )
                     }
                 }
@@ -1434,7 +1532,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Used by your home screen widgets to show whether today's goal is met.",
+                            text = "Used by your home screen widgets and daily reminders to track today's practice goal.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1448,7 +1546,7 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = prefs.dailyGoalMinutes == mins,
                                     onClick = { onSetDailyGoalMinutes(mins) },
-                                    label = { Text(if (mins == 1) "Any sit" else "${mins}m") },
+                                    label = { Text(if (mins == 1) "Any session" else "${mins}m") },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                         selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -1560,7 +1658,11 @@ fun SettingsScreen(
                     SettingsSectionCard(title = "DAILY REMINDER") {
                         SettingsSwitchRow(
                             title = "Practice Reminder",
-                            subtitle = "Single daily notification, automatically skipped if you already meditated today.",
+                            subtitle = if (prefs.reminderSkipIfGoalMet) {
+                                "Single daily notification, skipped automatically once today's practice goal is met."
+                            } else {
+                                "Single daily notification at your chosen time every day."
+                            },
                             checked = prefs.reminderEnabled,
                             onCheckedChange = { enabled ->
                                 if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1616,6 +1718,20 @@ fun SettingsScreen(
 
                             Spacer(modifier = Modifier.height(12.dp))
 
+                            SettingsSwitchRow(
+                                title = "Skip once daily goal is met",
+                                subtitle = if (prefs.reminderSkipIfGoalMet) {
+                                    "Quiet when you've already reached today's goal (${if (prefs.dailyGoalMinutes <= 1) "any session" else "${prefs.dailyGoalMinutes}m"})."
+                                } else {
+                                    "Reminds daily even after today's goal is completed."
+                                },
+                                checked = prefs.reminderSkipIfGoalMet,
+                                onCheckedChange = onSetReminderSkipIfGoalMet,
+                                testTag = "toggle_reminder_skip_goal",
+                            )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
                             OutlinedTextField(
                                 value = reminderTextDraft,
                                 onValueChange = {
@@ -1637,6 +1753,20 @@ fun SettingsScreen(
                                     .testTag("reminder_message_input"),
                             )
                         }
+                    }
+                }
+
+                // 6b. On-Device Health Connect Sync (API 26+)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    item {
+                        HealthConnectSettingsCard(
+                            enabled = prefs.healthConnectEnabled,
+                            status = uiState.healthConnectStatus,
+                            sessionCount = uiState.sessions.size,
+                            onSetEnabled = onSetHealthConnectEnabled,
+                            onRefreshStatus = onRefreshHealthConnectStatus,
+                            onSyncPastSessions = onSyncAllToHealthConnect,
+                        )
                     }
                 }
 
@@ -2013,3 +2143,106 @@ internal fun formatReminderTime(hour: Int, minute: Int, is24Hour: Boolean = fals
     }
     return "%d:%02d %s".format(h12, minute, amPm)
 }
+
+@OptIn(ExperimentalMindfulnessSessionApi::class)
+@RequiresApi(Build.VERSION_CODES.O)
+@Composable
+private fun HealthConnectSettingsCard(
+    enabled: Boolean,
+    status: HealthConnectStatus,
+    sessionCount: Int,
+    onSetEnabled: (Boolean) -> Unit,
+    onRefreshStatus: () -> Unit,
+    onSyncPastSessions: () -> Unit,
+) {
+    val permissions = remember {
+        setOf(HealthPermission.getWritePermission(MindfulnessSessionRecord::class))
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = PermissionController.createRequestPermissionResultContract(),
+    ) { granted ->
+        onRefreshStatus()
+        if (granted.containsAll(permissions)) {
+            onSetEnabled(true)
+        }
+    }
+
+    SettingsSectionCard(title = "HEALTH CONNECT") {
+        when {
+            status.availability == HealthConnectAvailability.UNAVAILABLE -> {
+                Text(
+                    text = "Health Connect is not installed or supported on this device. Your sessions remain safely stored locally in Stillness.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            status.availability == HealthConnectAvailability.UPDATE_REQUIRED -> {
+                Text(
+                    text = "Update Health Connect on your device to optionally log meditation sessions to your on-device wellness journal.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            !status.supportsMindfulness -> {
+                Text(
+                    text = "Your device's Health Connect version does not yet support Mindfulness records. Update Google Play system updates or Health Connect to enable syncing.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            else -> {
+                val subtitle = when {
+                    enabled && status.hasWritePermission ->
+                        "Connected · Completed sessions are saved as on-device Mindfulness sessions."
+                    enabled && !status.hasWritePermission ->
+                        "Permission required in Health Connect to write Mindfulness sessions."
+                    else ->
+                        "Optionally write completed meditation sessions to Android Health Connect (write-only, fully on-device)."
+                }
+
+                SettingsSwitchRow(
+                    title = "Sync to Health Connect",
+                    subtitle = subtitle,
+                    checked = enabled && status.hasWritePermission,
+                    onCheckedChange = { wantEnabled ->
+                        if (!wantEnabled) {
+                            onSetEnabled(false)
+                        } else if (status.hasWritePermission) {
+                            onSetEnabled(true)
+                        } else {
+                            permissionLauncher.launch(permissions)
+                        }
+                    },
+                    testTag = "toggle_health_connect",
+                )
+
+                if (enabled && !status.hasWritePermission) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { permissionLauncher.launch(permissions) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("grant_health_connect_button"),
+                    ) {
+                        Text("Grant Mindfulness Permission")
+                    }
+                } else if (enabled && status.hasWritePermission && sessionCount > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onSyncPastSessions,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("sync_health_connect_button"),
+                    ) {
+                        Text("Sync Past Sessions ($sessionCount)")
+                    }
+                }
+            }
+        }
+    }
+}
+

@@ -1,17 +1,29 @@
 package com.example
 
 import com.example.audio.AcousticAudioEngine
+import com.example.audio.AmbientSoundSynthesizer
+import com.example.data.MeditationRepository
 import com.example.data.backup.RestoredPreferences
 import com.example.data.local.MeditationPreset
+import com.example.data.local.MeditationSession
+import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
+import com.example.data.model.IntervalMode
+import com.example.data.model.PracticeTags
+import com.example.data.model.SessionStage
+import com.example.data.model.SessionStageCodec
 import com.example.data.preferences.UserPreferences
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.PaliQuotes
 import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.CalendarDay
+import com.example.data.stats.StreakCalculator
 import com.example.service.TimerStateHolder
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.sqrt
+import kotlin.random.Random
 
 /**
  * Local unit tests executing directly on the development JVM.
@@ -59,11 +71,55 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun syncedQuoteOffset_matchesBetweenAppAndWidgetAndResetsNextDay() {
+    val today = CalendarDay(2026, 12, 6)
+    val tomorrow = CalendarDay(2026, 12, 7)
+    val traditions = setOf(QuoteTradition.EARLY_BUDDHIST, QuoteTradition.SECULAR)
+    val quotes = ContemplativeQuotes.quotesFor(traditions)
+
+    val prefsToday = UserPreferences(
+      quoteTraditions = traditions,
+      quoteOffset = 4,
+      quoteOffsetDayKey = today.toDayKey(),
+    )
+    assertEquals(4, prefsToday.effectiveQuoteOffset(today))
+    assertEquals(0, prefsToday.effectiveQuoteOffset(tomorrow))
+
+    val appIndex = ContemplativeQuotes.indexForDay(
+      traditions = traditions,
+      day = today,
+      offset = prefsToday.effectiveQuoteOffset(today),
+    )
+    val widgetQuote = ContemplativeQuotes.quoteForDay(
+      traditions = traditions,
+      day = today,
+      offset = prefsToday.effectiveQuoteOffset(today),
+    )
+    assertEquals(quotes[appIndex], widgetQuote)
+
+    // Next day resets offset cleanly for both app and widget
+    val nextDayAppIndex = ContemplativeQuotes.indexForDay(
+      traditions = traditions,
+      day = tomorrow,
+      offset = prefsToday.effectiveQuoteOffset(tomorrow),
+    )
+    val nextDayWidgetQuote = ContemplativeQuotes.quoteForDay(
+      traditions = traditions,
+      day = tomorrow,
+      offset = prefsToday.effectiveQuoteOffset(tomorrow),
+    )
+    assertEquals(quotes[nextDayAppIndex], nextDayWidgetQuote)
+  }
+
+  @Test
   fun restoredPreferences_detectsEmptyAndPopulatedPayloads() {
     assertFalse(RestoredPreferences().hasAnyValues)
     assertTrue(RestoredPreferences(dailyGoalMinutes = 25).hasAnyValues)
     assertTrue(RestoredPreferences(quoteTraditionsCsv = "").hasAnyValues)
     assertTrue(RestoredPreferences(highVisibilityMode = true).hasAnyValues)
+    assertTrue(RestoredPreferences(hideStreak = true).hasAnyValues)
+    assertTrue(RestoredPreferences(breathPacerEnabled = true).hasAnyValues)
+    assertTrue(RestoredPreferences(reminderSkipIfGoalMet = false).hasAnyValues)
   }
 
   @Test
@@ -92,4 +148,126 @@ class ExampleUnitTest {
     assertTrue(morningDndOn.effectiveAutoDnd(appDefault = false))
     assertFalse(morningDndOn.effectiveOvertime(appDefault = true))
   }
+
+  @Test
+  fun multiStageCodecAndProgress_roundTripsAndResolvesBoundaries() {
+    val stages = listOf(
+      SessionStage("Metta", 5 * 60),
+      SessionStage("Breath Awareness", 15 * 60),
+      SessionStage("Open Awareness", 5 * 60),
+    )
+    val encoded = SessionStageCodec.encode(stages)
+    assertEquals(stages, SessionStageCodec.decode(encoded))
+    assertEquals(listOf(300, 1200), SessionStageCodec.transitionBoundariesSec(stages))
+
+    val preset = MeditationPreset(name = "Three-Part", durationSec = 60, stagesJson = encoded)
+    assertTrue(preset.hasStages)
+    assertFalse(preset.isFreeSit)
+    assertEquals(25 * 60, preset.effectiveDurationSec)
+
+    // Stage progress resolution at key elapsed times
+    assertEquals(0 to 300_000L, TimerStateHolder.resolveStageProgress(stages, 0L))
+    assertEquals(0 to 60_000L, TimerStateHolder.resolveStageProgress(stages, 240_000L))
+    assertEquals(1 to 900_000L, TimerStateHolder.resolveStageProgress(stages, 300_000L))
+    assertEquals(2 to 120_000L, TimerStateHolder.resolveStageProgress(stages, 1_380_000L))
+  }
+
+  @Test
+  fun randomMindfulnessBells_stayWithinSafeBoundsAndMinimumSpacing() {
+    val marks = TimerStateHolder.computeRandomMilestones(
+      durationSec = 20 * 60,
+      averageSpacingSec = 5 * 60,
+      random = Random(42L),
+    )
+    assertTrue(marks.isNotEmpty())
+    assertTrue(marks.first() >= 30)
+    assertTrue(marks.last() <= 20 * 60 - 30)
+    for (i in 1 until marks.size) {
+      assertTrue(marks[i] - marks[i - 1] >= 30)
+    }
+
+    // Merging with multi-stage boundaries avoids colliding within 10s
+    val stages = listOf(SessionStage("A", 300), SessionStage("B", 900))
+    val merged = TimerStateHolder.computeIntervalMilestones(
+      durationSec = 1200,
+      mode = IntervalMode.FIXED,
+      intervalSec = 300,
+      stages = stages,
+    )
+    assertTrue(300 in merged)
+    assertEquals(merged.distinct(), merged)
+  }
+
+  @Test
+  fun practiceTags_encodeDecodeAndDeduplicate() {
+    val encoded = PracticeTags.encode(listOf("Breath", "Metta", "Breath", "  "))
+    assertEquals("Breath,Metta", encoded)
+    assertEquals(listOf("Breath", "Metta"), PracticeTags.decode(encoded))
+    assertEquals(emptyList<String>(), PracticeTags.decode(""))
+  }
+
+  @Test
+  fun streakCalculator_computesConsistencyAndMilestones() {
+    val today = CalendarDay(2026, 12, 10)
+    val sessions = (0 until 10).map { offset ->
+      val day = today.minusDays(offset)
+      MeditationSession(
+        id = (offset + 1).toLong(),
+        startTimestamp = day.toCalendar().timeInMillis + 8 * 3600_000L,
+        durationSeconds = 60 * 60, // 1h each -> 10 hours total, 10 sessions
+        presetName = "Morning Practice",
+      )
+    }
+    val stats = StreakCalculator.compute(sessions, today = today)
+    assertEquals(7, stats.daysLast7)
+    assertEquals(10, stats.daysThisMonth)
+    assertEquals(10, stats.daysElapsedThisMonth)
+    assertTrue("10 sessions" in stats.unlockedMilestones)
+    assertTrue("10 hours" in stats.unlockedMilestones)
+  }
+
+  @Test
+  fun dailyReminderGoalCompletion_handlesAnySessionAndMinuteGoals() {
+    // "Any session" goal (<= 1 minute) is satisfied by any recorded practice
+    assertFalse(MeditationRepository.isDailyGoalMetForDuration(todayDurationSeconds = 0, dailyGoalMinutes = 1))
+    assertTrue(MeditationRepository.isDailyGoalMetForDuration(todayDurationSeconds = 30, dailyGoalMinutes = 1))
+
+    // Minute-based goal requires cumulative today duration >= dailyGoalMinutes * 60
+    assertFalse(MeditationRepository.isDailyGoalMetForDuration(todayDurationSeconds = 0, dailyGoalMinutes = 20))
+    assertFalse(MeditationRepository.isDailyGoalMetForDuration(todayDurationSeconds = 19 * 60 + 59, dailyGoalMinutes = 20))
+    assertTrue(MeditationRepository.isDailyGoalMetForDuration(todayDurationSeconds = 20 * 60, dailyGoalMinutes = 20))
+    assertTrue(MeditationRepository.isDailyGoalMetForDuration(todayDurationSeconds = 35 * 60, dailyGoalMinutes = 20))
+  }
+
+  @Test
+  fun stereoAmbientSoundscapes_synthesizeCleanDecorrelatedStereoLoops() {
+    val expectedSamples = 16 * AmbientSoundSynthesizer.SAMPLE_RATE * 2
+    listOf(
+      AmbientSound.RAIN,
+      AmbientSound.STREAM,
+      AmbientSound.BROWN_NOISE,
+      AmbientSound.PINK_NOISE,
+    ).forEach { sound ->
+      val pcm = AmbientSoundSynthesizer.synthesizeStereoLoop(sound)
+      assertEquals("Unexpected buffer length for $sound", expectedSamples, pcm.size)
+
+      var sumSq = 0.0
+      var diffSum = 0.0
+      var peak = 0
+      var i = 0
+      while (i < pcm.size) {
+        val l = pcm[i].toInt()
+        val r = pcm[i + 1].toInt()
+        sumSq += l.toDouble() * l.toDouble() + r.toDouble() * r.toDouble()
+        diffSum += abs(l - r).toDouble()
+        peak = maxOf(peak, abs(l), abs(r))
+        i += 2
+      }
+      val rms = sqrt(sumSq / pcm.size)
+      assertTrue("RMS too quiet for $sound: $rms", rms > 500.0)
+      assertTrue("Peak clipped for $sound: $peak", peak <= 32767)
+      assertTrue("Stereo channels identical for $sound", diffSum > 1000.0)
+    }
+  }
 }
+

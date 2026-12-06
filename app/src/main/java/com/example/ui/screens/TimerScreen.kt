@@ -150,11 +150,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.withFrameNanos
 import com.example.R
 import com.example.data.local.MeditationPreset
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
 import com.example.data.model.IntervalMode
+import com.example.data.model.PracticeTags
 import com.example.data.quotes.ContemplativeQuote
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.QuoteTradition
@@ -184,11 +186,12 @@ fun TimerScreen(
     onStopEarly: (Boolean) -> Unit,
     onFinishOvertime: () -> Unit,
     onStrikeBell: () -> Unit,
-    onDismissCompletion: (String) -> Unit,
+    onDismissCompletion: (String, List<String>) -> Unit,
     onToggleQuickDnd: () -> Unit,
     onToggleQuickOvertime: () -> Unit,
     onToggleQuickKeepAwake: () -> Unit,
     onRefreshDndPermission: () -> Unit,
+    onNextQuote: () -> Unit,
 ) {
     val timer = uiState.timer
     val isActive = timer.isActiveSession
@@ -259,8 +262,9 @@ fun TimerScreen(
     var hideClockDigits by remember { mutableStateOf(false) }
     val quoteTraditions = uiState.preferences.quoteTraditions
     val activeQuotes = remember(quoteTraditions) { ContemplativeQuotes.quotesFor(quoteTraditions) }
-    var quoteIndex by remember(uiState.today, quoteTraditions) {
-        mutableIntStateOf(ContemplativeQuotes.indexForDay(quoteTraditions, uiState.today))
+    val quoteOffset = uiState.preferences.effectiveQuoteOffset(uiState.today)
+    val quoteIndex = remember(uiState.today, quoteTraditions, quoteOffset) {
+        ContemplativeQuotes.indexForDay(quoteTraditions, uiState.today, offset = quoteOffset)
     }
 
     LaunchedEffect(uiState.hasDndPermission, pendingEnableDndAfterSettings) {
@@ -354,9 +358,14 @@ fun TimerScreen(
                     )
                 }
 
-                // Subtle streak + daily goal check + total minutes display
+                // Subtle streak (or compassionate consistency) + daily goal check + total minutes display
+                val hideStreak = uiState.preferences.hideStreak
                 val statsSummaryCd = buildString {
-                    append("${uiState.stats.currentStreak} day meditation streak. ")
+                    if (hideStreak) {
+                        append("Practiced ${uiState.stats.daysLast7} of the last 7 days. ")
+                    } else {
+                        append("${uiState.stats.currentStreak} day meditation streak. ")
+                    }
                     if (dailyGoalMet) append("Daily goal met. ")
                     append("${formatTotalMinutesCompact(uiState.stats.totalMinutes)} total meditation.")
                 }
@@ -389,34 +398,57 @@ fun TimerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.LocalFireDepartment,
-                            contentDescription = null,
-                            tint = if (uiState.stats.currentStreak > 0) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "${uiState.stats.currentStreak}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (dailyGoalMet) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .testTag("top_daily_goal_met_icon"),
+                    if (hideStreak) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (dailyGoalMet) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .testTag("top_daily_goal_met_icon"),
+                                )
+                            }
+                            Text(
+                                text = "${uiState.stats.daysLast7}/7d",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = if (uiState.stats.currentStreak > 0) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "${uiState.stats.currentStreak}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (dailyGoalMet) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .testTag("top_daily_goal_met_icon"),
+                                )
+                            }
                         }
                     }
 
@@ -539,7 +571,11 @@ fun TimerScreen(
                                             )
                                         }
                                         Text(
-                                            text = if (preset.isFreeSit) "Free" else "${preset.durationSec / 60}m",
+                                            text = when {
+                                                preset.hasStages -> "${preset.effectiveDurationSec / 60}m · ${preset.stages.size} stages"
+                                                preset.isFreeSit -> "Free"
+                                                else -> "${preset.durationSec / 60}m"
+                                            },
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -662,11 +698,30 @@ fun TimerScreen(
                         (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.OVERTIME),
                     reduceMotion = reduceMotion,
                     visualBellPulseAlpha = visualBellPulseAlpha.value,
+                    breathPacerEnabled = uiState.preferences.breathPacerEnabled,
+                    breathInhaleSec = uiState.preferences.breathInhaleSec,
+                    breathExhaleSec = uiState.preferences.breathExhaleSec,
+                    doubleTapPauseEnabled = uiState.preferences.volumeKeyControls,
                     onTapClock = {
                         when (timer.phase) {
-                            TimerPhase.IDLE -> showDurationSheet = true
+                            TimerPhase.IDLE -> {
+                                if (uiState.activePreset.hasStages) {
+                                    onNavigateSettings()
+                                } else {
+                                    showDurationSheet = true
+                                }
+                            }
                             TimerPhase.RUNNING, TimerPhase.OVERTIME -> hideClockDigits = !hideClockDigits
                             else -> Unit
+                        }
+                    },
+                    onDoubleTapTogglePause = {
+                        if (timer.phase == TimerPhase.PAUSED) {
+                            StillnessAccessibility.hapticResume(context)
+                            onResumeTimer()
+                        } else if (timer.isActiveSession) {
+                            StillnessAccessibility.hapticPause(context)
+                            onPauseTimer()
                         }
                     },
                 )
@@ -683,7 +738,7 @@ fun TimerScreen(
                         quotes = activeQuotes,
                         quoteIndex = quoteIndex,
                         reduceMotion = reduceMotion,
-                        onNextQuote = { quoteIndex = (quoteIndex + 1) % activeQuotes.size },
+                        onNextQuote = onNextQuote,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
@@ -840,6 +895,7 @@ fun TimerScreen(
             CompletionOverlay(
                 durationSec = timer.completedDurationSec,
                 streakCount = timer.completedStreak,
+                hideStreak = uiState.preferences.hideStreak,
                 presetName = timer.presetName,
                 onDismiss = onDismissCompletion,
             )
@@ -867,7 +923,7 @@ fun TimerScreen(
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             QuickDurationPickerSheet(
-                currentDurationSec = uiState.activePreset.durationSec,
+                currentDurationSec = uiState.activePreset.effectiveDurationSec,
                 onConfirmDuration = { sec ->
                     onUpdateDuration(sec)
                     showDurationSheet = false
@@ -884,7 +940,7 @@ fun TimerScreen(
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
             title = {
                 Text(
-                    text = if (isFreeSit) "Finish free sit?" else "End session early?",
+                    text = if (isFreeSit) "Finish open session?" else "End session early?",
                     style = MaterialTheme.typography.titleLarge,
                 )
             },
@@ -893,7 +949,7 @@ fun TimerScreen(
                 Text(
                     text = when {
                         canLog && isFreeSit ->
-                            "You have sat for $elapsedText. Finishing will ring the ending bell and log this session."
+                            "You have practiced for $elapsedText. Finishing will ring the ending bell and log this session."
                         canLog ->
                             "You have meditated for $elapsedText. Would you like to log this time or discard it?"
                         else ->
@@ -1121,7 +1177,12 @@ private fun TimerDialDisplay(
     hideClockDigits: Boolean,
     reduceMotion: Boolean,
     visualBellPulseAlpha: Float,
+    breathPacerEnabled: Boolean,
+    breathInhaleSec: Int,
+    breathExhaleSec: Int,
+    doubleTapPauseEnabled: Boolean,
     onTapClock: () -> Unit,
+    onDoubleTapTogglePause: () -> Unit,
 ) {
     val highVis = LocalHighVisibilityMode.current
     val fontScale = LocalDensity.current.fontScale
@@ -1135,6 +1196,48 @@ private fun TimerDialDisplay(
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.85f else 0.58f)
+
+    // Optional visual breath-pacing halo (active during warmup & running)
+    val showBreathPacer = breathPacerEnabled &&
+        (timer.phase == TimerPhase.WARMUP || timer.phase == TimerPhase.RUNNING)
+    var pacerProgress by remember { mutableFloatStateOf(0f) }
+    var pacerIsInhale by remember { mutableStateOf(true) }
+
+    LaunchedEffect(showBreathPacer, breathInhaleSec, breathExhaleSec, reduceMotion) {
+        if (!showBreathPacer) {
+            pacerProgress = 0f
+            pacerIsInhale = true
+            return@LaunchedEffect
+        }
+        val inhaleMs = breathInhaleSec.coerceIn(2, 10) * 1000L
+        val exhaleMs = breathExhaleSec.coerceIn(2, 12) * 1000L
+        val cycleMs = inhaleMs + exhaleMs
+        if (reduceMotion) {
+            while (true) {
+                pacerIsInhale = true
+                pacerProgress = 0.85f
+                delay(inhaleMs)
+                pacerIsInhale = false
+                pacerProgress = 0.25f
+                delay(exhaleMs)
+            }
+        } else {
+            val startNanos = withFrameNanos { it }
+            while (true) {
+                val frameNanos = withFrameNanos { it }
+                val elapsedMs = ((frameNanos - startNanos) / 1_000_000L) % cycleMs
+                if (elapsedMs < inhaleMs) {
+                    pacerIsInhale = true
+                    val t = elapsedMs.toFloat() / inhaleMs.toFloat()
+                    pacerProgress = 0.5f - 0.5f * cos(t * PI).toFloat()
+                } else {
+                    pacerIsInhale = false
+                    val t = (elapsedMs - inhaleMs).toFloat() / exhaleMs.toFloat()
+                    pacerProgress = 0.5f + 0.5f * cos(t * PI).toFloat()
+                }
+            }
+        }
+    }
 
     val breathScale = if (reduceMotion) {
         0.07f
@@ -1170,23 +1273,41 @@ private fun TimerDialDisplay(
         else -> formatClockMillis(timer.remainingMillis)
     }
 
+    val stageBanner = when {
+        timer.hasStages && (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.PAUSED) -> {
+            val stageNum = timer.currentStageIndex + 1
+            "Stage $stageNum/${timer.stages.size} · ${timer.currentStageLabel} (${formatClockMillis(timer.stageRemainingMillis)})"
+        }
+        timer.hasStages && timer.phase == TimerPhase.IDLE -> {
+            "${timer.stages.size} stages · ${timer.stages.joinToString(" → ") { it.label }}"
+        }
+        else -> null
+    }
+
     val subtitle = when (timer.phase) {
         TimerPhase.IDLE -> when {
+            timer.hasStages -> "Tap to edit stages in Settings"
             timer.isFreeSit && activePreset.warmupSec > 0 ->
-                "Free sit · ${activePreset.warmupSec}s prepare"
+                "Open session · ${activePreset.warmupSec}s prepare"
             timer.isFreeSit ->
-                "Free sit · tap to adjust"
+                "Open session · tap to adjust"
             activePreset.warmupSec > 0 ->
                 "Tap to adjust · ${activePreset.warmupSec}s prepare"
             else ->
                 "Tap digits to adjust"
         }
-        TimerPhase.WARMUP -> "Settle in"
+        TimerPhase.WARMUP -> if (showBreathPacer) {
+            if (pacerIsInhale) "Settle in · Breathe in" else "Settle in · Breathe out"
+        } else {
+            "Settle in"
+        }
         TimerPhase.RUNNING -> when {
+            showBreathPacer ->
+                if (pacerIsInhale) "Breathe in" else "Breathe out"
             timer.isFreeSit && activePreset.ambientSoundEnum != AmbientSound.SILENCE ->
                 "${activePreset.ambientSoundEnum.displayName} · tap to hide"
             timer.isFreeSit ->
-                "Free sit · tap to hide clock"
+                "Open session · tap to hide clock"
             activePreset.ambientSoundEnum != AmbientSound.SILENCE ->
                 "${activePreset.ambientSoundEnum.displayName} · tap to hide"
             else ->
@@ -1200,6 +1321,7 @@ private fun TimerDialDisplay(
     }
 
     val clockActionLabel = when {
+        timer.phase == TimerPhase.IDLE && timer.hasStages -> "Edit session stages in settings"
         timer.phase == TimerPhase.IDLE -> "Change session duration"
         hideClockDigits -> "Show timer clock"
         timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.OVERTIME -> "Hide timer clock"
@@ -1209,19 +1331,19 @@ private fun TimerDialDisplay(
     val clockAccessibilityText = when {
         hideClockDigits -> "Clock hidden during meditation."
         timer.phase == TimerPhase.IDLE && timer.isFreeSit ->
-            "Untimed free sit. $subtitle"
+            "Untimed open session. $subtitle"
         timer.phase == TimerPhase.IDLE ->
-            "${formatSessionDurationReadable(timer.totalDurationSec)} meditation timer. $subtitle"
+            "${formatSessionDurationReadable(timer.totalDurationSec)} meditation timer. ${stageBanner.orEmpty()} $subtitle"
         timer.phase == TimerPhase.WARMUP ->
-            "Preparing to sit, ${((timer.warmupRemainingMillis + 999L) / 1000L)} seconds."
+            "Preparing to practice, ${((timer.warmupRemainingMillis + 999L) / 1000L)} seconds."
         timer.phase == TimerPhase.OVERTIME ->
             "Overtime, plus ${formatMinutesSeconds((timer.overtimeMillis / 1000L).toInt())}."
         timer.phase == TimerPhase.PAUSED ->
-            "Paused at $displayText."
+            "Paused at $displayText. ${stageBanner.orEmpty()}"
         timer.isFreeSit ->
-            "Free sit elapsed, $displayText."
+            "Open session elapsed, $displayText."
         else ->
-            "$displayText remaining."
+            "$displayText remaining. ${stageBanner.orEmpty()}"
     }
 
     // Dynamically fit timer digits inside the ring even at 200% Android system font scaling
@@ -1250,8 +1372,34 @@ private fun TimerDialDisplay(
             val radius = (size.minDimension - strokePx * 4f) / 2f
             val center = Offset(size.width / 2f, size.height / 2f)
 
-            // Gentle ambient breath glow during active meditation
-            if (isRunning) {
+            // Optional breath-pacing visual halo OR gentle ambient breath glow
+            if (showBreathPacer) {
+                val pacerRadius = if (reduceMotion) {
+                    radius * 0.94f
+                } else {
+                    radius * (0.68f + 0.38f * pacerProgress)
+                }
+                val pacerAlpha = 0.12f + 0.24f * pacerProgress
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            secondaryColor.copy(alpha = pacerAlpha * 0.85f),
+                            primaryColor.copy(alpha = pacerAlpha * 0.4f),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                        radius = pacerRadius,
+                    ),
+                    radius = pacerRadius,
+                    center = center,
+                )
+                drawCircle(
+                    color = secondaryColor.copy(alpha = (0.28f + 0.45f * pacerProgress).coerceIn(0f, 0.85f)),
+                    radius = pacerRadius * 0.88f,
+                    center = center,
+                    style = Stroke(width = if (highVis) 3.dp.toPx() else 2.dp.toPx()),
+                )
+            } else if (isRunning) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -1312,7 +1460,7 @@ private fun TimerDialDisplay(
                 )
             }
 
-            // Interval bell milestone dots along the ring (timed mode)
+            // Interval bell & stage transition milestone dots along the ring (timed mode)
             if (timer.phase != TimerPhase.WARMUP && timer.totalDurationSec > 0) {
                 timer.intervalMilestonesSec.forEach { milestoneSec ->
                     val frac = milestoneSec.toFloat() / timer.totalDurationSec.toFloat()
@@ -1365,20 +1513,39 @@ private fun TimerDialDisplay(
         val clockInteractive = timer.phase == TimerPhase.IDLE ||
             timer.phase == TimerPhase.RUNNING ||
             timer.phase == TimerPhase.OVERTIME
+        val canDoubleTapPause = doubleTapPauseEnabled && timer.isActiveSession
 
-        // Center clock digits (tap in IDLE to pick duration; tap in RUNNING/OVERTIME to hide/show digits)
+        // Center clock digits (tap in IDLE to pick duration; tap in RUNNING/OVERTIME to hide/show; double-tap to pause when eyes-closed mode is on)
         Column(
             modifier = Modifier
                 .widthIn(max = ringDiameter * 0.84f)
                 .clip(RoundedCornerShape(24.dp))
-                .clickable(
-                    enabled = clockInteractive,
-                    role = Role.Button,
-                    onClickLabel = clockActionLabel,
-                    onClick = onTapClock,
+                .then(
+                    if (canDoubleTapPause) {
+                        Modifier.pointerInput(clockInteractive, timer.phase) {
+                            detectTapGestures(
+                                onTap = { if (clockInteractive) onTapClock() },
+                                onDoubleTap = { onDoubleTapTogglePause() },
+                            )
+                        }
+                    } else {
+                        Modifier.clickable(
+                            enabled = clockInteractive,
+                            role = Role.Button,
+                            onClickLabel = clockActionLabel,
+                            onClick = onTapClock,
+                        )
+                    }
                 )
                 .semantics(mergeDescendants = true) {
                     contentDescription = clockAccessibilityText
+                    if (canDoubleTapPause && clockInteractive && clockActionLabel != null) {
+                        role = Role.Button
+                        onClick(label = clockActionLabel) {
+                            onTapClock()
+                            true
+                        }
+                    }
                 }
                 .padding(horizontal = 16.dp, vertical = 14.dp)
                 .testTag("timer_clock_display"),
@@ -1412,9 +1579,21 @@ private fun TimerDialDisplay(
                                 .clip(CircleShape)
                                 .background(primaryColor.copy(alpha = 0.6f + breathScale * 2f)),
                         )
-                        Spacer(modifier = Modifier.height(14.dp))
+                        if (showBreathPacer) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = if (pacerIsInhale) "Breathe in" else "Breathe out",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "Tap to show clock",
+                            text = if (canDoubleTapPause) {
+                                "Tap to show · Double-tap to pause"
+                            } else {
+                                "Tap to show clock"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = hintAlpha),
                             textAlign = TextAlign.Center,
@@ -1440,7 +1619,19 @@ private fun TimerDialDisplay(
                             },
                         )
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        if (stageBanner != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stageBanner,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(5.dp))
 
                         Text(
                             text = subtitle,
@@ -1780,19 +1971,22 @@ private fun HomeContemplativeQuote(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CompletionOverlay(
     durationSec: Int,
     streakCount: Int,
+    hideStreak: Boolean,
     presetName: String,
-    onDismiss: (String) -> Unit,
+    onDismiss: (String, List<String>) -> Unit,
 ) {
     var note by remember { mutableStateOf("") }
+    var selectedTags by remember { mutableStateOf<Set<String>>(emptySet()) }
     val durationLabel = formatSessionDurationReadable(durationSec)
-    val hasNote = note.isNotBlank()
+    val hasNoteOrTags = note.isNotBlank() || selectedTags.isNotEmpty()
 
     BackHandler {
-        onDismiss(note)
+        onDismiss(note, selectedTags.toList())
     }
 
     Box(
@@ -1830,7 +2024,7 @@ private fun CompletionOverlay(
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Text(
                 text = "Session Complete",
@@ -1848,33 +2042,35 @@ private fun CompletionOverlay(
                 color = MaterialTheme.colorScheme.primary,
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            if (!hideStreak) {
+                Spacer(modifier = Modifier.height(14.dp))
 
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocalFireDepartment,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = if (streakCount == 1) "1 day streak" else "$streakCount day streak",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalFireDepartment,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = if (streakCount == 1) "1 day streak" else "$streakCount day streak",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(26.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
             // Optional, unobtrusive quick reflection input
             OutlinedTextField(
@@ -1910,10 +2106,35 @@ private fun CompletionOverlay(
                     .testTag("completion_note_input"),
             )
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Optional one-tap practice tags
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PracticeTags.ALL.forEach { tag ->
+                    val isSelected = tag in selectedTags
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            selectedTags = if (isSelected) selectedTags - tag else selectedTags + tag
+                        },
+                        label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("completion_tag_${tag.lowercase().replace(' ', '_')}"),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
 
             Button(
-                onClick = { onDismiss(note) },
+                onClick = { onDismiss(note, selectedTags.toList()) },
                 shape = RoundedCornerShape(28.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1921,7 +2142,7 @@ private fun CompletionOverlay(
                     .testTag("completion_done_button"),
             ) {
                 Text(
-                    text = if (hasNote) "Save Note & Done" else "Done",
+                    text = if (hasNoteOrTags) "Save & Done" else "Done",
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -1983,7 +2204,7 @@ private fun QuickDurationPickerSheet(
                     isTypingMinutes = false
                     selectedMinutes = 0
                 },
-                label = { Text("Free Sit") },
+                label = { Text("Open Session") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.AllInclusive,
@@ -2025,7 +2246,7 @@ private fun QuickDurationPickerSheet(
                 modifier = Modifier.padding(vertical = 12.dp),
             ) {
                 Text(
-                    text = "Untimed · Free Sit",
+                    text = "Untimed · Open Session",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -2182,7 +2403,7 @@ private fun QuickDurationPickerSheet(
                 .defaultMinSize(minHeight = 52.dp)
                 .testTag("confirm_duration_button"),
         ) {
-            Text(if (isFreeSit) "Set Free Sit" else "Set $selectedMinutes Minutes")
+            Text(if (isFreeSit) "Set Open Session" else "Set $selectedMinutes Minutes")
         }
 
         Spacer(modifier = Modifier.height(16.dp))

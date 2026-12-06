@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.SizeF
+import android.view.View
 import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 data class WidgetSnapshot(
     val currentStreak: Int,
     val longestStreak: Int,
+    val daysLast7: Int = 0,
     val todayMinutes: Int,
     val dailyGoalMinutes: Int,
     val dailyGoalMet: Boolean,
@@ -53,6 +55,7 @@ object StillnessWidgetUpdater {
         return WidgetSnapshot(
             currentStreak = stats.currentStreak,
             longestStreak = stats.longestStreak,
+            daysLast7 = stats.daysLast7,
             todayMinutes = todayMinutes,
             dailyGoalMinutes = goalMin,
             dailyGoalMet = goalMet,
@@ -79,7 +82,9 @@ object StillnessWidgetUpdater {
 
         val sessions = app.repository.getAllSessionsOnce()
         val prefs = app.preferencesRepository.getPreferencesOnce()
-        val snapshot = computeSnapshot(sessions, prefs.dailyGoalMinutes)
+        val today = CalendarDay.today()
+        val snapshot = computeSnapshot(sessions, prefs.dailyGoalMinutes, today = today)
+        val quoteOffset = prefs.effectiveQuoteOffset(today)
 
         compactIds.forEach { id ->
             val options = manager.getAppWidgetOptions(id)
@@ -89,6 +94,9 @@ object StillnessWidgetUpdater {
                 options = options,
                 snapshot = snapshot,
                 quoteTraditions = prefs.quoteTraditions,
+                today = today,
+                quoteOffset = quoteOffset,
+                hideStreak = prefs.hideStreak,
                 defaultMode = WidgetDisplayMode.AUTO,
                 providerClass = StillnessCompactWidgetProvider::class.java,
             )
@@ -103,6 +111,9 @@ object StillnessWidgetUpdater {
                 options = options,
                 snapshot = snapshot,
                 quoteTraditions = prefs.quoteTraditions,
+                today = today,
+                quoteOffset = quoteOffset,
+                hideStreak = prefs.hideStreak,
                 defaultMode = WidgetDisplayMode.QUOTE,
                 providerClass = StillnessQuoteWidgetProvider::class.java,
             )
@@ -120,7 +131,9 @@ object StillnessWidgetUpdater {
         val manager = AppWidgetManager.getInstance(context)
         val sessions = app.repository.getAllSessionsOnce()
         val prefs = app.preferencesRepository.getPreferencesOnce()
-        val snapshot = computeSnapshot(sessions, prefs.dailyGoalMinutes)
+        val today = CalendarDay.today()
+        val snapshot = computeSnapshot(sessions, prefs.dailyGoalMinutes, today = today)
+        val quoteOffset = prefs.effectiveQuoteOffset(today)
         val options = manager.getAppWidgetOptions(appWidgetId)
 
         val views = buildResponsiveViews(
@@ -129,6 +142,9 @@ object StillnessWidgetUpdater {
             options = options,
             snapshot = snapshot,
             quoteTraditions = prefs.quoteTraditions,
+            today = today,
+            quoteOffset = quoteOffset,
+            hideStreak = prefs.hideStreak,
             defaultMode = defaultMode,
             providerClass = providerClass,
         )
@@ -141,16 +157,29 @@ object StillnessWidgetUpdater {
         options: Bundle,
         snapshot: WidgetSnapshot,
         quoteTraditions: Set<QuoteTradition>,
+        today: CalendarDay,
+        quoteOffset: Int,
+        hideStreak: Boolean,
         defaultMode: WidgetDisplayMode,
         providerClass: Class<*>,
     ): RemoteViews {
         val config = WidgetPrefsStore.load(context, appWidgetId, defaultMode)
-        val compact1x1 = buildCompact1x1(context, snapshot, config)
-        val mediumWide = buildMediumWide(context, snapshot, config)
+        val compact1x1 = buildCompact1x1(context, snapshot, hideStreak, config)
+        val mediumWide = buildMediumWide(context, snapshot, hideStreak, config)
         val largeQuote = if (quoteTraditions.isEmpty()) {
             mediumWide
         } else {
-            buildLargeQuote(context, appWidgetId, snapshot, quoteTraditions, config, providerClass)
+            buildLargeQuote(
+                context = context,
+                appWidgetId = appWidgetId,
+                snapshot = snapshot,
+                quoteTraditions = quoteTraditions,
+                today = today,
+                quoteOffset = quoteOffset,
+                hideStreak = hideStreak,
+                config = config,
+                providerClass = providerClass,
+            )
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -194,22 +223,32 @@ object StillnessWidgetUpdater {
     private fun buildCompact1x1(
         context: Context,
         snapshot: WidgetSnapshot,
+        hideStreak: Boolean,
         config: WidgetInstanceConfig,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_compact_1x1)
         applySurface(views, config.surfaceStyle)
 
-        views.setImageViewResource(
-            R.id.widget_flame_icon,
-            if (snapshot.currentStreak > 0) R.drawable.ic_widget_flame else R.drawable.ic_widget_flame_dim,
-        )
+        views.setViewVisibility(R.id.widget_flame_icon, if (hideStreak) View.GONE else View.VISIBLE)
+        if (!hideStreak) {
+            views.setImageViewResource(
+                R.id.widget_flame_icon,
+                if (snapshot.currentStreak > 0) R.drawable.ic_widget_flame else R.drawable.ic_widget_flame_dim,
+            )
+        }
         views.setImageViewResource(
             R.id.widget_goal_icon,
             if (snapshot.dailyGoalMet) R.drawable.ic_widget_goal_met else R.drawable.ic_widget_goal_pending,
         )
-        views.setTextViewText(R.id.widget_current_streak, snapshot.currentStreak.toString())
-        views.setTextViewText(R.id.widget_longest_streak, snapshot.longestStreak.toString())
-        views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot))
+        views.setTextViewText(
+            R.id.widget_current_streak,
+            if (hideStreak) "${snapshot.daysLast7}/7" else snapshot.currentStreak.toString(),
+        )
+        views.setTextViewText(
+            R.id.widget_longest_streak,
+            if (hideStreak) "${snapshot.todayMinutes}m" else snapshot.longestStreak.toString(),
+        )
+        views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot, hideStreak))
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
         return views
@@ -218,17 +257,27 @@ object StillnessWidgetUpdater {
     private fun buildMediumWide(
         context: Context,
         snapshot: WidgetSnapshot,
+        hideStreak: Boolean,
         config: WidgetInstanceConfig,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_medium_wide)
         applySurface(views, config.surfaceStyle)
 
-        views.setImageViewResource(
-            R.id.widget_flame_icon,
-            if (snapshot.currentStreak > 0) R.drawable.ic_widget_flame else R.drawable.ic_widget_flame_dim,
+        views.setViewVisibility(R.id.widget_flame_icon, if (hideStreak) View.GONE else View.VISIBLE)
+        if (!hideStreak) {
+            views.setImageViewResource(
+                R.id.widget_flame_icon,
+                if (snapshot.currentStreak > 0) R.drawable.ic_widget_flame else R.drawable.ic_widget_flame_dim,
+            )
+        }
+        views.setTextViewText(
+            R.id.widget_current_streak,
+            if (hideStreak) "${snapshot.daysLast7}/7d" else "${snapshot.currentStreak}d",
         )
-        views.setTextViewText(R.id.widget_current_streak, "${snapshot.currentStreak}d")
-        views.setTextViewText(R.id.widget_longest_streak, "${snapshot.longestStreak}d")
+        views.setTextViewText(
+            R.id.widget_longest_streak,
+            if (hideStreak) "${snapshot.todayMinutes}m today" else "${snapshot.longestStreak}d",
+        )
 
         views.setInt(
             R.id.widget_goal_pill,
@@ -240,7 +289,7 @@ object StillnessWidgetUpdater {
             if (snapshot.dailyGoalMet) R.drawable.ic_widget_goal_met else R.drawable.ic_widget_goal_pending,
         )
         views.setTextViewText(R.id.widget_goal_label, formatGoalLabel(snapshot))
-        views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot))
+        views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot, hideStreak))
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
         return views
@@ -251,18 +300,30 @@ object StillnessWidgetUpdater {
         appWidgetId: Int,
         snapshot: WidgetSnapshot,
         quoteTraditions: Set<QuoteTradition>,
+        today: CalendarDay,
+        quoteOffset: Int,
+        hideStreak: Boolean,
         config: WidgetInstanceConfig,
         providerClass: Class<*>,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_large_quote)
         applySurface(views, config.surfaceStyle)
 
-        views.setImageViewResource(
-            R.id.widget_flame_icon,
-            if (snapshot.currentStreak > 0) R.drawable.ic_widget_flame else R.drawable.ic_widget_flame_dim,
+        views.setViewVisibility(R.id.widget_flame_icon, if (hideStreak) View.GONE else View.VISIBLE)
+        if (!hideStreak) {
+            views.setImageViewResource(
+                R.id.widget_flame_icon,
+                if (snapshot.currentStreak > 0) R.drawable.ic_widget_flame else R.drawable.ic_widget_flame_dim,
+            )
+        }
+        views.setTextViewText(
+            R.id.widget_current_streak,
+            if (hideStreak) "${snapshot.daysLast7}/7d" else "${snapshot.currentStreak}d",
         )
-        views.setTextViewText(R.id.widget_current_streak, "${snapshot.currentStreak}d")
-        views.setTextViewText(R.id.widget_longest_streak, "Best ${snapshot.longestStreak}d")
+        views.setTextViewText(
+            R.id.widget_longest_streak,
+            if (hideStreak) "Past 7 days" else "Best ${snapshot.longestStreak}d",
+        )
 
         views.setInt(
             R.id.widget_goal_pill,
@@ -277,17 +338,18 @@ object StillnessWidgetUpdater {
 
         val quote = ContemplativeQuotes.quoteForDay(
             traditions = quoteTraditions,
-            offset = config.quoteOffset,
+            day = today,
+            offset = quoteOffset,
         )
         if (quote != null) {
             views.setTextViewText(R.id.widget_quote_text, "“${quote.text}”")
             views.setTextViewText(R.id.widget_quote_source, "— ${quote.source}")
             views.setContentDescription(
                 R.id.widget_root,
-                "${buildWidgetAccessibilitySummary(snapshot)} Quote: ${quote.text}, from ${quote.source}.",
+                "${buildWidgetAccessibilitySummary(snapshot, hideStreak)} Quote: ${quote.text}, from ${quote.source}.",
             )
         } else {
-            views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot))
+            views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot, hideStreak))
         }
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
@@ -307,7 +369,7 @@ object StillnessWidgetUpdater {
         return views
     }
 
-    private fun buildWidgetAccessibilitySummary(snapshot: WidgetSnapshot): String {
+    private fun buildWidgetAccessibilitySummary(snapshot: WidgetSnapshot, hideStreak: Boolean): String {
         val goalStatus = if (snapshot.dailyGoalMet) {
             "Daily goal met."
         } else if (snapshot.dailyGoalMinutes <= 1) {
@@ -315,7 +377,11 @@ object StillnessWidgetUpdater {
         } else {
             "${snapshot.todayMinutes} of ${snapshot.dailyGoalMinutes} daily minutes completed."
         }
-        return "Stillness meditation widget. Current streak ${snapshot.currentStreak} days. Longest streak ${snapshot.longestStreak} days. $goalStatus"
+        return if (hideStreak) {
+            "Stillness meditation widget. Practiced ${snapshot.daysLast7} of the last 7 days. $goalStatus"
+        } else {
+            "Stillness meditation widget. Current streak ${snapshot.currentStreak} days. Longest streak ${snapshot.longestStreak} days. $goalStatus"
+        }
     }
 
     private fun applySurface(views: RemoteViews, style: WidgetSurfaceStyle) {

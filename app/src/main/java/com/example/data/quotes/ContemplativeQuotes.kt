@@ -688,17 +688,24 @@ object ContemplativeQuotes {
     fun indexForDay(
         tradition: QuoteTradition,
         day: CalendarDay = CalendarDay.today(),
-    ): Int = indexForList(quotesFor(tradition), day)
+        offset: Int = 0,
+    ): Int = indexForList(quotesFor(tradition), day, offset)
 
     fun indexForDay(
         traditions: Set<QuoteTradition>,
         day: CalendarDay = CalendarDay.today(),
-    ): Int = indexForList(quotesFor(traditions), day)
+        offset: Int = 0,
+    ): Int = indexForList(quotesFor(traditions), day, offset)
 
-    private fun indexForList(list: List<ContemplativeQuote>, day: CalendarDay): Int {
+    private fun indexForList(
+        list: List<ContemplativeQuote>,
+        day: CalendarDay,
+        offset: Int = 0,
+    ): Int {
         if (list.isEmpty()) return 0
         val seed = (day.year * 372 + day.month * 31 + day.dayOfMonth)
-        return ((seed % list.size) + list.size) % list.size
+        val base = ((seed % list.size) + list.size) % list.size
+        return ((base + offset) % list.size + list.size) % list.size
     }
 
     fun quoteForDay(
@@ -719,9 +726,7 @@ object ContemplativeQuotes {
         offset: Int,
     ): ContemplativeQuote? {
         if (list.isEmpty()) return null
-        val base = indexForList(list, day)
-        val idx = ((base + offset) % list.size + list.size) % list.size
-        return list[idx]
+        return list[indexForList(list, day, offset)]
     }
 
     fun sampleQuote(tradition: QuoteTradition): ContemplativeQuote? {

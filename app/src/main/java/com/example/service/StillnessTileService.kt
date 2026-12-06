@@ -30,7 +30,7 @@ class StillnessTileService : TileService() {
 
                 val subtitleText = when (timer.phase) {
                     TimerPhase.WARMUP -> "Preparing"
-                    TimerPhase.RUNNING -> if (timer.isFreeSit) "Free sit" else "Meditating"
+                    TimerPhase.RUNNING -> if (timer.isFreeSit) "Open session" else "Meditating"
                     TimerPhase.OVERTIME -> "Overtime"
                     TimerPhase.PAUSED -> "Paused"
                     TimerPhase.IDLE, TimerPhase.COMPLETED -> {
@@ -43,7 +43,7 @@ class StillnessTileService : TileService() {
                                 null
                             }
                         }.getOrNull()
-                        activeName ?: "Start sit"
+                        activeName ?: "Start practice"
                     }
                 }
 

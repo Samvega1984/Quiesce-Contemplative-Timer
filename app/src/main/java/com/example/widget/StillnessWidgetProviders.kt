@@ -5,6 +5,8 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import com.example.StillnessApplication
+import com.example.data.stats.CalendarDay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,13 +70,9 @@ abstract class BaseStillnessWidgetProvider(
             val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    WidgetPrefsStore.incrementQuoteOffset(context, appWidgetId)
-                    StillnessWidgetUpdater.updateSingleBlocking(
-                        context = context,
-                        appWidgetId = appWidgetId,
-                        defaultMode = defaultMode,
-                        providerClass = this@BaseStillnessWidgetProvider::class.java,
-                    )
+                    val app = context.applicationContext as? StillnessApplication
+                    app?.preferencesRepository?.advanceQuoteOffset(CalendarDay.today())
+                    StillnessWidgetUpdater.updateAllBlocking(context)
                 } finally {
                     pendingResult.finish()
                 }

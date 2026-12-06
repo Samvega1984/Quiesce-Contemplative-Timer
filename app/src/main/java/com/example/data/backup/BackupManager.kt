@@ -30,10 +30,17 @@ data class RestoredPreferences(
     val pureBlackBackground: Boolean? = null,
     val highVisibilityMode: Boolean? = null,
     val visualBellCue: Boolean? = null,
+    val hideStreak: Boolean? = null,
+    val breathPacerEnabled: Boolean? = null,
+    val breathInhaleSec: Int? = null,
+    val breathExhaleSec: Int? = null,
+    val volumeKeyControls: Boolean? = null,
+    val healthConnectEnabled: Boolean? = null,
     val reminderEnabled: Boolean? = null,
     val reminderHour: Int? = null,
     val reminderMinute: Int? = null,
     val reminderMessage: String? = null,
+    val reminderSkipIfGoalMet: Boolean? = null,
 ) {
     val hasAnyValues: Boolean
         get() = quoteTraditionsCsv != null ||
@@ -49,10 +56,17 @@ data class RestoredPreferences(
             pureBlackBackground != null ||
             highVisibilityMode != null ||
             visualBellCue != null ||
+            hideStreak != null ||
+            breathPacerEnabled != null ||
+            breathInhaleSec != null ||
+            breathExhaleSec != null ||
+            volumeKeyControls != null ||
+            healthConnectEnabled != null ||
             reminderEnabled != null ||
             reminderHour != null ||
             reminderMinute != null ||
-            reminderMessage != null
+            reminderMessage != null ||
+            reminderSkipIfGoalMet != null
 }
 
 data class ImportResult(
@@ -71,7 +85,8 @@ data class ParsedBackup(
 
 class BackupManager(private val context: Context) {
 
-    private val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US)
+    private fun formatIso(date: Date): String =
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(date)
 
     suspend fun exportJson(
         uri: Uri,
@@ -98,7 +113,7 @@ class BackupManager(private val context: Context) {
     ): JSONObject = JSONObject().apply {
         put("app", "Stillness")
         put("version", 2)
-        put("exported_at", isoFormat.format(Date()))
+        put("exported_at", formatIso(Date()))
 
         val sessionsArr = JSONArray()
         sessions.forEach { s ->
@@ -108,6 +123,7 @@ class BackupManager(private val context: Context) {
                     put("duration_seconds", s.durationSeconds)
                     put("preset_name", s.presetName)
                     put("notes", s.notes)
+                    if (s.tags.isNotBlank()) put("tags", s.tags)
                 }
             )
         }
@@ -132,6 +148,7 @@ class BackupManager(private val context: Context) {
                     p.autoDnd?.let { put("auto_dnd", it) }
                     p.overtimeEnabled?.let { put("overtime_enabled", it) }
                     p.keepScreenAwake?.let { put("keep_screen_awake", it) }
+                    if (p.stagesJson.isNotBlank()) put("stages_json", p.stagesJson)
                 }
             )
         }
@@ -158,10 +175,17 @@ class BackupManager(private val context: Context) {
                     put("pure_black_background", preferences.pureBlackBackground)
                     put("high_visibility_mode", preferences.highVisibilityMode)
                     put("visual_bell_cue", preferences.visualBellCue)
+                    put("hide_streak", preferences.hideStreak)
+                    put("breath_pacer_enabled", preferences.breathPacerEnabled)
+                    put("breath_inhale_sec", preferences.breathInhaleSec)
+                    put("breath_exhale_sec", preferences.breathExhaleSec)
+                    put("volume_key_controls", preferences.volumeKeyControls)
+                    put("health_connect_enabled", preferences.healthConnectEnabled)
                     put("reminder_enabled", preferences.reminderEnabled)
                     put("reminder_hour", preferences.reminderHour)
                     put("reminder_minute", preferences.reminderMinute)
                     put("reminder_message", preferences.reminderMessage)
+                    put("reminder_skip_if_goal_met", preferences.reminderSkipIfGoalMet)
                 }
             )
         }
@@ -173,16 +197,17 @@ class BackupManager(private val context: Context) {
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val sb = StringBuilder()
-            sb.appendLine("date_iso,start_timestamp,duration_seconds,duration_minutes,preset_name,notes")
+            sb.appendLine("date_iso,start_timestamp,duration_seconds,duration_minutes,preset_name,notes,tags")
             sessions.forEach { s ->
-                val dateIso = isoFormat.format(Date(s.startTimestamp))
+                val dateIso = formatIso(Date(s.startTimestamp))
                 val minutes = "%.1f".format(Locale.US, s.durationSeconds / 60.0)
                 sb.append(escapeCsv(dateIso)).append(',')
                 sb.append(s.startTimestamp).append(',')
                 sb.append(s.durationSeconds).append(',')
                 sb.append(minutes).append(',')
                 sb.append(escapeCsv(s.presetName)).append(',')
-                sb.appendLine(escapeCsv(s.notes))
+                sb.append(escapeCsv(s.notes)).append(',')
+                sb.appendLine(escapeCsv(s.tags))
             }
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(sb.toString().toByteArray(Charsets.UTF_8))
@@ -287,6 +312,7 @@ class BackupManager(private val context: Context) {
                     durationSeconds = dur,
                     presetName = obj.optString("preset_name", "Imported"),
                     notes = obj.optString("notes", ""),
+                    tags = obj.optString("tags", ""),
                 )
             )
         }
@@ -320,6 +346,7 @@ class BackupManager(private val context: Context) {
                     autoDnd = obj.optNullableBoolean("auto_dnd"),
                     overtimeEnabled = obj.optNullableBoolean("overtime_enabled"),
                     keepScreenAwake = obj.optNullableBoolean("keep_screen_awake"),
+                    stagesJson = obj.optString("stages_json", ""),
                 )
             )
         }
@@ -363,10 +390,17 @@ class BackupManager(private val context: Context) {
             pureBlackBackground = obj.optNullableBoolean("pure_black_background"),
             highVisibilityMode = obj.optNullableBoolean("high_visibility_mode"),
             visualBellCue = obj.optNullableBoolean("visual_bell_cue"),
+            hideStreak = obj.optNullableBoolean("hide_streak"),
+            breathPacerEnabled = obj.optNullableBoolean("breath_pacer_enabled"),
+            breathInhaleSec = obj.optNullableInt("breath_inhale_sec")?.coerceIn(3, 8),
+            breathExhaleSec = obj.optNullableInt("breath_exhale_sec")?.coerceIn(3, 10),
+            volumeKeyControls = obj.optNullableBoolean("volume_key_controls"),
+            healthConnectEnabled = obj.optNullableBoolean("health_connect_enabled"),
             reminderEnabled = obj.optNullableBoolean("reminder_enabled"),
             reminderHour = obj.optNullableInt("reminder_hour")?.coerceIn(0, 23),
             reminderMinute = obj.optNullableInt("reminder_minute")?.coerceIn(0, 59),
             reminderMessage = obj.optNullableString("reminder_message"),
+            reminderSkipIfGoalMet = obj.optNullableBoolean("reminder_skip_if_goal_met"),
         )
         return restored.takeIf { it.hasAnyValues }
     }
@@ -409,12 +443,14 @@ class BackupManager(private val context: Context) {
             if (ts <= 0L || dur <= 0) continue
             val preset = cols.getOrNull(4)?.takeIf { it.isNotBlank() } ?: "Imported"
             val notes = cols.getOrNull(5) ?: ""
+            val tags = cols.getOrNull(6) ?: ""
             list.add(
                 MeditationSession(
                     startTimestamp = ts,
                     durationSeconds = dur,
                     presetName = preset,
                     notes = notes,
+                    tags = tags,
                 )
             )
         }

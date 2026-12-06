@@ -6,6 +6,7 @@ import com.example.data.MeditationRepository
 import com.example.data.backup.BackupManager
 import com.example.data.local.StillnessDatabase
 import com.example.data.preferences.UserPreferencesRepository
+import com.example.health.HealthConnectManager
 import com.example.reminder.ReminderScheduler
 import com.example.service.DndManager
 import com.example.widget.StillnessWidgetUpdater
@@ -32,6 +33,8 @@ class StillnessApplication : Application() {
         private set
     lateinit var backupManager: BackupManager
         private set
+    lateinit var healthConnectManager: HealthConnectManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -45,6 +48,7 @@ class StillnessApplication : Application() {
         dndManager = DndManager(this)
         reminderScheduler = ReminderScheduler(this)
         backupManager = BackupManager(this)
+        healthConnectManager = HealthConnectManager(this)
 
         appScope.launch {
             repository.ensureDefaultPresets()

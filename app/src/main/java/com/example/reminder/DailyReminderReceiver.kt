@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.StillnessApplication
+import com.example.service.TimerStateHolder
 import com.example.widget.StillnessWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,9 +33,11 @@ class DailyReminderReceiver : BroadcastReceiver() {
                 val prefs = app.preferencesRepository.getPreferencesOnce()
                 if (!prefs.reminderEnabled) return@launch
 
-                // Suppress reminder automatically if a session was already logged today
-                val alreadyMeditatedToday = app.repository.hasSessionToday()
-                if (!alreadyMeditatedToday) {
+                val isPracticingNow = TimerStateHolder.state.value.isActiveSession
+                val skipForGoal = prefs.reminderSkipIfGoalMet &&
+                    app.repository.isDailyGoalMetToday(prefs.dailyGoalMinutes)
+
+                if (!isPracticingNow && !skipForGoal) {
                     showReminderNotification(context, prefs.reminderMessage.ifBlank {
                         context.getString(R.string.default_reminder_message)
                     })

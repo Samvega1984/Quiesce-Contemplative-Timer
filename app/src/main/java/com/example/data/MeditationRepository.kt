@@ -32,6 +32,29 @@ class MeditationRepository(
         return sessionDao.getSessionsInRange(start, end).isNotEmpty()
     }
 
+    suspend fun getTodayDurationSeconds(): Int {
+        val today = CalendarDay.today()
+        val start = today.toStartOfDayMillis()
+        val end = today.plusDays(1).toStartOfDayMillis()
+        return sessionDao.getSessionsInRange(start, end).sumOf { it.durationSeconds }
+    }
+
+    suspend fun isDailyGoalMetToday(dailyGoalMinutes: Int): Boolean {
+        val todaySec = getTodayDurationSeconds()
+        return isDailyGoalMetForDuration(todaySec, dailyGoalMinutes)
+    }
+
+    companion object {
+        fun isDailyGoalMetForDuration(todayDurationSeconds: Int, dailyGoalMinutes: Int): Boolean {
+            val goalMin = dailyGoalMinutes.coerceAtLeast(1)
+            return if (goalMin <= 1) {
+                todayDurationSeconds > 0
+            } else {
+                todayDurationSeconds >= goalMin * 60
+            }
+        }
+    }
+
     suspend fun logSession(session: MeditationSession): Long = sessionDao.insert(session)
 
     suspend fun insertSessions(sessions: List<MeditationSession>) = sessionDao.insertAll(sessions)
@@ -40,6 +63,9 @@ class MeditationRepository(
 
     suspend fun updateSessionNotesById(id: Long, notes: String) =
         sessionDao.updateNotesById(id, notes)
+
+    suspend fun updateSessionNotesAndTagsById(id: Long, notes: String, tags: String) =
+        sessionDao.updateNotesAndTagsById(id, notes, tags)
 
     suspend fun deleteSession(id: Long) = sessionDao.deleteById(id)
 

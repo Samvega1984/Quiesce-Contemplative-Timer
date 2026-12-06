@@ -34,11 +34,15 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -85,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.MeditationSession
+import com.example.data.model.PracticeTags
 import com.example.data.stats.CalendarDay
 import com.example.data.stats.StreakCalculator
 import com.example.ui.StillnessUiState
@@ -103,8 +108,8 @@ private enum class HistoryListFilter { DAY, RECENT, NOTES }
 fun HistoryScreen(
     uiState: StillnessUiState,
     onNavigateBack: () -> Unit,
-    onLogManualSession: (CalendarDay, Int, String, String) -> Unit,
-    onUpdateSession: (MeditationSession, Int, String, String) -> Unit,
+    onLogManualSession: (CalendarDay, Int, String, String, List<String>) -> Unit,
+    onUpdateSession: (MeditationSession, Int, String, String, List<String>) -> Unit,
     onDeleteSession: (Long) -> Unit,
     onUndoDeleteSession: () -> Unit,
     onClearStatusMessage: () -> Unit,
@@ -117,6 +122,8 @@ fun HistoryScreen(
     var displayMonth by remember { mutableIntStateOf(today.month) }
     var selectedDay by remember { mutableStateOf(today) }
     var listFilter by remember { mutableStateOf(HistoryListFilter.DAY) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedTagFilter by remember { mutableStateOf<String?>(null) }
     var chartRangeDays by remember { mutableIntStateOf(7) }
     var showManualEntrySheet by remember { mutableStateOf(false) }
     var activeDetailSessionId by remember { mutableStateOf<Long?>(null) }
@@ -173,10 +180,38 @@ fun HistoryScreen(
             .take(20)
     }
     val selectedDaySessions = stats.sessionsByDay[selectedDay].orEmpty()
-    val displayedSessions = when (listFilter) {
-        HistoryListFilter.DAY -> selectedDaySessions
-        HistoryListFilter.RECENT -> recentSessions
-        HistoryListFilter.NOTES -> notedSessions
+    val usedTags = remember(uiState.sessions) {
+        uiState.sessions.flatMap { it.tagList }.distinct()
+    }
+    val hasActiveSearchOrTag = searchQuery.isNotBlank() || selectedTagFilter != null
+    val displayedSessions = remember(
+        uiState.sessions,
+        listFilter,
+        selectedDaySessions,
+        recentSessions,
+        notedSessions,
+        searchQuery,
+        selectedTagFilter,
+    ) {
+        if (hasActiveSearchOrTag) {
+            val q = searchQuery.trim().lowercase()
+            uiState.sessions
+                .sortedByDescending { it.startTimestamp }
+                .filter { s ->
+                    val matchesTag = selectedTagFilter == null || selectedTagFilter in s.tagList
+                    val matchesQuery = q.isEmpty() ||
+                        s.notes.lowercase().contains(q) ||
+                        s.presetName.lowercase().contains(q) ||
+                        s.tagList.any { it.lowercase().contains(q) }
+                    matchesTag && matchesQuery
+                }
+        } else {
+            when (listFilter) {
+                HistoryListFilter.DAY -> selectedDaySessions
+                HistoryListFilter.RECENT -> recentSessions
+                HistoryListFilter.NOTES -> notedSessions
+            }
+        }
     }
 
     Scaffold(
@@ -238,29 +273,49 @@ fun HistoryScreen(
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 92.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // Core metrics 2x2 grid
+                // Core metrics 2x2 grid (compassionate consistency when hideStreak is enabled)
                 item {
+                    val hideStreak = uiState.preferences.hideStreak
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            MetricTile(
-                                icon = Icons.Rounded.LocalFireDepartment,
-                                label = "CURRENT STREAK",
-                                value = "${stats.currentStreak}",
-                                unit = if (stats.currentStreak == 1) "day" else "days",
-                                highlight = stats.currentStreak > 0,
-                                modifier = Modifier.weight(1f),
-                            )
-                            MetricTile(
-                                icon = Icons.Rounded.EmojiEvents,
-                                label = "LONGEST STREAK",
-                                value = "${stats.longestStreak}",
-                                unit = if (stats.longestStreak == 1) "day" else "days",
-                                highlight = false,
-                                modifier = Modifier.weight(1f),
-                            )
+                            if (hideStreak) {
+                                MetricTile(
+                                    icon = Icons.Rounded.CalendarMonth,
+                                    label = "THIS MONTH",
+                                    value = "${stats.daysThisMonth}/${stats.daysElapsedThisMonth}",
+                                    unit = "days practiced",
+                                    highlight = stats.daysThisMonth > 0,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MetricTile(
+                                    icon = Icons.Rounded.Spa,
+                                    label = "PAST 7 DAYS",
+                                    value = "${stats.daysLast7}/7",
+                                    unit = "days practiced",
+                                    highlight = false,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                MetricTile(
+                                    icon = Icons.Rounded.LocalFireDepartment,
+                                    label = "CURRENT STREAK",
+                                    value = "${stats.currentStreak}",
+                                    unit = if (stats.currentStreak == 1) "day" else "days",
+                                    highlight = stats.currentStreak > 0,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MetricTile(
+                                    icon = Icons.Rounded.EmojiEvents,
+                                    label = "LONGEST STREAK",
+                                    value = "${stats.longestStreak}",
+                                    unit = if (stats.longestStreak == 1) "day" else "days",
+                                    highlight = false,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -282,6 +337,33 @@ fun HistoryScreen(
                                 highlight = false,
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+
+                        // Quiet, un-gamified practice milestones
+                        if (stats.unlockedMilestones.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                stats.unlockedMilestones.forEach { milestone ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = milestone,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -327,53 +409,117 @@ fun HistoryScreen(
                     )
                 }
 
-                // Filter chips: Selected Day | Recent | Notes (FlowRow wraps cleanly at 200% font scale)
-                item {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        FilterChip(
-                            selected = listFilter == HistoryListFilter.DAY,
-                            onClick = { listFilter = HistoryListFilter.DAY },
-                            label = {
-                                Text(
-                                    if (selectedDay == today) "Today"
-                                    else "${monthShortName(selectedDay.month)} ${selectedDay.dayOfMonth}"
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.primary,
-                            ),
-                            modifier = Modifier.testTag("history_filter_day"),
-                        )
-                        FilterChip(
-                            selected = listFilter == HistoryListFilter.RECENT,
-                            onClick = { listFilter = HistoryListFilter.RECENT },
-                            label = { Text("Recent") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.primary,
-                            ),
-                            modifier = Modifier.testTag("history_filter_recent"),
-                        )
-                        FilterChip(
-                            selected = listFilter == HistoryListFilter.NOTES,
-                            onClick = { listFilter = HistoryListFilter.NOTES },
-                            label = {
-                                Text(
-                                    if (notedSessions.isNotEmpty()) "Notes (${notedSessions.size})"
-                                    else "Notes"
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.primary,
-                            ),
-                            modifier = Modifier.testTag("history_filter_notes"),
-                        )
+                // Lightweight journal search & tag filter
+                if (uiState.sessions.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Search reflections, profiles, or tags...") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                trailingIcon = if (searchQuery.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Clear search",
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("history_search_input"),
+                            )
+
+                            if (usedTags.isNotEmpty()) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    usedTags.forEach { tag ->
+                                        val isSelected = selectedTagFilter == tag
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                selectedTagFilter = if (isSelected) null else tag
+                                            },
+                                            label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                                            ),
+                                            modifier = Modifier.testTag("history_tag_filter_${tag.lowercase().replace(' ', '_')}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Filter chips: Selected Day | Recent | Notes (shown when not actively searching/tag-filtering)
+                if (!hasActiveSearchOrTag) {
+                    item {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilterChip(
+                                selected = listFilter == HistoryListFilter.DAY,
+                                onClick = { listFilter = HistoryListFilter.DAY },
+                                label = {
+                                    Text(
+                                        if (selectedDay == today) "Today"
+                                        else "${monthShortName(selectedDay.month)} ${selectedDay.dayOfMonth}"
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                ),
+                                modifier = Modifier.testTag("history_filter_day"),
+                            )
+                            FilterChip(
+                                selected = listFilter == HistoryListFilter.RECENT,
+                                onClick = { listFilter = HistoryListFilter.RECENT },
+                                label = { Text("Recent") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                ),
+                                modifier = Modifier.testTag("history_filter_recent"),
+                            )
+                            FilterChip(
+                                selected = listFilter == HistoryListFilter.NOTES,
+                                onClick = { listFilter = HistoryListFilter.NOTES },
+                                label = {
+                                    Text(
+                                        if (notedSessions.isNotEmpty()) "Notes (${notedSessions.size})"
+                                        else "Notes"
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                ),
+                                modifier = Modifier.testTag("history_filter_notes"),
+                            )
+                        }
                     }
                 }
 
@@ -384,14 +530,15 @@ fun HistoryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        val sectionTitle = when (listFilter) {
-                            HistoryListFilter.DAY -> if (selectedDay == today) {
+                        val sectionTitle = when {
+                            hasActiveSearchOrTag -> "Matching Sessions (${displayedSessions.size})"
+                            listFilter == HistoryListFilter.DAY -> if (selectedDay == today) {
                                 "Today · ${monthShortName(selectedDay.month)} ${selectedDay.dayOfMonth}"
                             } else {
                                 "${monthShortName(selectedDay.month)} ${selectedDay.dayOfMonth}, ${selectedDay.year}"
                             }
-                            HistoryListFilter.RECENT -> "Recent Sessions"
-                            HistoryListFilter.NOTES -> "Practice Reflections"
+                            listFilter == HistoryListFilter.RECENT -> "Recent Sessions"
+                            else -> "Practice Reflections"
                         }
                         Text(
                             text = sectionTitle,
@@ -411,7 +558,7 @@ fun HistoryScreen(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Log sit")
+                            Text("Log session")
                         }
                     }
                 }
@@ -425,10 +572,11 @@ fun HistoryScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = when (listFilter) {
-                                    HistoryListFilter.DAY -> "No sessions recorded on this date."
-                                    HistoryListFilter.RECENT -> "No sessions recorded yet."
-                                    HistoryListFilter.NOTES -> "No reflection notes recorded yet. Add one after a sit or by tapping any session."
+                                text = when {
+                                    hasActiveSearchOrTag -> "No sessions match your search or tag filter."
+                                    listFilter == HistoryListFilter.DAY -> "No sessions recorded on this date."
+                                    listFilter == HistoryListFilter.RECENT -> "No sessions recorded yet."
+                                    else -> "No reflection notes recorded yet. Add one after a session or by tapping any entry."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -440,7 +588,7 @@ fun HistoryScreen(
                     items(displayedSessions, key = { it.id }) { session ->
                         SessionLogCard(
                             session = session,
-                            showDate = listFilter != HistoryListFilter.DAY,
+                            showDate = hasActiveSearchOrTag || listFilter != HistoryListFilter.DAY,
                             is24Hour = is24Hour,
                             onClick = { activeDetailSessionId = session.id },
                             onDelete = { onDeleteSession(session.id) },
@@ -465,8 +613,8 @@ fun HistoryScreen(
             SessionDetailSheet(
                 session = activeDetailSession,
                 is24Hour = is24Hour,
-                onSave = { updatedMinutes, updatedLabel, updatedNotes ->
-                    onUpdateSession(activeDetailSession, updatedMinutes, updatedLabel, updatedNotes)
+                onSave = { updatedMinutes, updatedLabel, updatedNotes, updatedTags ->
+                    onUpdateSession(activeDetailSession, updatedMinutes, updatedLabel, updatedNotes, updatedTags)
                     activeDetailSessionId = null
                 },
                 onDelete = {
@@ -488,8 +636,8 @@ fun HistoryScreen(
             ManualEntrySheet(
                 initialDay = selectedDay,
                 today = today,
-                onConfirm = { day, minutes, label, notes ->
-                    onLogManualSession(day, minutes, label, notes)
+                onConfirm = { day, minutes, label, notes, tags ->
+                    onLogManualSession(day, minutes, label, notes, tags)
                     selectedDay = day
                     displayYear = day.year
                     displayMonth = day.month
@@ -552,6 +700,7 @@ private fun MetricTile(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SessionLogCard(
     session: MeditationSession,
@@ -566,6 +715,7 @@ private fun SessionLogCard(
     val durationLabel = remember(session.durationSeconds) {
         formatLoggedDurationCompact(session.durationSeconds)
     }
+    val tags = remember(session.tags) { session.tagList }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -611,6 +761,27 @@ private fun SessionLogCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (tags.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        tags.forEach { tag ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                            ) {
+                                Text(
+                                    text = tag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                }
                 if (session.notes.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
@@ -649,11 +820,12 @@ private fun SessionLogCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SessionDetailSheet(
     session: MeditationSession,
     is24Hour: Boolean,
-    onSave: (Int, String, String) -> Unit,
+    onSave: (Int, String, String, List<String>) -> Unit,
     onDelete: () -> Unit,
 ) {
     val dateText = remember(session.startTimestamp, is24Hour) {
@@ -668,6 +840,7 @@ private fun SessionDetailSheet(
     var durationDraft by remember(session.id, session.durationSeconds) { mutableIntStateOf(initialMinutes) }
     var labelDraft by remember(session.id, session.presetName) { mutableStateOf(session.presetName) }
     var noteDraft by remember(session.id, session.notes) { mutableStateOf(session.notes) }
+    var tagsDraft by remember(session.id, session.tags) { mutableStateOf(session.tagList.toSet()) }
 
     Column(
         modifier = Modifier
@@ -785,7 +958,7 @@ private fun SessionDetailSheet(
                 value = noteDraft,
                 onValueChange = { noteDraft = it },
                 label = { Text("Reflection note") },
-                placeholder = { Text("Write a reflection on this sit...") },
+                placeholder = { Text("Write a reflection on this session...") },
                 minLines = 3,
                 maxLines = 6,
                 shape = RoundedCornerShape(14.dp),
@@ -793,6 +966,34 @@ private fun SessionDetailSheet(
                     .fillMaxWidth()
                     .testTag("detail_note_input"),
             )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = "PRACTICE TAGS (OPTIONAL)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PracticeTags.ALL.forEach { tag ->
+                    val isSelected = tag in tagsDraft
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            tagsDraft = if (isSelected) tagsDraft - tag else tagsDraft + tag
+                        },
+                        label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
             Row(
@@ -804,6 +1005,7 @@ private fun SessionDetailSheet(
                         durationDraft = initialMinutes
                         labelDraft = session.presetName
                         noteDraft = session.notes
+                        tagsDraft = session.tagList.toSet()
                         isEditing = false
                     },
                     shape = RoundedCornerShape(24.dp),
@@ -812,7 +1014,7 @@ private fun SessionDetailSheet(
                     Text("Cancel")
                 }
                 Button(
-                    onClick = { onSave(durationDraft, labelDraft, noteDraft) },
+                    onClick = { onSave(durationDraft, labelDraft, noteDraft, tagsDraft.toList()) },
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -822,6 +1024,28 @@ private fun SessionDetailSheet(
                 }
             }
         } else {
+            if (session.tagList.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    session.tagList.forEach { tag ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        ) {
+                            Text(
+                                text = tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -869,12 +1093,13 @@ private fun SessionDetailSheet(
 private fun ManualEntrySheet(
     initialDay: CalendarDay,
     today: CalendarDay,
-    onConfirm: (CalendarDay, Int, String, String) -> Unit,
+    onConfirm: (CalendarDay, Int, String, String, List<String>) -> Unit,
 ) {
     var chosenDay by remember { mutableStateOf(if (initialDay > today) today else initialDay) }
     var minutes by remember { mutableIntStateOf(20) }
     var presetLabel by remember { mutableStateOf("Offline Practice") }
     var notes by remember { mutableStateOf("") }
+    var selectedTags by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     Column(
         modifier = Modifier
@@ -892,7 +1117,7 @@ private fun ManualEntrySheet(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Record an untracked meditation so your streak stays accurate.",
+            text = "Record an untracked meditation so your practice history stays complete.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1014,10 +1239,38 @@ private fun ManualEntrySheet(
             modifier = Modifier.fillMaxWidth(),
         )
 
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(
+            text = "PRACTICE TAGS (OPTIONAL)",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PracticeTags.ALL.forEach { tag ->
+                val isSelected = tag in selectedTags
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        selectedTags = if (isSelected) selectedTags - tag else selectedTags + tag
+                    },
+                    label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    ),
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.height(18.dp))
 
         Button(
-            onClick = { onConfirm(chosenDay, minutes, presetLabel, notes) },
+            onClick = { onConfirm(chosenDay, minutes, presetLabel, notes, selectedTags.toList()) },
             shape = RoundedCornerShape(26.dp),
             modifier = Modifier
                 .fillMaxWidth()

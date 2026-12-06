@@ -16,7 +16,7 @@ enum class WidgetSurfaceStyle(val id: String, val label: String) {
 enum class WidgetDisplayMode(val id: String, val label: String, val description: String) {
     AUTO("auto", "Adaptive", "1×1 shows streaks & goal; larger sizes include a quote"),
     COMPACT("compact", "Streaks & Goal Only", "Minimalist streak & daily goal readout"),
-    QUOTE("quote", "Include Quote", "Shows streaks, daily goal, and a Pali Canon quote");
+    QUOTE("quote", "Include Quote", "Shows streaks, daily goal, and a contemplative quote");
 
     companion object {
         fun fromId(id: String?): WidgetDisplayMode =
@@ -27,7 +27,6 @@ enum class WidgetDisplayMode(val id: String, val label: String, val description:
 data class WidgetInstanceConfig(
     val surfaceStyle: WidgetSurfaceStyle = WidgetSurfaceStyle.PURE_BLACK,
     val displayMode: WidgetDisplayMode = WidgetDisplayMode.AUTO,
-    val quoteOffset: Int = 0,
 )
 
 object WidgetPrefsStore {
@@ -41,11 +40,9 @@ object WidgetPrefsStore {
         val style = WidgetSurfaceStyle.fromId(sp.getString("style_$appWidgetId", null))
         val modeStr = sp.getString("mode_$appWidgetId", null)
         val mode = if (modeStr != null) WidgetDisplayMode.fromId(modeStr) else defaultMode
-        val offset = sp.getInt("quote_offset_$appWidgetId", 0)
         return WidgetInstanceConfig(
             surfaceStyle = style,
             displayMode = mode,
-            quoteOffset = offset,
         )
     }
 
@@ -53,15 +50,7 @@ object WidgetPrefsStore {
         prefs(context).edit()
             .putString("style_$appWidgetId", config.surfaceStyle.id)
             .putString("mode_$appWidgetId", config.displayMode.id)
-            .putInt("quote_offset_$appWidgetId", config.quoteOffset)
             .apply()
-    }
-
-    fun incrementQuoteOffset(context: Context, appWidgetId: Int): Int {
-        val sp = prefs(context)
-        val next = sp.getInt("quote_offset_$appWidgetId", 0) + 1
-        sp.edit().putInt("quote_offset_$appWidgetId", next).apply()
-        return next
     }
 
     fun remove(context: Context, appWidgetId: Int) {

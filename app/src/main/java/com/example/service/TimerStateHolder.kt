@@ -2,10 +2,13 @@ package com.example.service
 
 import com.example.data.local.MeditationPreset
 import com.example.data.model.IntervalMode
+import com.example.data.model.SessionStage
+import com.example.data.model.SessionStageCodec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.random.Random
 
 enum class TimerPhase {
     IDLE,
@@ -19,7 +22,7 @@ enum class TimerPhase {
 data class TimerSnapshot(
     val phase: TimerPhase = TimerPhase.IDLE,
     val presetId: Long = 1L,
-    val presetName: String = "Morning Sit",
+    val presetName: String = "Morning Practice",
     val totalDurationSec: Int = 20 * 60,
     val warmupTotalSec: Int = 10,
     val remainingMillis: Long = 20 * 60 * 1000L,
@@ -29,6 +32,9 @@ data class TimerSnapshot(
     val elapsedMeditationSec: Int = 0,
     val pausedByInterruption: Boolean = false,
     val intervalMilestonesSec: List<Int> = emptyList(),
+    val stages: List<SessionStage> = emptyList(),
+    val currentStageIndex: Int = 0,
+    val stageRemainingMillis: Long = 0L,
     val sessionStartWallMillis: Long = 0L,
     val completedSessionId: Long? = null,
     val completedDurationSec: Int = 0,
@@ -36,7 +42,13 @@ data class TimerSnapshot(
     val bellPulseCount: Int = 0,
 ) {
     val isFreeSit: Boolean
-        get() = totalDurationSec <= 0
+        get() = stages.size < 2 && totalDurationSec <= 0
+
+    val hasStages: Boolean
+        get() = stages.size >= 2
+
+    val currentStageLabel: String
+        get() = stages.getOrNull(currentStageIndex)?.label.orEmpty()
 
     val isActiveSession: Boolean
         get() = phase == TimerPhase.WARMUP ||
@@ -64,23 +76,30 @@ object TimerStateHolder {
     val state: StateFlow<TimerSnapshot> = _state.asStateFlow()
 
     fun syncIdlePreset(preset: MeditationPreset) {
+        val stages = preset.stages
+        val effectiveDuration = preset.effectiveDurationSec
         _state.update { current ->
             if (current.phase == TimerPhase.IDLE) {
                 current.copy(
                     presetId = preset.id,
                     presetName = preset.name,
-                    totalDurationSec = preset.durationSec,
+                    totalDurationSec = effectiveDuration,
                     warmupTotalSec = preset.warmupSec,
-                    remainingMillis = preset.durationSec.coerceAtLeast(0) * 1000L,
+                    remainingMillis = effectiveDuration.coerceAtLeast(0) * 1000L,
                     warmupRemainingMillis = preset.warmupSec * 1000L,
                     elapsedMillis = 0L,
                     overtimeMillis = 0L,
                     elapsedMeditationSec = 0,
                     pausedByInterruption = false,
+                    stages = stages,
+                    currentStageIndex = 0,
+                    stageRemainingMillis = (stages.firstOrNull()?.durationSec ?: 0) * 1000L,
                     intervalMilestonesSec = computeIntervalMilestones(
-                        durationSec = preset.durationSec,
+                        durationSec = effectiveDuration,
                         mode = preset.intervalModeEnum,
                         intervalSec = preset.intervalSec,
+                        stages = stages,
+                        random = Random(preset.id * 31L + effectiveDuration),
                     ),
                 )
             } else {
@@ -99,10 +118,17 @@ object TimerStateHolder {
 
     fun dismissCompletion(preset: MeditationPreset?) {
         _state.update { current ->
-            val duration = preset?.durationSec ?: current.totalDurationSec
+            val stages = preset?.stages ?: current.stages
+            val duration = preset?.effectiveDurationSec ?: current.totalDurationSec
             val warmup = preset?.warmupSec ?: current.warmupTotalSec
             val milestones = if (preset != null) {
-                computeIntervalMilestones(preset.durationSec, preset.intervalModeEnum, preset.intervalSec)
+                computeIntervalMilestones(
+                    durationSec = duration,
+                    mode = preset.intervalModeEnum,
+                    intervalSec = preset.intervalSec,
+                    stages = stages,
+                    random = Random(preset.id * 31L + duration),
+                )
             } else {
                 current.intervalMilestonesSec
             }
@@ -118,6 +144,9 @@ object TimerStateHolder {
                 overtimeMillis = 0L,
                 elapsedMeditationSec = 0,
                 pausedByInterruption = false,
+                stages = stages,
+                currentStageIndex = 0,
+                stageRemainingMillis = (stages.firstOrNull()?.durationSec ?: 0) * 1000L,
                 intervalMilestonesSec = milestones,
             )
         }
@@ -127,9 +156,12 @@ object TimerStateHolder {
         durationSec: Int,
         mode: IntervalMode,
         intervalSec: Int,
+        stages: List<SessionStage> = emptyList(),
+        random: Random = Random.Default,
     ): List<Int> {
+        val stageBoundaries = SessionStageCodec.transitionBoundariesSec(stages)
         if (durationSec <= 15) return emptyList()
-        return when (mode) {
+        val intervalMarks = when (mode) {
             IntervalMode.OFF -> emptyList()
             IntervalMode.HALFWAY -> {
                 if (durationSec >= 60) listOf(durationSec / 2) else emptyList()
@@ -142,7 +174,7 @@ object TimerStateHolder {
                 }
             }
             IntervalMode.FIXED -> {
-                if (intervalSec <= 0 || intervalSec >= durationSec) return emptyList()
+                if (intervalSec <= 0 || intervalSec >= durationSec) return stageBoundaries
                 val marks = mutableListOf<Int>()
                 var mark = intervalSec
                 while (mark < durationSec - 5) {
@@ -151,6 +183,70 @@ object TimerStateHolder {
                 }
                 marks
             }
+            IntervalMode.RANDOM -> {
+                computeRandomMilestones(durationSec, intervalSec, random)
+            }
         }
+        // Merge stage boundaries (avoiding chimes within 10s of each other)
+        if (stageBoundaries.isEmpty()) return intervalMarks
+        val filteredIntervals = intervalMarks.filter { mark ->
+            stageBoundaries.none { kotlin.math.abs(it - mark) < 10 }
+        }
+        return (stageBoundaries + filteredIntervals).distinct().sorted()
+    }
+
+    /**
+     * Generates well-spaced unpredictable mindfulness chimes across a timed session.
+     * Uses [averageSpacingSec] as the approximate spacing, staying clear of the opening and closing edges.
+     */
+    fun computeRandomMilestones(
+        durationSec: Int,
+        averageSpacingSec: Int,
+        random: Random = Random.Default,
+    ): List<Int> {
+        if (durationSec < 90) return emptyList()
+        val edgeBuffer = (durationSec * 0.12).toInt().coerceIn(30, 75)
+        val usableWindow = durationSec - edgeBuffer * 2
+        if (usableWindow < 30) return emptyList()
+
+        val safeSpacing = averageSpacingSec.coerceIn(60, 3600)
+        val approxCount = ((durationSec.toDouble() / safeSpacing) - 0.35)
+            .toInt()
+            .coerceIn(1, (usableWindow / 45).coerceAtLeast(1).coerceAtMost(12))
+
+        val slotSize = usableWindow.toDouble() / approxCount
+        val marks = mutableListOf<Int>()
+        for (i in 0 until approxCount) {
+            val slotStart = edgeBuffer + (i * slotSize).toInt()
+            val slotEnd = (edgeBuffer + ((i + 1) * slotSize).toInt()).coerceAtMost(durationSec - edgeBuffer)
+            val margin = ((slotEnd - slotStart) * 0.18).toInt()
+            val lo = (slotStart + margin).coerceAtMost(slotEnd)
+            val hi = (slotEnd - margin).coerceAtLeast(lo)
+            val chosen = if (hi > lo) random.nextInt(lo, hi + 1) else lo
+            if (marks.isEmpty() || chosen - marks.last() >= 30) {
+                marks.add(chosen)
+            }
+        }
+        return marks.sorted()
+    }
+
+    /**
+     * Resolves active stage index and remaining millis in that stage from elapsed meditation millis.
+     */
+    fun resolveStageProgress(
+        stages: List<SessionStage>,
+        elapsedMs: Long,
+    ): Pair<Int, Long> {
+        if (stages.size < 2) return 0 to 0L
+        var cursorMs = 0L
+        for (i in stages.indices) {
+            val stageDurMs = stages[i].durationSec * 1000L
+            val stageEndMs = cursorMs + stageDurMs
+            if (elapsedMs < stageEndMs || i == stages.lastIndex) {
+                return i to (stageEndMs - elapsedMs).coerceAtLeast(0L)
+            }
+            cursorMs = stageEndMs
+        }
+        return stages.lastIndex to 0L
     }
 }
