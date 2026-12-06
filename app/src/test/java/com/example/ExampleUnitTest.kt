@@ -242,6 +242,8 @@ class ExampleUnitTest {
   @Test
   fun stereoAmbientSoundscapes_synthesizeCleanDecorrelatedStereoLoops() {
     val expectedSamples = 16 * AmbientSoundSynthesizer.SAMPLE_RATE * 2
+    val metricsBySound = mutableMapOf<AmbientSound, AcousticMetrics>()
+
     listOf(
       AmbientSound.RAIN,
       AmbientSound.STREAM,
@@ -250,24 +252,162 @@ class ExampleUnitTest {
     ).forEach { sound ->
       val pcm = AmbientSoundSynthesizer.synthesizeStereoLoop(sound)
       assertEquals("Unexpected buffer length for $sound", expectedSamples, pcm.size)
-
-      var sumSq = 0.0
-      var diffSum = 0.0
-      var peak = 0
-      var i = 0
-      while (i < pcm.size) {
-        val l = pcm[i].toInt()
-        val r = pcm[i + 1].toInt()
-        sumSq += l.toDouble() * l.toDouble() + r.toDouble() * r.toDouble()
-        diffSum += abs(l - r).toDouble()
-        peak = maxOf(peak, abs(l), abs(r))
-        i += 2
-      }
-      val rms = sqrt(sumSq / pcm.size)
-      assertTrue("RMS too quiet for $sound: $rms", rms > 500.0)
-      assertTrue("Peak clipped for $sound: $peak", peak <= 32767)
-      assertTrue("Stereo channels identical for $sound", diffSum > 1000.0)
+      metricsBySound[sound] = analyzeStereoPcm(pcm)
     }
+
+    metricsBySound.forEach { (sound, m) ->
+      // Clean audio invariants
+      assertTrue("RMS out of calibrated range for $sound: $m | all=$metricsBySound", m.rms in 2800.0..6500.0)
+      assertTrue("Peak clipped for $sound: $m", m.peak <= 32767)
+      assertTrue("DC offset too high for $sound: $m", m.dcOffset < 120.0)
+      assertTrue("Stereo channels identical for $sound: $m", m.meanAbsDiff > 250.0)
+      // Stereo correlation should be comfortably decorrelated (< 0.85) and not out-of-phase (> -0.2)
+      assertTrue("Stereo correlation out of natural range for $sound: $m", m.stereoCorr in -0.20..0.85)
+    }
+
+    // Loudness matching across all 4 soundscapes (switching sounds should not jolt the meditator)
+    val rmsValues = metricsBySound.values.map { it.rms }
+    val rmsRatio = rmsValues.max() / rmsValues.min()
+    assertTrue(
+      "Soundscape RMS levels are imbalanced (ratio=$rmsRatio): $metricsBySound",
+      rmsRatio < 1.55,
+    )
+
+    // Spectral verification: each sound must match its label's physical acoustic signature
+    val brown = metricsBySound.getValue(AmbientSound.BROWN_NOISE)
+    val pink = metricsBySound.getValue(AmbientSound.PINK_NOISE)
+    val rain = metricsBySound.getValue(AmbientSound.RAIN)
+    val stream = metricsBySound.getValue(AmbientSound.STREAM)
+
+    // 1. Brown Noise: overwhelmingly deep low-frequency warmth, darkest of all 4
+    assertTrue("Brown noise must be strongly low-band dominant: $brown", brown.lowShare > 0.65)
+    assertTrue("Brown noise must have very gentle highs: $brown", brown.highShare < 0.08)
+    assertTrue("Brown noise should be darker than Pink noise: brown=$brown pink=$pink", brown.lowShare > pink.lowShare)
+
+    // 2. Pink Noise: balanced 1/f-inspired tilt — warmer than Rain, brighter than Brown
+    assertTrue("Pink noise should be brighter than Brown noise: pink=$pink brown=$brown", pink.midShare + pink.highShare > brown.midShare + brown.highShare)
+    assertTrue("Pink noise should have gentle rolled-off highs (non-fatiguing): $pink", pink.highShare < 0.30)
+
+    // 3. Rain: airy canopy high-frequency sheen + leaf/earth micro-droplet transients
+    assertTrue("Rain should have markedly more upper-band presence than Brown noise: rain=$rain brown=$brown", rain.highShare > brown.highShare * 3.0)
+    assertTrue("Rain should have richer high-band canopy than Pink noise: rain=$rain pink=$pink", rain.highShare > pink.highShare)
+    assertTrue("Rain should have natural micro-transient crest factor: $rain", rain.crestFactor in 3.2..9.0)
+
+    // 4. Stream: liquid mid-band resonant body (stone eddies & micro-bubbles) + spatial width
+    assertTrue("Stream should carry stronger liquid mid-band energy than Brown noise: stream=$stream brown=$brown", stream.midShare > brown.midShare * 1.4)
+    assertTrue("Stream should be warmer/less hissy in highs than Rain: stream=$stream rain=$rain", stream.highShare < rain.highShare)
+    assertTrue("Stream should have lively stereo separation: $stream", stream.stereoCorr < 0.65)
+  }
+
+  @Test
+  fun ambientStreams_generateInfiniteNonRepeatingAudioAndSmoothVolumeCurve() {
+    val frames = AmbientSoundSynthesizer.SAMPLE_RATE * 2 // 2 seconds per block
+    val block1 = ShortArray(frames * 2)
+    val block2 = ShortArray(frames * 2)
+
+    listOf(
+      AmbientSound.RAIN,
+      AmbientSound.STREAM,
+      AmbientSound.BROWN_NOISE,
+      AmbientSound.PINK_NOISE,
+    ).forEach { sound ->
+      val stream = AmbientSoundSynthesizer.createStream(sound, seed = 12345L)
+      val g1 = stream.renderInterleaved(block1, frames, currentGain = 0f, targetGain = 1f, smoothingCoeff = 0.001f)
+      val g2 = stream.renderInterleaved(block2, frames, currentGain = g1, targetGain = 1f, smoothingCoeff = 0.001f)
+      assertTrue("Gain should converge smoothly toward 1.0 for $sound", g1 > 0.9f && g2 > 0.99f)
+      assertFalse("Infinite stream repeated identically for $sound", block1.contentEquals(block2))
+    }
+
+    // Silence stream outputs exact zeros
+    val silence = AmbientSoundSynthesizer.createStream(AmbientSound.SILENCE, seed = 1L)
+    val silentBuf = ShortArray(2048) { 99 }
+    silence.renderInterleaved(silentBuf, 1024, currentGain = 1f, targetGain = 1f, smoothingCoeff = 1f)
+    assertTrue("Silence stream must output pure zeros", silentBuf.all { it == 0.toShort() })
+
+    // Perceptual volume curve preserves fine quiet-end control
+    assertEquals(0f, AcousticAudioEngine.computePerceptualAmbientGain(0f), 1e-6f)
+    assertEquals(1f, AcousticAudioEngine.computePerceptualAmbientGain(1f), 1e-6f)
+    val quietGain = AcousticAudioEngine.computePerceptualAmbientGain(0.25f)
+    assertTrue("25% slider should map gentler than linear 0.25 for quiet control: $quietGain", quietGain in 0.10f..0.16f)
+  }
+
+  private data class AcousticMetrics(
+    val rms: Double,
+    val peak: Int,
+    val crestFactor: Double,
+    val dcOffset: Double,
+    val meanAbsDiff: Double,
+    val stereoCorr: Double,
+    val lowShare: Double,
+    val midShare: Double,
+    val highShare: Double,
+  )
+
+  private fun analyzeStereoPcm(pcm: ShortArray): AcousticMetrics {
+    val sr = AmbientSoundSynthesizer.SAMPLE_RATE.toDouble()
+    val alphaLow = 1.0 - kotlin.math.exp(-2.0 * kotlin.math.PI * 300.0 / sr)
+    val alphaMid = 1.0 - kotlin.math.exp(-2.0 * kotlin.math.PI * 2200.0 / sr)
+
+    val frames = pcm.size / 2
+    var sumL = 0.0
+    var sumR = 0.0
+    var sumSqL = 0.0
+    var sumSqR = 0.0
+    var sumLR = 0.0
+    var diffSum = 0.0
+    var peak = 0
+
+    var lpLow = 0.0
+    var lpMid = 0.0
+    var lowEnergy = 0.0
+    var midEnergy = 0.0
+    var highEnergy = 0.0
+
+    var i = 0
+    while (i < pcm.size) {
+      val l = pcm[i].toDouble()
+      val r = pcm[i + 1].toDouble()
+      sumL += l
+      sumR += r
+      sumSqL += l * l
+      sumSqR += r * r
+      sumLR += l * r
+      diffSum += abs(l - r)
+      peak = maxOf(peak, abs(l.toInt()), abs(r.toInt()))
+
+      val mono = 0.5 * (l + r)
+      lpLow += alphaLow * (mono - lpLow)
+      lpMid += alphaMid * (mono - lpMid)
+      val mid = lpMid - lpLow
+      val high = mono - lpMid
+
+      lowEnergy += lpLow * lpLow
+      midEnergy += mid * mid
+      highEnergy += high * high
+      i += 2
+    }
+
+    val meanL = sumL / frames
+    val meanR = sumR / frames
+    val varL = (sumSqL / frames) - meanL * meanL
+    val varR = (sumSqR / frames) - meanR * meanR
+    val covLR = (sumLR / frames) - meanL * meanR
+    val corr = if (varL > 0.0 && varR > 0.0) covLR / sqrt(varL * varR) else 0.0
+
+    val rms = sqrt((sumSqL + sumSqR) / pcm.size)
+    val totalBand = (lowEnergy + midEnergy + highEnergy).coerceAtLeast(1.0)
+    return AcousticMetrics(
+      rms = rms,
+      peak = peak,
+      crestFactor = if (rms > 0.0) peak / rms else 0.0,
+      dcOffset = maxOf(abs(meanL), abs(meanR)),
+      meanAbsDiff = diffSum / frames,
+      stereoCorr = corr,
+      lowShare = lowEnergy / totalBand,
+      midShare = midEnergy / totalBand,
+      highShare = highEnergy / totalBand,
+    )
   }
 }
+
 

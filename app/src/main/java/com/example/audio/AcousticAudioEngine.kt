@@ -19,6 +19,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.pow
 import kotlin.math.tanh
 
 /**
@@ -33,7 +34,6 @@ class AcousticAudioEngine(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val bellCache = ConcurrentHashMap<BellSound, ShortArray>()
-    private val ambientCache = ConcurrentHashMap<AmbientSound, ShortArray>()
 
     @Volatile
     private var bellVolume: Float = 0.85f
@@ -209,6 +209,16 @@ class AcousticAudioEngine(private val context: Context) {
                 BellSound.NONE -> 650L
             }
         }
+
+        /**
+         * Maps a linear 0..1 UI slider value onto a smooth perceptual loudness curve (x^1.5)
+         * so quiet contemplative listening levels (10%–40%) have fine, natural control.
+         */
+        fun computePerceptualAmbientGain(linearVolume: Float): Float {
+            val clamped = linearVolume.coerceIn(0f, 1f)
+            if (clamped <= 0f) return 0f
+            return clamped.toDouble().pow(1.5).toFloat().coerceIn(0f, 1f)
+        }
     }
 
     private fun enqueueBellVoice(pcm: ShortArray, volume: Float, isPreview: Boolean) {
@@ -333,10 +343,7 @@ class AcousticAudioEngine(private val context: Context) {
         val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
         previewAmbientStopSignal = stopSignal
         previewAmbientJob = scope.launch {
-            val pcm = ambientCache.getOrPut(sound) {
-                AmbientSoundSynthesizer.synthesizeStereoLoop(sound)
-            }
-            runAmbientStream(pcm, previewDurationMs = 4500L, stopSignal = stopSignal, isPreview = true)
+            runAmbientStream(sound, previewDurationMs = 6000L, stopSignal = stopSignal, isPreview = true)
         }
     }
 
@@ -355,10 +362,7 @@ class AcousticAudioEngine(private val context: Context) {
         val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
         ambientStopSignal = stopSignal
         ambientJob = scope.launch {
-            val pcm = ambientCache.getOrPut(sound) {
-                AmbientSoundSynthesizer.synthesizeStereoLoop(sound)
-            }
-            runAmbientStream(pcm, previewDurationMs = null, stopSignal = stopSignal, isPreview = false)
+            runAmbientStream(sound, previewDurationMs = null, stopSignal = stopSignal, isPreview = false)
         }
     }
 
@@ -405,13 +409,14 @@ class AcousticAudioEngine(private val context: Context) {
     }
 
     private suspend fun runAmbientStream(
-        interleavedStereoLoop: ShortArray,
+        sound: AmbientSound,
         previewDurationMs: Long?,
         stopSignal: java.util.concurrent.atomic.AtomicBoolean,
         isPreview: Boolean,
     ) {
-        val totalFrames = interleavedStereoLoop.size / 2
-        if (totalFrames <= 0) return
+        if (sound == AmbientSound.SILENCE) return
+
+        val stream = AmbientSoundSynthesizer.createStream(sound)
 
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
@@ -439,37 +444,32 @@ class AcousticAudioEngine(private val context: Context) {
 
             val framesPerChunk = 1024
             val outChunk = ShortArray(framesPerChunk * 2)
-            var frameCursor = 0
             var currentGain = 0f
             val startTime = System.currentTimeMillis()
-            // Gentle ~1.8s fade-in and ~1.4s fade-out per frame at 44.1 kHz
-            val fadeInCoeff = if (previewDurationMs != null) 0.00016f else 0.000038f
-            val fadeOutCoeff = if (previewDurationMs != null) 0.00020f else 0.000058f
+            // Smooth fade-in and fade-out coefficients at 44.1 kHz (gentle ~2.0s in session, ~0.8s in preview)
+            val fadeInCoeff = if (previewDurationMs != null) 0.00014f else 0.000035f
+            val fadeOutCoeff = if (previewDurationMs != null) 0.00018f else 0.000055f
 
             while (scope.isActive && coroutineContextIsActive()) {
                 val elapsed = System.currentTimeMillis() - startTime
                 val isStopping = stopSignal.get() ||
-                    (previewDurationMs != null && elapsed >= previewDurationMs - 800L)
+                    (previewDurationMs != null && elapsed >= previewDurationMs - 1100L)
                 val endingFade = if (isPreview) 1.0f else ambientEndingFadeMultiplier
+                val perceptualVolume = computePerceptualAmbientGain(ambientVolume)
                 val targetGain = if (isStopping) {
                     0f
                 } else {
-                    ambientVolume * ambientDuckMultiplier * endingFade
+                    perceptualVolume * ambientDuckMultiplier * endingFade
                 }
                 val smoothing = if (targetGain < currentGain) fadeOutCoeff else fadeInCoeff
 
-                for (f in 0 until framesPerChunk) {
-                    currentGain += (targetGain - currentGain) * smoothing
-                    val idx = frameCursor * 2
-                    val sampleL = (interleavedStereoLoop[idx] * currentGain).toInt()
-                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                    val sampleR = (interleavedStereoLoop[idx + 1] * currentGain).toInt()
-                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                    outChunk[f * 2] = sampleL.toShort()
-                    outChunk[f * 2 + 1] = sampleR.toShort()
-                    frameCursor++
-                    if (frameCursor >= totalFrames) frameCursor = 0
-                }
+                currentGain = stream.renderInterleaved(
+                    outBuffer = outChunk,
+                    frameCount = framesPerChunk,
+                    currentGain = currentGain,
+                    targetGain = targetGain,
+                    smoothingCoeff = smoothing,
+                )
 
                 val written = track.write(outChunk, 0, outChunk.size)
                 if (written < 0) break

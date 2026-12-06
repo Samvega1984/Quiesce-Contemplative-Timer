@@ -25,7 +25,7 @@ enum class AmbientSound(
 ) {
     SILENCE("silence", "Silence", "Pure quiet"),
     RAIN("rain", "Rain", "Soft steady rainfall"),
-    BROWN_NOISE("brown_noise", "Brown Noise", "Deep velvety hum"),
+    BROWN_NOISE("brown_noise", "Brown Noise", "Deep velvety rumble"),
     PINK_NOISE("pink_noise", "Pink Noise", "Balanced gentle hush"),
     STREAM("stream", "Stream", "Calm flowing brook");
 
