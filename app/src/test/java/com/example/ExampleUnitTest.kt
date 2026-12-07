@@ -2,6 +2,7 @@ package com.example
 
 import com.example.audio.AcousticAudioEngine
 import com.example.audio.AmbientSoundSynthesizer
+import com.example.audio.BellSynthesizer
 import com.example.data.MeditationRepository
 import com.example.data.backup.RestoredPreferences
 import com.example.data.local.MeditationPreset
@@ -256,8 +257,8 @@ class ExampleUnitTest {
     }
 
     metricsBySound.forEach { (sound, m) ->
-      // Clean audio invariants
-      assertTrue("RMS out of calibrated range for $sound: $m | all=$metricsBySound", m.rms in 2800.0..6500.0)
+      // Clean audio invariants (healthy ~6000-7200 RMS headroom so users don't have to crank device volume)
+      assertTrue("RMS out of calibrated range for $sound: $m | all=$metricsBySound", m.rms in 4800.0..8200.0)
       assertTrue("Peak clipped for $sound: $m", m.peak <= 32767)
       assertTrue("DC offset too high for $sound: $m", m.dcOffset < 120.0)
       assertTrue("Stereo channels identical for $sound: $m", m.meanAbsDiff > 250.0)
@@ -324,11 +325,74 @@ class ExampleUnitTest {
     silence.renderInterleaved(silentBuf, 1024, currentGain = 1f, targetGain = 1f, smoothingCoeff = 1f)
     assertTrue("Silence stream must output pure zeros", silentBuf.all { it == 0.toShort() })
 
-    // Perceptual volume curve preserves fine quiet-end control
+    // Symmetric perceptual volume curve keeps bells & ambients aligned at matching slider positions
     assertEquals(0f, AcousticAudioEngine.computePerceptualAmbientGain(0f), 1e-6f)
     assertEquals(1f, AcousticAudioEngine.computePerceptualAmbientGain(1f), 1e-6f)
+    assertEquals(
+      AcousticAudioEngine.computePerceptualAmbientGain(0.65f),
+      AcousticAudioEngine.computePerceptualBellGain(0.65f),
+      1e-6f,
+    )
     val quietGain = AcousticAudioEngine.computePerceptualAmbientGain(0.25f)
     assertTrue("25% slider should map gentler than linear 0.25 for quiet control: $quietGain", quietGain in 0.10f..0.16f)
+  }
+
+  @Test
+  fun bellsAndAmbients_arePsychoacousticallyBalancedInLoudness() {
+    val ambientRmsMap = listOf(
+      AmbientSound.RAIN,
+      AmbientSound.STREAM,
+      AmbientSound.BROWN_NOISE,
+      AmbientSound.PINK_NOISE,
+    ).associateWith { sound ->
+      analyzeStereoPcm(AmbientSoundSynthesizer.synthesizeStereoLoop(sound)).rms
+    }
+    val meanAmbientRms = ambientRmsMap.values.average()
+
+    val bellStrikeRms = mutableMapOf<BellSound, Double>()
+    listOf(
+      BellSound.TIBETAN_BOWL,
+      BellSound.ZEN_GONG,
+      BellSound.CHIME,
+      BellSound.TINGSHA,
+      BellSound.WOODBLOCK,
+    ).forEach { bell ->
+      val pcm = BellSynthesizer.synthesizeStereo(bell)
+      assertTrue("Empty PCM for $bell", pcm.isNotEmpty())
+      // Measure active strike window (1.0s for resonant bells, 0.12s for woodblock)
+      val windowSec = if (bell == BellSound.WOODBLOCK) 0.12 else 1.0
+      val windowSamples = (windowSec * BellSynthesizer.SAMPLE_RATE * 2).toInt().coerceAtMost(pcm.size)
+      var sumSq = 0.0
+      var peak = 0
+      for (i in 0 until windowSamples) {
+        val v = pcm[i].toDouble()
+        sumSq += v * v
+        peak = maxOf(peak, abs(pcm[i].toInt()))
+      }
+      val strikeRms = sqrt(sumSq / windowSamples)
+      bellStrikeRms[bell] = strikeRms
+
+      // Every bell must stay well below harsh clipping and in line with ambient loudness
+      assertTrue("Bell $bell peak too loud ($peak): strikeRms=$strikeRms ambientMean=$meanAmbientRms", peak <= 18500)
+      assertTrue(
+        "Bell $bell overpowers ambient sound (strikeRms=$strikeRms vs ambientMean=$meanAmbientRms) allBells=$bellStrikeRms ambients=$ambientRmsMap",
+        strikeRms <= meanAmbientRms * 1.35,
+      )
+      assertTrue(
+        "Bell $bell too quiet to hear over ambient (strikeRms=$strikeRms vs ambientMean=$meanAmbientRms) allBells=$bellStrikeRms ambients=$ambientRmsMap",
+        strikeRms >= meanAmbientRms * 0.42,
+      )
+    }
+
+    // High-ear-sensitivity metallic bells (Tingsha & Chime) must sit gentler in unweighted RMS than deep Zen Gong
+    assertTrue(
+      "Tingsha should have lower unweighted RMS than Zen Gong for equal perceived warmth: $bellStrikeRms",
+      bellStrikeRms.getValue(BellSound.TINGSHA) < bellStrikeRms.getValue(BellSound.ZEN_GONG),
+    )
+    assertTrue(
+      "Chime should have lower unweighted RMS than Zen Gong for equal perceived warmth: $bellStrikeRms",
+      bellStrikeRms.getValue(BellSound.CHIME) < bellStrikeRms.getValue(BellSound.ZEN_GONG),
+    )
   }
 
   private data class AcousticMetrics(

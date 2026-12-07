@@ -1006,6 +1006,11 @@ fun SettingsScreen(
                             Slider(
                                 value = prefs.ambientVolume,
                                 onValueChange = onSetAmbientVolume,
+                                onValueChangeFinished = {
+                                    if (preset.ambientSoundEnum != AmbientSound.SILENCE) {
+                                        onPreviewAmbient(preset.ambientSoundEnum)
+                                    }
+                                },
                                 valueRange = 0f..1f,
                                 colors = SliderDefaults.colors(
                                     thumbColor = MaterialTheme.colorScheme.secondary,

@@ -23,8 +23,8 @@ private val Context.stillnessDataStore: DataStore<Preferences> by preferencesDat
 
 data class UserPreferences(
     val activePresetId: Long = 1L,
-    val bellVolume: Float = 0.85f,
-    val ambientVolume: Float = 0.45f,
+    val bellVolume: Float = 0.70f,
+    val ambientVolume: Float = 0.65f,
     val autoDndEnabled: Boolean = false,
     val pauseOnInterruption: Boolean = true,
     val overtimeEnabled: Boolean = false,
@@ -116,8 +116,8 @@ class UserPreferencesRepository(private val context: Context) {
         }
         UserPreferences(
             activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: 1L,
-            bellVolume = (prefs[Keys.BELL_VOLUME] ?: 0.85f).coerceIn(0f, 1f),
-            ambientVolume = (prefs[Keys.AMBIENT_VOLUME] ?: 0.45f).coerceIn(0f, 1f),
+            bellVolume = (prefs[Keys.BELL_VOLUME] ?: 0.70f).coerceIn(0f, 1f),
+            ambientVolume = (prefs[Keys.AMBIENT_VOLUME] ?: 0.65f).coerceIn(0f, 1f),
             autoDndEnabled = prefs[Keys.AUTO_DND_ENABLED] ?: false,
             pauseOnInterruption = prefs[Keys.PAUSE_ON_INTERRUPTION] ?: true,
             overtimeEnabled = prefs[Keys.OVERTIME_ENABLED] ?: false,

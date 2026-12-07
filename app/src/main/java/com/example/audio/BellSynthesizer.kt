@@ -76,11 +76,16 @@ object BellSynthesizer {
         val tailFadeSec = if (sound == BellSound.WOODBLOCK) 0.14 else 0.65
         applyCosineTailFade(left, right, tailFadeSec)
 
-        // Linear peak normalization with safe headroom (-2.2 dBFS -> 0.78) — zero harsh saturation
+        // Psychoacoustically balanced peak normalization (aligned with ambient soundscapes):
+        // High-sensitivity metallic frequencies (Tingsha 2–4 kHz, Chime 0.9–2.6 kHz) sit lower
+        // in peak level so every bell sounds equally gentle and never startles over ambient audio.
         val targetPeak = when (sound) {
-            BellSound.TINGSHA -> 0.68
-            BellSound.CHIME -> 0.72
-            else -> 0.78
+            BellSound.TINGSHA -> 0.36
+            BellSound.CHIME -> 0.37
+            BellSound.TIBETAN_BOWL -> 0.50
+            BellSound.ZEN_GONG -> 0.54
+            BellSound.WOODBLOCK -> 0.52
+            BellSound.NONE -> 0.0
         }
         normalizeStereo(left, right, targetPeak)
 

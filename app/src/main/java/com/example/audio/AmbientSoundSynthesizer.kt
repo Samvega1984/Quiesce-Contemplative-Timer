@@ -206,9 +206,9 @@ object AmbientSoundSynthesizer {
                 val rawL = center + side * 0.68
                 val rawR = center - side * 0.68
 
-                // Slightly higher RMS (~4800) compensates for equal-loudness sensitivity in deep bass
-                val shapedL = lpL.process(warmShelfL.process(hpL.process(rawL))) * 0.60
-                val shapedR = lpR.process(warmShelfR.process(hpR.process(rawR))) * 0.60
+                // Slightly higher RMS (~6900) compensates for equal-loudness sensitivity in deep bass
+                val shapedL = lpL.process(warmShelfL.process(hpL.process(rawL))) * 0.85
+                val shapedR = lpR.process(warmShelfR.process(hpR.process(rawR))) * 0.85
 
                 outL[i] = masterOutL(shapedL)
                 outR[i] = masterOutR(shapedR)
@@ -248,8 +248,8 @@ object AmbientSoundSynthesizer {
                 val rawL = mid * 0.86 + side * 0.44
                 val rawR = mid * 0.86 - side * 0.44
 
-                val shapedL = airLpL.process(silkyShelfL.process(hpL.process(rawL))) * 1.12
-                val shapedR = airLpR.process(silkyShelfR.process(hpR.process(rawR))) * 1.12
+                val shapedL = airLpL.process(silkyShelfL.process(hpL.process(rawL))) * 1.60
+                val shapedR = airLpR.process(silkyShelfR.process(hpR.process(rawR))) * 1.60
 
                 outL[i] = masterOutL(shapedL)
                 outR[i] = masterOutR(shapedR)
@@ -350,8 +350,8 @@ object AmbientSoundSynthesizer {
                 val dropsWetL = dropL * 0.72 + diffL * 0.28 + diffR * 0.08
                 val dropsWetR = dropR * 0.72 + diffR * 0.28 + diffL * 0.08
 
-                outL[i] = masterOutL((bedL + dropsWetL) * 2.45)
-                outR[i] = masterOutR((bedR + dropsWetR) * 2.45)
+                outL[i] = masterOutL((bedL + dropsWetL) * 3.50)
+                outR[i] = masterOutR((bedR + dropsWetR) * 3.50)
             }
         }
     }
@@ -473,8 +473,8 @@ object AmbientSoundSynthesizer {
                 val bubblesWetL = (bubbleL * 0.65 + diffL * 0.35 + diffR * 0.10) * 1.45
                 val bubblesWetR = (bubbleR * 0.65 + diffR * 0.35 + diffL * 0.10) * 1.45
 
-                outL[i] = masterOutL((deepL + cascadeL + bubblesWetL) * 1.25)
-                outR[i] = masterOutR((deepR + cascadeR + bubblesWetR) * 1.25)
+                outL[i] = masterOutL((deepL + cascadeL + bubblesWetL) * 1.56)
+                outR[i] = masterOutR((deepR + cascadeR + bubblesWetR) * 1.56)
             }
         }
     }

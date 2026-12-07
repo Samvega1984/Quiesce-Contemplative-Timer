@@ -36,10 +36,10 @@ class AcousticAudioEngine(private val context: Context) {
     private val bellCache = ConcurrentHashMap<BellSound, ShortArray>()
 
     @Volatile
-    private var bellVolume: Float = 0.85f
+    private var bellVolume: Float = 0.70f
 
     @Volatile
-    private var ambientVolume: Float = 0.45f
+    private var ambientVolume: Float = 0.65f
 
     @Volatile
     private var ambientDuckMultiplier: Float = 1.0f
@@ -182,7 +182,7 @@ class AcousticAudioEngine(private val context: Context) {
                 if (!isActive) return@launch
                 if (vibrate) triggerHapticPulse(strong = index == 0)
                 onStrike?.invoke()
-                val effectiveVolume = (volume * bellVolume).coerceIn(0f, 1f)
+                val effectiveVolume = (volume * computePerceptualBellGain(bellVolume)).coerceIn(0f, 1f)
                 if (effectiveVolume > 0.005f) {
                     enqueueBellVoice(pcm, effectiveVolume, isPreview)
                 }
@@ -212,13 +212,17 @@ class AcousticAudioEngine(private val context: Context) {
 
         /**
          * Maps a linear 0..1 UI slider value onto a smooth perceptual loudness curve (x^1.5)
-         * so quiet contemplative listening levels (10%–40%) have fine, natural control.
+         * shared by both bells and ambient soundscapes so matching slider percentages
+         * stay in natural acoustic balance across the entire volume range.
          */
-        fun computePerceptualAmbientGain(linearVolume: Float): Float {
+        fun computePerceptualBellGain(linearVolume: Float): Float {
             val clamped = linearVolume.coerceIn(0f, 1f)
             if (clamped <= 0f) return 0f
             return clamped.toDouble().pow(1.5).toFloat().coerceIn(0f, 1f)
         }
+
+        fun computePerceptualAmbientGain(linearVolume: Float): Float =
+            computePerceptualBellGain(linearVolume)
     }
 
     private fun enqueueBellVoice(pcm: ShortArray, volume: Float, isPreview: Boolean) {
