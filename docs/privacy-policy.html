@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy Policy — Quiesce — Contemplative Timer</title>
+  <style>
+    :root {
+      --bg: #0c0c0b;
+      --surface: #151513;
+      --border: #272520;
+      --text: #eceae4;
+      --muted: #a6a196;
+      --accent: #d4b483;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #faf8f4;
+        --surface: #ffffff;
+        --border: #e5dfd3;
+        --text: #1c1b18;
+        --muted: #5c574d;
+        --accent: #8f6c36;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2.5rem 1.25rem 4rem;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.68;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      max-width: 740px;
+      margin: 0 auto;
+    }
+    header {
+      padding-bottom: 1.75rem;
+      margin-bottom: 2rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .eyebrow {
+      font-size: 0.78rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin: 0 0 0.5rem;
+      font-weight: 600;
+    }
+    h1 {
+      font-size: clamp(1.75rem, 4vw, 2.25rem);
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      margin: 0 0 0.75rem;
+      line-height: 1.2;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin: 0;
+    }
+    .summary-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 2rem;
+    }
+    .summary-card p:first-child {
+      margin-top: 0;
+    }
+    .summary-card ul {
+      margin-bottom: 0;
+    }
+    h2 {
+      font-size: 1.2rem;
+      font-weight: 600;
+      margin: 2.25rem 0 0.75rem;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+    p, li {
+      color: var(--muted);
+      font-size: 0.98rem;
+    }
+    strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+    ul {
+      padding-left: 1.25rem;
+    }
+    li {
+      margin-bottom: 0.5rem;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88em;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 0.12rem 0.36rem;
+      border-radius: 5px;
+      color: var(--text);
+    }
+    a {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    footer {
+      margin-top: 3rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">Quiesce — Contemplative Timer</p>
+      <h1>Privacy Policy</h1>
+      <p class="meta">
+        Effective Date: December 8, 2026 &middot; Package: <code>com.aistudio.stillness.kvrxmp</code>
+      </p>
+    </header>
+
+    <section class="summary-card">
+      <p><strong>Quiesce — Contemplative Timer</strong> ("Quiesce", "the app") is designed to be completely private and offline-first.</p>
+      <ul>
+        <li><strong>No accounts or sign-ins</strong></li>
+        <li><strong>No internet permission requested</strong></li>
+        <li><strong>No analytics, telemetry, crash tracking, or advertising SDKs</strong></li>
+        <li><strong>No personal data collected, sold, or shared</strong> with the developer or any third party</li>
+      </ul>
+      <p style="margin-bottom: 0;">All meditation logs, presets, and settings remain strictly on your device unless you choose to back them up using Android system backup, export them manually, or opt into Android Health Connect sync.</p>
+    </section>
+
+    <h2>1. Data Stored Locally on Your Device</h2>
+    <p>To provide timer functionality and track your personal practice, Quiesce stores the following information <strong>locally on your device</strong> (using Android's local Room database and Jetpack DataStore):</p>
+    <ul>
+      <li><strong>Practice Session History:</strong> Session start time, duration, preset name, optional practice tags, and any optional session notes you choose to enter.</li>
+      <li><strong>Custom Presets &amp; Preferences:</strong> Your saved timer profiles, multi-stage session sequences, bell and ambient sound settings, volume levels, quote tradition preferences, daily goal, reminder schedule, and display or accessibility preferences.</li>
+    </ul>
+    <p>Quiesce does not transmit any of this data off your device. The app does not request the Android <code>INTERNET</code> permission.</p>
+
+    <h2>2. Optional Android Health Connect Integration</h2>
+    <p>Quiesce includes an <strong>optional</strong> Health Connect Sync feature that is <strong>off by default</strong>.</p>
+    <ul>
+      <li><strong>Permission Used:</strong> <code>android.permission.health.WRITE_MINDFULNESS</code> (write-only).</li>
+      <li><strong>What Is Written:</strong> Only when you explicitly enable Health Connect Sync in Settings and grant permission, Quiesce writes completed mindfulness session records (<code>MindfulnessSessionRecord</code>) to Android Health Connect on your device, including session start and end times, timezone offsets, mindfulness session type (meditation, breathing, or movement based on your practice tags), preset title, and any optional tags or notes you added.</li>
+      <li><strong>No Reading of Health Data:</strong> Quiesce never requests read access to Health Connect and never reads your other health or fitness records.</li>
+      <li><strong>Health Connect Limited Use Policy:</strong> The use of information received from Health Connect will adhere to the <a href="https://support.google.com/googleplay/android-developer/answer/9888170" rel="noopener noreferrer">Health Connect Permissions Policy</a>, including the <strong>Limited Use</strong> requirements. Quiesce does not read, store externally, sell, share, or use Health Connect data for advertising, analytics, or any purpose other than writing your completed meditation sessions at your request.</li>
+      <li><strong>Managing or Revoking Access:</strong> You can turn off Health Connect Sync at any time inside Quiesce's Settings, or revoke permission directly in Android's Health Connect system settings.</li>
+    </ul>
+
+    <h2>3. Backups &amp; Manual Exports</h2>
+    <ul>
+      <li><strong>Android Auto Backup:</strong> Quiesce supports standard Android Auto Backup for your local database and preferences. If you have Android device backup enabled in your phone's system settings, Android may automatically back up your app data to your private Google Drive account in accordance with Google's Privacy Policy. The developer has no access to your backups.</li>
+      <li><strong>Manual Export &amp; Import (JSON / CSV):</strong> You may export or import your practice history and settings using Android's standard system file picker (Storage Access Framework). Exported files are saved strictly to the location you choose and are never uploaded by Quiesce.</li>
+    </ul>
+
+    <h2>4. Android Permissions Explained</h2>
+    <p>Quiesce requests only the permissions required for its features:</p>
+    <ul>
+      <li><strong>Foreground Service &amp; Wake Lock</strong> (<code>FOREGROUND_SERVICE</code>, <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code>, <code>WAKE_LOCK</code>): Keeps the timer accurate and plays bells and ambient audio smoothly while your screen is dimmed or locked.</li>
+      <li><strong>Notifications</strong> (<code>POST_NOTIFICATIONS</code>, <code>POST_PROMOTED_NOTIFICATIONS</code>): Displays optional ongoing timer countdown notifications and optional daily practice reminders that you configure.</li>
+      <li><strong>Vibration</strong> (<code>VIBRATE</code>): Provides optional gentle haptic cues for bell strikes.</li>
+      <li><strong>Do Not Disturb Access</strong> (<code>ACCESS_NOTIFICATION_POLICY</code>): Optional, user-enabled feature that silences distractions during a session and automatically restores your previous Do Not Disturb state when the session ends.</li>
+      <li><strong>Run at Startup</strong> (<code>RECEIVE_BOOT_COMPLETED</code>): Reschedules your optional daily practice reminder after a device reboot or timezone change.</li>
+      <li><strong>Health Connect Mindfulness</strong> (<code>health.WRITE_MINDFULNESS</code>): Optional, write-only sync of completed meditation sessions to Android Health Connect.</li>
+    </ul>
+
+    <h2>5. Data Retention &amp; Deletion</h2>
+    <p>Because all data is stored locally on your device, you have full control over it at all times:</p>
+    <ul>
+      <li>Delete individual sessions or presets directly inside the app.</li>
+      <li>Clear all app data via <strong>Android Settings &rarr; Apps &rarr; Quiesce &rarr; Storage &rarr; Clear storage</strong>.</li>
+      <li>Uninstall Quiesce to remove all locally stored app data.</li>
+      <li>Any sessions previously synced to Android Health Connect can be managed or deleted directly inside Android's Health Connect app.</li>
+    </ul>
+
+    <h2>6. Children's Privacy</h2>
+    <p>Quiesce does not collect personal information from anyone, including children under the age of 13 (or the applicable age of digital consent in your jurisdiction).</p>
+
+    <h2>7. Changes to This Privacy Policy</h2>
+    <p>If future updates to Quiesce introduce changes that affect how data is handled, this Privacy Policy will be updated at this URL with a revised effective date before those changes take effect.</p>
+
+    <h2>8. Contact</h2>
+    <p>If you have any questions about this Privacy Policy or Quiesce — Contemplative Timer, please contact <a href="mailto:Stewart.James.A@gmail.com">Stewart.James.A@gmail.com</a>.</p>
+
+    <footer>
+      Quiesce — Contemplative Timer &middot; Offline-first &middot; Zero tracking
+    </footer>
+  </main>
+</body>
+</html>

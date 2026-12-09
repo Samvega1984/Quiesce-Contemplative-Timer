@@ -15,7 +15,7 @@ A minimalist, distraction-free OLED meditation timer and practice tracker for An
 
 ## Privacy
 
-Quiesce is completely offline-first. No user accounts, no analytics, and no remote tracking. Your sessions and presets live locally in Room and DataStore, with optional Android Auto Backup, optional Health Connect sync, and user-controlled JSON/CSV export.
+Quiesce is completely offline-first. No user accounts, no analytics, and no remote tracking. Your sessions and presets live locally in Room and DataStore, with optional Android Auto Backup, optional Health Connect sync, and user-controlled JSON/CSV export. See the full [Privacy Policy](PRIVACY_POLICY.md).
 
 ## Built With
 
