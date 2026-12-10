@@ -34,6 +34,7 @@ data class UserPreferences(
     val quoteTraditions: Set<QuoteTradition> = setOf(QuoteTradition.EARLY_BUDDHIST),
     val hasCompletedOnboarding: Boolean = false,
     val vibrationFallback: Boolean = true,
+    val silentMode: Boolean = false,
     val pureBlackBackground: Boolean = true,
     val highVisibilityMode: Boolean = false,
     val visualBellCue: Boolean = false,
@@ -81,6 +82,7 @@ class UserPreferencesRepository(private val context: Context) {
         val QUOTE_TRADITIONS_CSV = stringPreferencesKey("quote_traditions_csv")
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
         val VIBRATION_FALLBACK = booleanPreferencesKey("vibration_fallback")
+        val SILENT_MODE = booleanPreferencesKey("silent_mode")
         val PURE_BLACK_BACKGROUND = booleanPreferencesKey("pure_black_background")
         val HIGH_VISIBILITY_MODE = booleanPreferencesKey("high_visibility_mode")
         val VISUAL_BELL_CUE = booleanPreferencesKey("visual_bell_cue")
@@ -127,6 +129,7 @@ class UserPreferencesRepository(private val context: Context) {
             quoteTraditions = resolvedTraditions,
             hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
             vibrationFallback = prefs[Keys.VIBRATION_FALLBACK] ?: true,
+            silentMode = prefs[Keys.SILENT_MODE] ?: false,
             pureBlackBackground = prefs[Keys.PURE_BLACK_BACKGROUND] ?: true,
             highVisibilityMode = prefs[Keys.HIGH_VISIBILITY_MODE] ?: false,
             visualBellCue = prefs[Keys.VISUAL_BELL_CUE] ?: false,
@@ -269,6 +272,10 @@ class UserPreferencesRepository(private val context: Context) {
         context.stillnessDataStore.edit { it[Keys.VIBRATION_FALLBACK] = enabled }
     }
 
+    suspend fun setSilentMode(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.SILENT_MODE] = enabled }
+    }
+
     suspend fun setPureBlackBackground(pureBlack: Boolean) {
         context.stillnessDataStore.edit { it[Keys.PURE_BLACK_BACKGROUND] = pureBlack }
     }
@@ -350,6 +357,7 @@ class UserPreferencesRepository(private val context: Context) {
             restored.keepScreenAwake?.let { prefs[Keys.KEEP_SCREEN_AWAKE] = it }
             restored.aodTimerEnabled?.let { prefs[Keys.AOD_TIMER_ENABLED] = it }
             restored.vibrationFallback?.let { prefs[Keys.VIBRATION_FALLBACK] = it }
+            restored.silentMode?.let { prefs[Keys.SILENT_MODE] = it }
             restored.pureBlackBackground?.let { prefs[Keys.PURE_BLACK_BACKGROUND] = it }
             restored.highVisibilityMode?.let { prefs[Keys.HIGH_VISIBILITY_MODE] = it }
             restored.visualBellCue?.let { prefs[Keys.VISUAL_BELL_CUE] = it }

@@ -128,8 +128,8 @@ class HealthConnectManager(private val context: Context) {
                 title = session.presetName.ifBlank { "Meditation" },
                 notes = combinedNotes,
                 metadata = Metadata.activelyRecorded(
-                    clientRecordId = "stillness_${session.startTimestamp}_${session.durationSeconds}",
-                    clientRecordVersion = 1L,
+                    clientRecordId = "stillness_${session.startTimestamp}",
+                    clientRecordVersion = System.currentTimeMillis().coerceAtLeast(1L),
                     device = Device(type = Device.TYPE_PHONE),
                 ),
             )

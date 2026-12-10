@@ -122,6 +122,7 @@ fun HistoryScreen(
     var displayMonth by remember { mutableIntStateOf(today.month) }
     var selectedDay by remember { mutableStateOf(today) }
     var listFilter by remember { mutableStateOf(HistoryListFilter.DAY) }
+    var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTagFilter by remember { mutableStateOf<String?>(null) }
     var chartRangeDays by remember { mutableIntStateOf(7) }
@@ -239,6 +240,37 @@ fun HistoryScreen(
                         )
                     }
                 },
+                actions = {
+                    if (uiState.sessions.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                if (showSearch || hasActiveSearchOrTag) {
+                                    showSearch = false
+                                    searchQuery = ""
+                                    selectedTagFilter = null
+                                } else {
+                                    showSearch = true
+                                }
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("history_search_toggle_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (showSearch || hasActiveSearchOrTag) {
+                                    Icons.Rounded.Close
+                                } else {
+                                    Icons.Rounded.Search
+                                },
+                                contentDescription = if (showSearch || hasActiveSearchOrTag) {
+                                    "Close search"
+                                } else {
+                                    "Search sessions"
+                                },
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     titleContentColor = MaterialTheme.colorScheme.onBackground,
@@ -339,8 +371,8 @@ fun HistoryScreen(
                             )
                         }
 
-                        // Quiet, un-gamified practice milestones
-                        if (stats.unlockedMilestones.isNotEmpty()) {
+                        // Quiet, un-gamified practice milestones (hidden in compassionate streak-free mode)
+                        if (!hideStreak && stats.unlockedMilestones.isNotEmpty()) {
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -409,8 +441,8 @@ fun HistoryScreen(
                     )
                 }
 
-                // Lightweight journal search & tag filter
-                if (uiState.sessions.isNotEmpty()) {
+                // Lightweight journal search & tag filter (revealed on demand via top-bar search button)
+                if (uiState.sessions.isNotEmpty() && (showSearch || hasActiveSearchOrTag)) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
@@ -545,21 +577,9 @@ fun HistoryScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .semantics { heading() },
                         )
-                        TextButton(
-                            onClick = { showManualEntrySheet = true },
-                            modifier = Modifier.testTag("log_selected_day_button"),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Log session")
-                        }
                     }
                 }
 
@@ -591,7 +611,6 @@ fun HistoryScreen(
                             showDate = hasActiveSearchOrTag || listFilter != HistoryListFilter.DAY,
                             is24Hour = is24Hour,
                             onClick = { activeDetailSessionId = session.id },
-                            onDelete = { onDeleteSession(session.id) },
                         )
                     }
                 }
@@ -707,7 +726,6 @@ private fun SessionLogCard(
     showDate: Boolean,
     is24Hour: Boolean,
     onClick: () -> Unit,
-    onDelete: () -> Unit,
 ) {
     val timeText = remember(session.startTimestamp, showDate, is24Hour) {
         formatHistoryTimestamp(session.startTimestamp, includeDate = showDate, is24Hour = is24Hour)
@@ -805,17 +823,13 @@ private fun SessionLogCard(
                 }
             }
 
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Delete,
-                    contentDescription = stringResource(R.string.cd_delete_session),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }

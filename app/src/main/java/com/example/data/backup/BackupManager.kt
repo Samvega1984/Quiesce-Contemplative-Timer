@@ -27,6 +27,7 @@ data class RestoredPreferences(
     val keepScreenAwake: Boolean? = null,
     val aodTimerEnabled: Boolean? = null,
     val vibrationFallback: Boolean? = null,
+    val silentMode: Boolean? = null,
     val pureBlackBackground: Boolean? = null,
     val highVisibilityMode: Boolean? = null,
     val visualBellCue: Boolean? = null,
@@ -53,6 +54,7 @@ data class RestoredPreferences(
             keepScreenAwake != null ||
             aodTimerEnabled != null ||
             vibrationFallback != null ||
+            silentMode != null ||
             pureBlackBackground != null ||
             highVisibilityMode != null ||
             visualBellCue != null ||
@@ -172,6 +174,7 @@ class BackupManager(private val context: Context) {
                     put("keep_screen_awake", preferences.keepScreenAwake)
                     put("aod_timer_enabled", preferences.aodTimerEnabled)
                     put("vibration_fallback", preferences.vibrationFallback)
+                    put("silent_mode", preferences.silentMode)
                     put("pure_black_background", preferences.pureBlackBackground)
                     put("high_visibility_mode", preferences.highVisibilityMode)
                     put("visual_bell_cue", preferences.visualBellCue)
@@ -387,6 +390,7 @@ class BackupManager(private val context: Context) {
             keepScreenAwake = obj.optNullableBoolean("keep_screen_awake"),
             aodTimerEnabled = obj.optNullableBoolean("aod_timer_enabled"),
             vibrationFallback = obj.optNullableBoolean("vibration_fallback"),
+            silentMode = obj.optNullableBoolean("silent_mode"),
             pureBlackBackground = obj.optNullableBoolean("pure_black_background"),
             highVisibilityMode = obj.optNullableBoolean("high_visibility_mode"),
             visualBellCue = obj.optNullableBoolean("visual_bell_cue"),

@@ -1,0 +1,892 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi
+import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.MindfulnessSessionRecord
+import com.example.data.quotes.ContemplativeQuotes
+import com.example.data.quotes.QuoteTradition
+import com.example.health.HealthConnectAvailability
+import com.example.health.HealthConnectStatus
+import com.example.ui.StillnessUiState
+import com.example.ui.components.QuiesceBrandMark
+import com.example.ui.theme.CormorantFontFamily
+import com.example.ui.theme.LocalHighVisibilityMode
+import kotlinx.coroutines.delay
+
+@OptIn(ExperimentalLayoutApi::class)
+internal fun LazyListScope.appSettingsItems(
+    context: Context,
+    uiState: StillnessUiState,
+    is24HourFormat: Boolean,
+    canPostPromoted: Boolean,
+    onRequestAodNotifPermission: () -> Unit,
+    onRequestReminderNotifPermission: () -> Unit,
+    onOpenTimePicker: () -> Unit,
+    onLaunchExportJson: () -> Unit,
+    onLaunchExportCsv: () -> Unit,
+    onLaunchImportBackup: () -> Unit,
+    onSetAutoDnd: (Boolean) -> Unit,
+    onSetPauseOnInterruption: (Boolean) -> Unit,
+    onSetOvertimeEnabled: (Boolean) -> Unit,
+    onSetKeepScreenAwake: (Boolean) -> Unit,
+    onSetAodTimerEnabled: (Boolean) -> Unit,
+    onToggleQuoteTradition: (QuoteTradition) -> Unit,
+    onSetVibrationFallback: (Boolean) -> Unit,
+    onSetSilentMode: (Boolean) -> Unit,
+    onSetPureBlackBackground: (Boolean) -> Unit,
+    onSetHighVisibilityMode: (Boolean) -> Unit,
+    onSetVisualBellCue: (Boolean) -> Unit,
+    onSetHideStreak: (Boolean) -> Unit,
+    onSetBreathPacerEnabled: (Boolean) -> Unit,
+    onSetBreathCadence: (Int, Int) -> Unit,
+    onSetVolumeKeyControls: (Boolean) -> Unit,
+    onSetHealthConnectEnabled: (Boolean) -> Unit,
+    onRefreshHealthConnectStatus: () -> Unit,
+    onSyncAllToHealthConnect: () -> Unit,
+    onSetDailyGoalMinutes: (Int) -> Unit,
+    onSetReminderEnabled: (Boolean) -> Unit,
+    onSetReminderMessage: (String) -> Unit,
+    onSetReminderSkipIfGoalMet: (Boolean) -> Unit,
+    onReplayOnboarding: () -> Unit,
+    onNavigateBack: () -> Unit,
+) {
+    val prefs = uiState.preferences
+
+    // 1. Timer Behavior (Focus, interruptions, overtime, screen & AOD)
+    item {
+        SettingsSectionCard(title = "TIMER BEHAVIOR") {
+            SettingsSwitchRow(
+                title = "Auto Do Not Disturb",
+                subtitle = if (uiState.hasDndPermission) {
+                    "Silences notifications during sessions and restores your previous setting when finished."
+                } else {
+                    "Requires Android Do Not Disturb access."
+                },
+                checked = prefs.autoDndEnabled && uiState.hasDndPermission,
+                onCheckedChange = { wantEnabled ->
+                    if (wantEnabled && !uiState.hasDndPermission) {
+                        context.startActivity(
+                            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        )
+                    } else {
+                        onSetAutoDnd(wantEnabled)
+                    }
+                },
+                testTag = "toggle_auto_dnd",
+            )
+
+            if (!uiState.hasDndPermission) {
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("grant_dnd_button"),
+                ) {
+                    Icon(
+                        Icons.Rounded.DoNotDisturbOn,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Grant DND Access")
+                }
+            }
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Silent / Vibe-Only Mode",
+                subtitle = "Mutes bells and ambient soundscape and uses gentle haptic pulses instead — ideal for temples, offices, or meditating near someone sleeping.",
+                checked = prefs.silentMode,
+                onCheckedChange = onSetSilentMode,
+                testTag = "toggle_silent_mode",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Pause on Calls & Audio",
+                subtitle = "Automatically pauses your session if a call or audio breaks through. Works cleanly alongside Auto DND.",
+                checked = prefs.pauseOnInterruption,
+                onCheckedChange = onSetPauseOnInterruption,
+                testTag = "toggle_pause_on_interruption",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Overtime / Continue Past Bell",
+                subtitle = "Quietly counts upward after the ending bell on timed sessions so you can keep sitting.",
+                checked = prefs.overtimeEnabled,
+                onCheckedChange = onSetOvertimeEnabled,
+                testTag = "toggle_overtime",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Keep Screen Dimly Awake",
+                subtitle = "Keeps the screen softly lit during sessions, yielding to lower adaptive brightness in dark rooms.",
+                checked = prefs.keepScreenAwake,
+                onCheckedChange = onSetKeepScreenAwake,
+                testTag = "toggle_wake_lock",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Always-On Display Timer",
+                subtitle = "Shows a silent live countdown or elapsed clock on your Lock Screen and Always-On Display if the screen sleeps.",
+                checked = prefs.aodTimerEnabled,
+                onCheckedChange = { enabled ->
+                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            onRequestAodNotifPermission()
+                            return@SettingsSwitchRow
+                        }
+                    }
+                    onSetAodTimerEnabled(enabled)
+                },
+                testTag = "toggle_aod_timer",
+            )
+
+            if (prefs.aodTimerEnabled && Build.VERSION.SDK_INT >= 36 && !canPostPromoted) {
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        val promotedIntent = Intent("android.settings.MANAGE_APP_PROMOTED_NOTIFICATIONS").apply {
+                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        }
+                        val fallbackIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        }
+                        runCatching {
+                            if (promotedIntent.resolveActivity(context.packageManager) != null) {
+                                context.startActivity(promotedIntent)
+                            } else {
+                                context.startActivity(fallbackIntent)
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("enable_live_updates_button"),
+                ) {
+                    Icon(
+                        Icons.Outlined.Notifications,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Enable Live Updates on AOD")
+                }
+            }
+        }
+    }
+
+    // 2. Display & Accessibility
+    item {
+        SettingsSectionCard(title = "DISPLAY & ACCESSIBILITY") {
+            SettingsSwitchRow(
+                title = "High-Visibility Mode",
+                subtitle = "Thicker clock digits, higher contrast, cleaner quote font, and clear button labels — ideal for meditating without glasses.",
+                checked = prefs.highVisibilityMode,
+                onCheckedChange = onSetHighVisibilityMode,
+                testTag = "toggle_high_visibility",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Pure Black OLED Background",
+                subtitle = if (prefs.pureBlackBackground) "#000000 true black" else "#121212 deep charcoal (softer for astigmatism)",
+                checked = prefs.pureBlackBackground,
+                onCheckedChange = onSetPureBlackBackground,
+                testTag = "toggle_pure_black",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Visual Bell Pulse",
+                subtitle = "Soft warm glow around the timer when bells ring — helpful for silent practice or hearing accessibility.",
+                checked = prefs.visualBellCue,
+                onCheckedChange = onSetVisualBellCue,
+                testTag = "toggle_visual_bell_cue",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Vibration Fallback",
+                subtitle = "Gentle haptic pulse alongside or in place of bells.",
+                checked = prefs.vibrationFallback,
+                onCheckedChange = onSetVibrationFallback,
+                testTag = "toggle_vibration",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Breath-Pacing Halo",
+                subtitle = "Silent visual breathing ring during settle-in and active sessions.",
+                checked = prefs.breathPacerEnabled,
+                onCheckedChange = onSetBreathPacerEnabled,
+                testTag = "toggle_breath_pacer",
+            )
+
+            if (prefs.breathPacerEnabled) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val cadences = listOf(
+                    Triple(4, 6, "4s / 6s Calm"),
+                    Triple(4, 4, "4s / 4s Even"),
+                    Triple(5, 7, "5s / 7s Deep"),
+                    Triple(4, 8, "4s / 8s Unwind"),
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    cadences.forEach { (inhale, exhale, label) ->
+                        FilterChip(
+                            selected = prefs.breathInhaleSec == inhale && prefs.breathExhaleSec == exhale,
+                            onClick = { onSetBreathCadence(inhale, exhale) },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                            ),
+                            modifier = Modifier.testTag("breath_cadence_${inhale}_${exhale}"),
+                        )
+                    }
+                }
+            }
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Eyes-Closed & Walking Controls",
+                subtitle = "During active sessions, press Volume Up to strike a bell, or Volume Down / double-tap the dial to pause or resume.",
+                checked = prefs.volumeKeyControls,
+                onCheckedChange = onSetVolumeKeyControls,
+                testTag = "toggle_volume_key_controls",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Hide Streak Counters",
+                subtitle = "Compassionate tracking — replaces streak flames with calm weekly and monthly consistency.",
+                checked = prefs.hideStreak,
+                onCheckedChange = onSetHideStreak,
+                testTag = "toggle_hide_streak",
+            )
+        }
+    }
+
+    // 3. Quotes, Daily Goal & Reminder
+    item {
+        val highVis = LocalHighVisibilityMode.current
+        val fontScale = LocalDensity.current.fontScale
+        val cleanSansQuote = highVis || fontScale >= 1.3f
+        val selectedTraditions = prefs.quoteTraditions
+        var sampleOffset by remember(selectedTraditions) { mutableIntStateOf(0) }
+        val blendedQuotes = remember(selectedTraditions) {
+            ContemplativeQuotes.quotesFor(selectedTraditions)
+        }
+        val sampleQuote = remember(selectedTraditions, sampleOffset) {
+            ContemplativeQuotes.sampleQuote(selectedTraditions, offset = sampleOffset)
+        }
+        val allSelected = selectedTraditions.size == QuoteTradition.selectableTraditions.size
+        val noneSelected = selectedTraditions.isEmpty()
+
+        var reminderTextDraft by remember(prefs.reminderMessage) {
+            mutableStateOf(prefs.reminderMessage)
+        }
+        LaunchedEffect(reminderTextDraft) {
+            if (reminderTextDraft != prefs.reminderMessage) {
+                delay(400L)
+                onSetReminderMessage(reminderTextDraft)
+            }
+        }
+
+        SettingsSectionCard(title = "QUOTES & DAILY RHYTHM") {
+            Text(
+                text = ContemplativeQuotes.selectionTitle(selectedTraditions),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "${ContemplativeQuotes.selectionSubtitle(selectedTraditions)}. Select one or more to blend on your timer and widgets.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                QuoteTradition.selectableTraditions.forEach { tradition ->
+                    val isSelected = tradition in selectedTraditions
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onToggleQuoteTradition(tradition) },
+                        label = { Text(tradition.shortName) },
+                        leadingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("quote_tradition_${tradition.id}"),
+                    )
+                }
+
+                FilterChip(
+                    selected = allSelected,
+                    onClick = { onToggleQuoteTradition(QuoteTradition.ALL) },
+                    label = { Text(QuoteTradition.ALL.shortName) },
+                    leadingIcon = if (allSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
+                    ),
+                    modifier = Modifier.testTag("quote_tradition_${QuoteTradition.ALL.id}"),
+                )
+
+                FilterChip(
+                    selected = noneSelected,
+                    onClick = { onToggleQuoteTradition(QuoteTradition.NONE) },
+                    label = { Text(QuoteTradition.NONE.shortName) },
+                    leadingIcon = if (noneSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
+                    ),
+                    modifier = Modifier.testTag("quote_tradition_${QuoteTradition.NONE.id}"),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    if (sampleQuote != null) {
+                        Column(modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                            Text(
+                                text = "“${sampleQuote.text}”",
+                                style = if (cleanSansQuote) {
+                                    MaterialTheme.typography.bodyMedium.copy(
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                } else {
+                                    MaterialTheme.typography.bodyLarge.copy(
+                                        fontFamily = CormorantFontFamily,
+                                        fontStyle = FontStyle.Italic,
+                                        fontSize = 17.sp,
+                                        lineHeight = 22.sp,
+                                    )
+                                },
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "— ${sampleQuote.source}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        if (blendedQuotes.size > 1) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            TextButton(
+                                onClick = { sampleOffset += 1 },
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("settings_next_sample_quote_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Next sample", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Quotes are turned off. Your timer screen and widgets will remain completely quote-free.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            SectionDivider()
+
+            Text(
+                text = "Daily Practice Goal",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "Tracks today's practice across your timer, widgets, and daily reminders.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            val goalOptions = listOf(1, 5, 10, 15, 20, 30, 45, 60)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                goalOptions.forEach { mins ->
+                    FilterChip(
+                        selected = prefs.dailyGoalMinutes == mins,
+                        onClick = { onSetDailyGoalMinutes(mins) },
+                        label = { Text(if (mins == 1) "Any session" else "${mins}m") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("daily_goal_chip_${mins}m"),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Tip: Home screen widgets and a Quick Settings tile can be added anytime from Android's widget and tile pickers.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Daily Practice Reminder",
+                subtitle = if (prefs.reminderSkipIfGoalMet) {
+                    "Single daily notification, skipped automatically once today's practice goal is met."
+                } else {
+                    "Single daily notification at your chosen time every day."
+                },
+                checked = prefs.reminderEnabled,
+                onCheckedChange = { enabled ->
+                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            onRequestReminderNotifPermission()
+                            return@SettingsSwitchRow
+                        }
+                    }
+                    onSetReminderEnabled(enabled)
+                },
+                testTag = "toggle_daily_reminder",
+            )
+
+            if (prefs.reminderEnabled) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenTimePicker() }
+                        .testTag("reminder_time_row"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = "Reminder Time",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        Text(
+                            text = formatReminderTime(prefs.reminderHour, prefs.reminderMinute, is24HourFormat),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                SettingsSwitchRow(
+                    title = "Skip once daily goal is met",
+                    subtitle = if (prefs.reminderSkipIfGoalMet) {
+                        "Quiet when you've already reached today's goal (${if (prefs.dailyGoalMinutes <= 1) "any session" else "${prefs.dailyGoalMinutes}m"})."
+                    } else {
+                        "Reminds daily even after today's goal is completed."
+                    },
+                    checked = prefs.reminderSkipIfGoalMet,
+                    onCheckedChange = onSetReminderSkipIfGoalMet,
+                    testTag = "toggle_reminder_skip_goal",
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = reminderTextDraft,
+                    onValueChange = { reminderTextDraft = it },
+                    label = { Text("Reminder text") },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Notifications,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reminder_message_input"),
+                )
+            }
+        }
+    }
+
+    // 4. Health Connect & Backup
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        item {
+            HealthConnectSettingsCard(
+                enabled = prefs.healthConnectEnabled,
+                status = uiState.healthConnectStatus,
+                sessionCount = uiState.sessions.size,
+                onSetEnabled = onSetHealthConnectEnabled,
+                onRefreshStatus = onRefreshHealthConnectStatus,
+                onSyncPastSessions = onSyncAllToHealthConnect,
+            )
+        }
+    }
+
+    item {
+        SettingsSectionCard(title = "DATA & BACKUP") {
+            Text(
+                text = "Automatic Android Backup is enabled for your session history, reflection notes, profiles, and settings when Google Backup is active on your device. You can also export or restore a portable JSON/CSV file anytime.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onLaunchExportJson,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("export_json_button"),
+                ) {
+                    Icon(
+                        Icons.Outlined.Upload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Export JSON")
+                }
+                OutlinedButton(
+                    onClick = onLaunchExportCsv,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("export_csv_button"),
+                ) {
+                    Icon(
+                        Icons.Outlined.Upload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Export CSV")
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onLaunchImportBackup,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("import_backup_button"),
+            ) {
+                Icon(
+                    Icons.Outlined.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Import JSON or CSV Backup")
+            }
+        }
+    }
+
+    // Revisit Initial Setup (keeps full onboarding wizard replayable)
+    item {
+        OutlinedButton(
+            onClick = {
+                onReplayOnboarding()
+                onNavigateBack()
+            },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("replay_onboarding_button"),
+        ) {
+            Text("Run Welcome Setup Again")
+        }
+    }
+
+    // Quiet brand colophon
+    item {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, bottom = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            QuiesceBrandMark(
+                size = 30.dp,
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Quiesce",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = CormorantFontFamily,
+                    fontSize = 20.sp,
+                ),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "CONTEMPLATIVE TIMER · OFFLINE & PRIVATE",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMindfulnessSessionApi::class)
+@RequiresApi(Build.VERSION_CODES.O)
+@Composable
+private fun HealthConnectSettingsCard(
+    enabled: Boolean,
+    status: HealthConnectStatus,
+    sessionCount: Int,
+    onSetEnabled: (Boolean) -> Unit,
+    onRefreshStatus: () -> Unit,
+    onSyncPastSessions: () -> Unit,
+) {
+    val permissions = remember {
+        setOf(HealthPermission.getWritePermission(MindfulnessSessionRecord::class))
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = PermissionController.createRequestPermissionResultContract(),
+    ) { granted ->
+        onRefreshStatus()
+        if (granted.containsAll(permissions)) {
+            onSetEnabled(true)
+        }
+    }
+
+    SettingsSectionCard(title = "HEALTH CONNECT") {
+        when {
+            status.availability == HealthConnectAvailability.UNAVAILABLE -> {
+                Text(
+                    text = "Health Connect is not installed or supported on this device. Your sessions remain safely stored locally in Quiesce.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            status.availability == HealthConnectAvailability.UPDATE_REQUIRED -> {
+                Text(
+                    text = "Update Health Connect on your device to optionally log meditation sessions to your on-device wellness journal.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            !status.supportsMindfulness -> {
+                Text(
+                    text = "Your device's Health Connect version does not yet support Mindfulness records. Update Google Play system updates or Health Connect to enable syncing.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            else -> {
+                val subtitle = when {
+                    enabled && status.hasWritePermission ->
+                        "Connected · Completed sessions are saved as on-device Mindfulness sessions."
+                    enabled && !status.hasWritePermission ->
+                        "Permission required in Health Connect to write Mindfulness sessions."
+                    else ->
+                        "Optionally write completed meditation sessions to Android Health Connect (write-only, fully on-device)."
+                }
+
+                SettingsSwitchRow(
+                    title = "Sync to Health Connect",
+                    subtitle = subtitle,
+                    checked = enabled && status.hasWritePermission,
+                    onCheckedChange = { wantEnabled ->
+                        if (!wantEnabled) {
+                            onSetEnabled(false)
+                        } else if (status.hasWritePermission) {
+                            onSetEnabled(true)
+                        } else {
+                            permissionLauncher.launch(permissions)
+                        }
+                    },
+                    testTag = "toggle_health_connect",
+                )
+
+                if (enabled && !status.hasWritePermission) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { permissionLauncher.launch(permissions) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("grant_health_connect_button"),
+                    ) {
+                        Text("Grant Mindfulness Permission")
+                    }
+                } else if (enabled && status.hasWritePermission && sessionCount > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onSyncPastSessions,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("sync_health_connect_button"),
+                    ) {
+                        Text("Sync Past Sessions ($sessionCount)")
+                    }
+                }
+            }
+        }
+    }
+}

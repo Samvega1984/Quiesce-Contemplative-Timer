@@ -113,10 +113,7 @@ class MainActivity : ComponentActivity() {
 
             // Keep screen dimly awake during active sessions while always yielding
             // to a lower system or Adaptive Brightness setting in dark rooms.
-            val effectiveKeepScreenAwake = uiState.activePreset.effectiveKeepScreenAwake(
-                uiState.preferences.keepScreenAwake
-            )
-            val keepAwake = effectiveKeepScreenAwake && (
+            val keepAwake = uiState.preferences.keepScreenAwake && (
                 uiState.timer.phase == TimerPhase.RUNNING ||
                     uiState.timer.phase == TimerPhase.WARMUP ||
                     uiState.timer.phase == TimerPhase.OVERTIME
@@ -316,10 +313,16 @@ private fun StillnessAppNav(
     }
     val context = LocalContext.current
     var askedAodNotifPermission by remember { mutableStateOf(false) }
+    var pendingStartAfterNotifPrompt by remember { mutableStateOf(false) }
 
     val aodNotifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-    ) { _ -> }
+    ) { _ ->
+        if (pendingStartAfterNotifPrompt) {
+            pendingStartAfterNotifPrompt = false
+            viewModel.startTimer()
+        }
+    }
 
     NavHost(
         navController = navController,
@@ -328,8 +331,12 @@ private fun StillnessAppNav(
         composable(ROUTE_TIMER) {
             TimerScreen(
                 uiState = uiState,
-                onNavigateHistory = { navController.navigate(ROUTE_HISTORY) },
-                onNavigateSettings = { navController.navigate(ROUTE_SETTINGS) },
+                onNavigateHistory = {
+                    navController.navigate(ROUTE_HISTORY) { launchSingleTop = true }
+                },
+                onNavigateSettings = {
+                    navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
+                },
                 onSelectPreset = viewModel::selectPreset,
                 onUpdateDuration = viewModel::updateActiveDuration,
                 onStartTimer = {
@@ -343,7 +350,9 @@ private fun StillnessAppNav(
                         ) == PackageManager.PERMISSION_GRANTED
                         if (!granted) {
                             askedAodNotifPermission = true
+                            pendingStartAfterNotifPrompt = true
                             aodNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            return@TimerScreen
                         }
                     }
                     viewModel.startTimer()
@@ -354,9 +363,12 @@ private fun StillnessAppNav(
                 onFinishOvertime = viewModel::finishOvertime,
                 onStrikeBell = viewModel::strikeManualBell,
                 onDismissCompletion = viewModel::dismissCompletion,
-                onToggleQuickDnd = viewModel::toggleActivePresetDnd,
-                onToggleQuickOvertime = viewModel::toggleActivePresetOvertime,
-                onToggleQuickKeepAwake = viewModel::toggleActivePresetKeepAwake,
+                onSetAutoDnd = viewModel::setAutoDnd,
+                onSetKeepScreenAwake = viewModel::setKeepScreenAwake,
+                onSetHighVisibilityMode = viewModel::setHighVisibilityMode,
+                onSetSilentMode = viewModel::setSilentMode,
+                onSetOvertimeEnabled = viewModel::setOvertimeEnabled,
+                onSetBreathPacerEnabled = viewModel::setBreathPacerEnabled,
                 onRefreshDndPermission = viewModel::refreshDndPermission,
                 onNextQuote = viewModel::nextQuote,
             )
@@ -371,7 +383,6 @@ private fun StillnessAppNav(
                 onRenamePreset = viewModel::renamePreset,
                 onCreatePreset = viewModel::createPreset,
                 onDeletePreset = viewModel::deletePreset,
-                onResetPresetBehaviorOverrides = viewModel::resetPresetBehaviorOverrides,
                 onPreviewBell = viewModel::previewBell,
                 onPreviewBellStrikes = viewModel::previewBellStrikes,
                 onStopBellPreview = viewModel::stopBellPreview,
@@ -387,6 +398,7 @@ private fun StillnessAppNav(
                 onSetAodTimerEnabled = viewModel::setAodTimerEnabled,
                 onToggleQuoteTradition = viewModel::toggleQuoteTradition,
                 onSetVibrationFallback = viewModel::setVibrationFallback,
+                onSetSilentMode = viewModel::setSilentMode,
                 onSetPureBlackBackground = viewModel::setPureBlackBackground,
                 onSetHighVisibilityMode = viewModel::setHighVisibilityMode,
                 onSetVisualBellCue = viewModel::setVisualBellCue,

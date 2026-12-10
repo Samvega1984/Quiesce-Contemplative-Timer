@@ -67,25 +67,51 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     private val statusMessage = MutableStateFlow<String?>(null)
     private val lastDeletedSession = MutableStateFlow<MeditationSession?>(null)
 
-    private val coreDataFlow = combine(
+    private data class DerivedCoreData(
+        val presets: List<MeditationPreset>,
+        val activePreset: MeditationPreset,
+        val sessions: List<MeditationSession>,
+        val preferences: UserPreferences,
+        val stats: MeditationStats,
+        val today: CalendarDay,
+        val dailyGoalMet: Boolean,
+    )
+
+    private val derivedCoreFlow = combine(
         repository.allPresets,
         repository.allSessions,
         prefsRepo.preferencesFlow,
-    ) { presets, sessions, prefs ->
-        Triple(presets, sessions, prefs)
+        currentDayState,
+    ) { presets, sessions, prefs, today ->
+        val activePreset = presets.firstOrNull { it.id == prefs.activePresetId }
+            ?: presets.firstOrNull()
+            ?: MeditationPreset(id = 1L, name = "Morning Practice", durationSec = 20 * 60)
+        val stats = StreakCalculator.compute(sessions, today = today)
+        val widgetSnap = StillnessWidgetUpdater.computeSnapshot(
+            sessions = sessions,
+            dailyGoalMinutes = prefs.dailyGoalMinutes,
+            today = today,
+        )
+        DerivedCoreData(
+            presets = presets,
+            activePreset = activePreset,
+            sessions = sessions,
+            preferences = prefs,
+            stats = stats,
+            today = today,
+            dailyGoalMet = widgetSnap.dailyGoalMet,
+        )
     }
 
     private val statusFlow = combine(
         dndPermissionState,
         healthConnectStatusState,
-        currentDayState,
         statusMessage,
         lastDeletedSession,
-    ) { hasDnd, hcStatus, today, message, deleted ->
+    ) { hasDnd, hcStatus, message, deleted ->
         StatusTuple(
             hasDnd = hasDnd,
             healthConnectStatus = hcStatus,
-            today = today,
             message = message,
             canUndo = deleted != null,
         )
@@ -94,56 +120,24 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     private data class StatusTuple(
         val hasDnd: Boolean,
         val healthConnectStatus: HealthConnectStatus,
-        val today: CalendarDay,
         val message: String?,
         val canUndo: Boolean,
     )
 
     val uiState: StateFlow<StillnessUiState> = combine(
-        coreDataFlow,
+        derivedCoreFlow,
         TimerStateHolder.state,
         statusFlow,
-    ) { (presets, sessions, prefs), timer, status ->
-        val activePreset = presets.firstOrNull { it.id == prefs.activePresetId }
-            ?: presets.firstOrNull()
-            ?: MeditationPreset(id = 1L, name = "Morning Practice", durationSec = 20 * 60)
-
-        if (presets.isNotEmpty() && timer.phase == TimerPhase.IDLE) {
-            val effectiveDuration = activePreset.effectiveDurationSec
-            val expectedMilestones = TimerStateHolder.computeIntervalMilestones(
-                durationSec = effectiveDuration,
-                mode = activePreset.intervalModeEnum,
-                intervalSec = activePreset.intervalSec,
-                stages = activePreset.stages,
-                random = Random(activePreset.id * 31L + effectiveDuration),
-            )
-            if (timer.presetId != activePreset.id ||
-                timer.totalDurationSec != effectiveDuration ||
-                timer.warmupTotalSec != activePreset.warmupSec ||
-                timer.presetName != activePreset.name ||
-                timer.stages != activePreset.stages ||
-                timer.intervalMilestonesSec != expectedMilestones
-            ) {
-                TimerStateHolder.syncIdlePreset(activePreset)
-            }
-        }
-
-        val stats = StreakCalculator.compute(sessions, today = status.today)
-        val widgetSnap = StillnessWidgetUpdater.computeSnapshot(
-            sessions = sessions,
-            dailyGoalMinutes = prefs.dailyGoalMinutes,
-            today = status.today,
-        )
-
+    ) { core, timer, status ->
         StillnessUiState(
-            presets = presets,
-            activePreset = activePreset,
-            sessions = sessions,
-            stats = stats,
-            preferences = prefs,
+            presets = core.presets,
+            activePreset = core.activePreset,
+            sessions = core.sessions,
+            stats = core.stats,
+            preferences = core.preferences,
             timer = timer,
-            today = status.today,
-            dailyGoalMet = widgetSnap.dailyGoalMet,
+            today = core.today,
+            dailyGoalMet = core.dailyGoalMet,
             hasDndPermission = status.hasDnd,
             healthConnectStatus = status.healthConnectStatus,
             isPreferencesLoaded = true,
@@ -160,6 +154,31 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.ensureDefaultPresets()
             refreshHealthConnectStatusInternal()
+        }
+        viewModelScope.launch {
+            derivedCoreFlow.collect { core ->
+                if (core.presets.isNotEmpty() && TimerStateHolder.state.value.phase == TimerPhase.IDLE) {
+                    val activePreset = core.activePreset
+                    val timer = TimerStateHolder.state.value
+                    val effectiveDuration = activePreset.effectiveDurationSec
+                    val expectedMilestones = TimerStateHolder.computeIntervalMilestones(
+                        durationSec = effectiveDuration,
+                        mode = activePreset.intervalModeEnum,
+                        intervalSec = activePreset.intervalSec,
+                        stages = activePreset.stages,
+                        random = Random(activePreset.id * 31L + effectiveDuration),
+                    )
+                    if (timer.presetId != activePreset.id ||
+                        timer.totalDurationSec != effectiveDuration ||
+                        timer.warmupTotalSec != activePreset.warmupSec ||
+                        timer.presetName != activePreset.name ||
+                        timer.stages != activePreset.stages ||
+                        timer.intervalMilestonesSec != expectedMilestones
+                    ) {
+                        TimerStateHolder.syncIdlePreset(activePreset)
+                    }
+                }
+            }
         }
     }
 
@@ -323,37 +342,6 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             }
             statusMessage.value = "Preset removed"
         }
-    }
-
-    fun toggleActivePresetDnd() {
-        val state = uiState.value
-        val current = state.activePreset
-        val next = !current.effectiveAutoDnd(state.preferences.autoDndEnabled)
-        updatePreset(current.copy(autoDnd = next))
-    }
-
-    fun toggleActivePresetOvertime() {
-        val state = uiState.value
-        val current = state.activePreset
-        val next = !current.effectiveOvertime(state.preferences.overtimeEnabled)
-        updatePreset(current.copy(overtimeEnabled = next))
-    }
-
-    fun toggleActivePresetKeepAwake() {
-        val state = uiState.value
-        val current = state.activePreset
-        val next = !current.effectiveKeepScreenAwake(state.preferences.keepScreenAwake)
-        updatePreset(current.copy(keepScreenAwake = next))
-    }
-
-    fun resetPresetBehaviorOverrides(preset: MeditationPreset) {
-        updatePreset(
-            preset.copy(
-                autoDnd = null,
-                overtimeEnabled = null,
-                keepScreenAwake = null,
-            )
-        )
     }
 
     // --- Audio Preview & Preferences ---
@@ -550,6 +538,12 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setSilentMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setSilentMode(enabled)
+        }
+    }
+
     fun setPureBlackBackground(pureBlack: Boolean) {
         viewModelScope.launch {
             prefsRepo.setPureBlackBackground(pureBlack)
@@ -616,7 +610,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     fun setDailyGoalMinutes(minutes: Int) {
         viewModelScope.launch {
             prefsRepo.setDailyGoalMinutes(minutes)
-            StillnessWidgetUpdater.updateAllBlocking(app)
+            StillnessWidgetUpdater.updateAllAsync(app)
         }
     }
 
@@ -703,14 +697,16 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         val safeSec = durationMinutes.coerceIn(1, 360) * 60
         val cleanLabel = presetName.trim().ifBlank { session.presetName }
         viewModelScope.launch {
-            repository.updateSession(
-                session.copy(
-                    durationSeconds = safeSec,
-                    presetName = cleanLabel,
-                    notes = notes.trim(),
-                    tags = PracticeTags.encode(tags),
-                )
+            val updated = session.copy(
+                durationSeconds = safeSec,
+                presetName = cleanLabel,
+                notes = notes.trim(),
+                tags = PracticeTags.encode(tags),
             )
+            repository.updateSession(updated)
+            if (prefsRepo.getPreferencesOnce().healthConnectEnabled) {
+                healthConnectManager.writeSessionIfPermitted(updated)
+            }
             StillnessWidgetUpdater.updateAllAsync(app)
             statusMessage.value = "Session updated"
         }
