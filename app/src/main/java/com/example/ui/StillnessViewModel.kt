@@ -204,6 +204,15 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun ensureReminderScheduledIfEnabled() {
+        viewModelScope.launch {
+            val prefs = prefsRepo.getPreferencesOnce()
+            if (prefs.reminderEnabled) {
+                reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
+            }
+        }
+    }
+
     fun clearStatusMessage() {
         statusMessage.value = null
     }
@@ -671,8 +680,15 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         viewModelScope.launch {
+            val existingTimestamps = repository.getAllSessionsOnce()
+                .map { it.startTimestamp }
+                .toHashSet()
+            var candidateTs = cal.timeInMillis
+            while (!existingTimestamps.add(candidateTs)) {
+                candidateTs += 1000L
+            }
             val session = MeditationSession(
-                startTimestamp = cal.timeInMillis,
+                startTimestamp = candidateTs,
                 durationSeconds = safeMinutes * 60,
                 presetName = presetName.trim().ifBlank { "Offline Practice" },
                 notes = notes.trim(),
@@ -717,6 +733,9 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         lastDeletedSession.value = deleted
         viewModelScope.launch {
             repository.deleteSession(sessionId)
+            if (deleted != null && prefsRepo.getPreferencesOnce().healthConnectEnabled) {
+                healthConnectManager.deleteSessionIfPermitted(deleted)
+            }
             StillnessWidgetUpdater.updateAllAsync(app)
             statusMessage.value = "Session deleted"
         }
@@ -726,7 +745,10 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         val toRestore = lastDeletedSession.value ?: return
         lastDeletedSession.value = null
         viewModelScope.launch {
-            repository.logSession(toRestore.copy(id = 0L))
+            val restoredId = repository.logSession(toRestore.copy(id = 0L))
+            if (prefsRepo.getPreferencesOnce().healthConnectEnabled) {
+                healthConnectManager.writeSessionIfPermitted(toRestore.copy(id = restoredId))
+            }
             StillnessWidgetUpdater.updateAllAsync(app)
             statusMessage.value = "Session restored"
         }

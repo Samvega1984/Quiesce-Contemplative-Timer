@@ -17,11 +17,16 @@ import com.example.data.preferences.UserPreferences
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.PaliQuotes
 import com.example.data.quotes.QuoteTradition
+import android.app.NotificationManager
+import com.example.data.backup.BackupManager
 import com.example.data.stats.CalendarDay
 import com.example.data.stats.StreakCalculator
+import com.example.reminder.ReminderScheduler
+import com.example.service.DndManager
 import com.example.service.TimerStateHolder
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.Calendar
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -471,6 +476,90 @@ class ExampleUnitTest {
       midShare = midEnergy / totalBand,
       highShare = highEnergy / totalBand,
     )
+  }
+
+  @Test
+  fun csvRecords_preserveMultiLineQuotedReflectionsAndTags() {
+    val note = "First paragraph, with \"quotes\" and commas.\nSecond paragraph after enter.\r\nThird line."
+    val row = listOf(
+      "2026-12-09T08:00:00Z",
+      "1765296000000",
+      "1200",
+      "20.0",
+      BackupManager.escapeCsv("Morning Practice"),
+      BackupManager.escapeCsv(note),
+      BackupManager.escapeCsv("Breath,Stillness"),
+    ).joinToString(",")
+    val csv = "date_iso,start_timestamp,duration_seconds,duration_minutes,preset_name,notes,tags\n$row\n"
+
+    val parsed = BackupManager.parseCsvRecords(csv)
+    assertEquals(2, parsed.size)
+    assertEquals(7, parsed[1].size)
+    assertEquals("1765296000000", parsed[1][1])
+    assertEquals(note, parsed[1][5])
+    assertEquals("Breath,Stillness", parsed[1][6])
+  }
+
+  @Test
+  fun reminderScheduling_handlesLateMidnightCrossingAndEarlyDelivery() {
+    // 1. Late Doze delivery across midnight: 23:55 reminder delivered at 00:05 on Dec 10
+    // Must schedule for 23:55 TONIGHT (Dec 10), not Dec 11.
+    val afterMidnight = Calendar.getInstance().apply {
+      set(2026, Calendar.DECEMBER, 10, 0, 5, 0)
+      set(Calendar.MILLISECOND, 0)
+    }
+    val nextAfterMidnight = Calendar.getInstance().apply {
+      timeInMillis = ReminderScheduler.computeNextTriggerMillis(
+        now = afterMidnight,
+        hour = 23,
+        minute = 55,
+        minLeadMillis = ReminderScheduler.POST_FIRE_LEAD_MS,
+      )
+    }
+    assertEquals(10, nextAfterMidnight.get(Calendar.DAY_OF_MONTH))
+    assertEquals(23, nextAfterMidnight.get(Calendar.HOUR_OF_DAY))
+    assertEquals(55, nextAfterMidnight.get(Calendar.MINUTE))
+
+    // 2. Slightly early delivery: 08:00 reminder delivered at 07:55 on Dec 10
+    // Must advance to tomorrow (Dec 11) 08:00 so it doesn't double-fire 5 minutes later.
+    val slightlyEarly = Calendar.getInstance().apply {
+      set(2026, Calendar.DECEMBER, 10, 7, 55, 0)
+      set(Calendar.MILLISECOND, 0)
+    }
+    val nextAfterEarly = Calendar.getInstance().apply {
+      timeInMillis = ReminderScheduler.computeNextTriggerMillis(
+        now = slightlyEarly,
+        hour = 8,
+        minute = 0,
+        minLeadMillis = ReminderScheduler.POST_FIRE_LEAD_MS,
+      )
+    }
+    assertEquals(11, nextAfterEarly.get(Calendar.DAY_OF_MONTH))
+    assertEquals(8, nextAfterEarly.get(Calendar.HOUR_OF_DAY))
+
+    // 3. Interactive scheduling: user sets 08:00 reminder at 07:58 -> fires TODAY (Dec 10) at 08:00.
+    val interactiveNow = Calendar.getInstance().apply {
+      set(2026, Calendar.DECEMBER, 10, 7, 58, 0)
+      set(Calendar.MILLISECOND, 0)
+    }
+    val nextInteractive = Calendar.getInstance().apply {
+      timeInMillis = ReminderScheduler.computeNextTriggerMillis(
+        now = interactiveNow,
+        hour = 8,
+        minute = 0,
+        minLeadMillis = ReminderScheduler.INTERACTIVE_LEAD_MS,
+      )
+    }
+    assertEquals(10, nextInteractive.get(Calendar.DAY_OF_MONTH))
+    assertEquals(8, nextInteractive.get(Calendar.HOUR_OF_DAY))
+  }
+
+  @Test
+  fun dndAlreadySilenced_preservesAlarmsOnlyAndTotalSilence() {
+    assertTrue(DndManager.isAlreadySilenced(NotificationManager.INTERRUPTION_FILTER_PRIORITY))
+    assertTrue(DndManager.isAlreadySilenced(NotificationManager.INTERRUPTION_FILTER_NONE))
+    assertTrue(DndManager.isAlreadySilenced(NotificationManager.INTERRUPTION_FILTER_ALARMS))
+    assertFalse(DndManager.isAlreadySilenced(NotificationManager.INTERRUPTION_FILTER_ALL))
   }
 }
 

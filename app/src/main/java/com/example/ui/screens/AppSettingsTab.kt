@@ -160,7 +160,7 @@ internal fun LazyListScope.appSettingsItems(
 
             SettingsSwitchRow(
                 title = "Silent / Vibe-Only Mode",
-                subtitle = "Mutes bells and ambient soundscape and uses gentle haptic pulses instead — ideal for temples, offices, or meditating near someone sleeping.",
+                subtitle = "Mutes bells and ambient soundscape and uses gentle haptic pulses instead — helpful in quiet or shared spaces.",
                 checked = prefs.silentMode,
                 onCheckedChange = onSetSilentMode,
                 testTag = "toggle_silent_mode",
@@ -180,7 +180,7 @@ internal fun LazyListScope.appSettingsItems(
 
             SettingsSwitchRow(
                 title = "Overtime / Continue Past Bell",
-                subtitle = "Quietly counts upward after the ending bell on timed sessions so you can keep sitting.",
+                subtitle = "Quietly counts upward after the ending bell on timed sessions so you can continue practicing.",
                 checked = prefs.overtimeEnabled,
                 onCheckedChange = onSetOvertimeEnabled,
                 testTag = "toggle_overtime",

@@ -95,6 +95,24 @@ class HealthConnectManager(private val context: Context) {
         return runCatching { writeSessionsApi26(valid) }.getOrDefault(0)
     }
 
+    suspend fun deleteSessionIfPermitted(session: MeditationSession): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return runCatching { deleteSessionApi26(session) }.getOrDefault(false)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private suspend fun deleteSessionApi26(session: MeditationSession): Boolean {
+        val status = getStatusApi26()
+        if (!status.canWrite) return false
+        val client = HealthConnectClient.getOrCreate(context)
+        client.deleteRecords(
+            recordType = MindfulnessSessionRecord::class,
+            recordIdsList = emptyList(),
+            clientRecordIdsList = listOf(clientRecordIdFor(session)),
+        )
+        return true
+    }
+
     @RequiresApi(Build.VERSION_CODES.O)
     private suspend fun writeSessionsApi26(sessions: List<MeditationSession>): Int {
         val status = getStatusApi26()
@@ -128,15 +146,19 @@ class HealthConnectManager(private val context: Context) {
                 title = session.presetName.ifBlank { "Meditation" },
                 notes = combinedNotes,
                 metadata = Metadata.activelyRecorded(
-                    clientRecordId = "stillness_${session.startTimestamp}",
+                    clientRecordId = clientRecordIdFor(session),
                     clientRecordVersion = System.currentTimeMillis().coerceAtLeast(1L),
                     device = Device(type = Device.TYPE_PHONE),
                 ),
             )
         }
         if (records.isEmpty()) return 0
-        client.insertRecords(records)
-        return records.size
+        var syncedCount = 0
+        for (batch in records.chunked(INSERT_BATCH_SIZE)) {
+            client.insertRecords(batch)
+            syncedCount += batch.size
+        }
+        return syncedCount
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
@@ -154,5 +176,9 @@ class HealthConnectManager(private val context: Context) {
 
     companion object {
         const val PROVIDER_PACKAGE = "com.google.android.apps.healthdata"
+        private const val INSERT_BATCH_SIZE = 100
+
+        fun clientRecordIdFor(session: MeditationSession): String =
+            "stillness_${session.startTimestamp}"
     }
 }

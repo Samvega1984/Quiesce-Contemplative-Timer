@@ -162,14 +162,14 @@ internal fun QuickSitOptionsSheet(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "Quick Sit Options",
+            text = "Quick Options",
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.semantics { heading() },
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Adapt to your environment — home, work, temple, or lights off.",
+            text = "Quickly adjust settings for your current environment.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -256,7 +256,7 @@ internal fun QuickSitOptionsSheet(
                 icon = Icons.Rounded.MoreTime,
                 title = "Overtime",
                 status = when {
-                    isFreeSit -> "Timed sits"
+                    isFreeSit -> "Timed sessions"
                     preferences.overtimeEnabled -> "Continue past bell"
                     else -> "Ends at bell"
                 },

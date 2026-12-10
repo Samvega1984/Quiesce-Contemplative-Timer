@@ -37,6 +37,12 @@ class StillnessTileService : TileService() {
                         val activeName = runCatching {
                             if (app != null) {
                                 val prefs = app.preferencesRepository.getPreferencesOnce()
+                                if (prefs.reminderEnabled) {
+                                    app.reminderScheduler.ensureScheduledIfMissing(
+                                        prefs.reminderHour,
+                                        prefs.reminderMinute,
+                                    )
+                                }
                                 app.repository.getPresetById(prefs.activePresetId)?.name
                                     ?: app.repository.getAllPresetsOnce().firstOrNull()?.name
                             } else {
@@ -65,25 +71,33 @@ class StillnessTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val shouldQuickStart = !TimerStateHolder.state.value.isActiveSession
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(MainActivity.EXTRA_QUICK_START, shouldQuickStart)
+        val launchAction = Runnable {
+            val shouldQuickStart = !TimerStateHolder.state.value.isActiveSession
+            val launchIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_QUICK_START, shouldQuickStart)
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val pendingIntent = PendingIntent.getActivity(
+                    this,
+                    60_001,
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                startActivityAndCollapse(pendingIntent)
+            } else {
+                @Suppress("DEPRECATION")
+                startActivityAndCollapse(launchIntent)
+            }
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val pendingIntent = PendingIntent.getActivity(
-                this,
-                60_001,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            startActivityAndCollapse(pendingIntent)
+        if (isLocked) {
+            unlockAndRun(launchAction)
         } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(launchIntent)
+            launchAction.run()
         }
     }
 

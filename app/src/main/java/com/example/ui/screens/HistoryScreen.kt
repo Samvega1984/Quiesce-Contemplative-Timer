@@ -72,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,16 +119,16 @@ fun HistoryScreen(
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     val today = uiState.today
     var lastKnownToday by remember { mutableStateOf(today) }
-    var displayYear by remember { mutableIntStateOf(today.year) }
-    var displayMonth by remember { mutableIntStateOf(today.month) }
+    var displayYear by rememberSaveable { mutableIntStateOf(today.year) }
+    var displayMonth by rememberSaveable { mutableIntStateOf(today.month) }
     var selectedDay by remember { mutableStateOf(today) }
-    var listFilter by remember { mutableStateOf(HistoryListFilter.DAY) }
-    var showSearch by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedTagFilter by remember { mutableStateOf<String?>(null) }
-    var chartRangeDays by remember { mutableIntStateOf(7) }
-    var showManualEntrySheet by remember { mutableStateOf(false) }
-    var activeDetailSessionId by remember { mutableStateOf<Long?>(null) }
+    var listFilter by rememberSaveable { mutableStateOf(HistoryListFilter.DAY) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedTagFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var chartRangeDays by rememberSaveable { mutableIntStateOf(7) }
+    var showManualEntrySheet by rememberSaveable { mutableStateOf(false) }
+    var activeDetailSessionId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(today) {
         if (today != lastKnownToday) {
@@ -850,11 +851,12 @@ private fun SessionDetailSheet(
         formatLoggedDurationExact(session.durationSeconds)
     }
 
-    var isEditing by remember(session.id) { mutableStateOf(false) }
-    var durationDraft by remember(session.id, session.durationSeconds) { mutableIntStateOf(initialMinutes) }
-    var labelDraft by remember(session.id, session.presetName) { mutableStateOf(session.presetName) }
-    var noteDraft by remember(session.id, session.notes) { mutableStateOf(session.notes) }
-    var tagsDraft by remember(session.id, session.tags) { mutableStateOf(session.tagList.toSet()) }
+    var isEditing by rememberSaveable(session.id) { mutableStateOf(false) }
+    var durationDraft by rememberSaveable(session.id, session.durationSeconds) { mutableIntStateOf(initialMinutes) }
+    var labelDraft by rememberSaveable(session.id, session.presetName) { mutableStateOf(session.presetName) }
+    var noteDraft by rememberSaveable(session.id, session.notes) { mutableStateOf(session.notes) }
+    var tagsDraftEncoded by rememberSaveable(session.id, session.tags) { mutableStateOf(session.tags) }
+    val tagsDraft = remember(tagsDraftEncoded) { PracticeTags.decode(tagsDraftEncoded).toSet() }
 
     Column(
         modifier = Modifier
@@ -998,7 +1000,8 @@ private fun SessionDetailSheet(
                     FilterChip(
                         selected = isSelected,
                         onClick = {
-                            tagsDraft = if (isSelected) tagsDraft - tag else tagsDraft + tag
+                            val updated = if (isSelected) tagsDraft - tag else tagsDraft + tag
+                            tagsDraftEncoded = PracticeTags.encode(updated.toList())
                         },
                         label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
                         colors = FilterChipDefaults.filterChipColors(
@@ -1019,7 +1022,7 @@ private fun SessionDetailSheet(
                         durationDraft = initialMinutes
                         labelDraft = session.presetName
                         noteDraft = session.notes
-                        tagsDraft = session.tagList.toSet()
+                        tagsDraftEncoded = session.tags
                         isEditing = false
                     },
                     shape = RoundedCornerShape(24.dp),
@@ -1109,11 +1112,21 @@ private fun ManualEntrySheet(
     today: CalendarDay,
     onConfirm: (CalendarDay, Int, String, String, List<String>) -> Unit,
 ) {
-    var chosenDay by remember { mutableStateOf(if (initialDay > today) today else initialDay) }
-    var minutes by remember { mutableIntStateOf(20) }
-    var presetLabel by remember { mutableStateOf("Offline Practice") }
-    var notes by remember { mutableStateOf("") }
-    var selectedTags by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val initialSafeDay = if (initialDay > today) today else initialDay
+    var chosenYear by rememberSaveable { mutableIntStateOf(initialSafeDay.year) }
+    var chosenMonth by rememberSaveable { mutableIntStateOf(initialSafeDay.month) }
+    var chosenDayOfMonth by rememberSaveable { mutableIntStateOf(initialSafeDay.dayOfMonth) }
+    val chosenDay = CalendarDay(chosenYear, chosenMonth, chosenDayOfMonth)
+    fun setChosenDay(day: CalendarDay) {
+        chosenYear = day.year
+        chosenMonth = day.month
+        chosenDayOfMonth = day.dayOfMonth
+    }
+    var minutes by rememberSaveable { mutableIntStateOf(20) }
+    var presetLabel by rememberSaveable { mutableStateOf("Offline Practice") }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var selectedTagsEncoded by rememberSaveable { mutableStateOf("") }
+    val selectedTags = remember(selectedTagsEncoded) { PracticeTags.decode(selectedTagsEncoded).toSet() }
 
     Column(
         modifier = Modifier
@@ -1150,7 +1163,7 @@ private fun ManualEntrySheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 IconButton(
-                    onClick = { chosenDay = chosenDay.minusDays(1) },
+                    onClick = { setChosenDay(chosenDay.minusDays(1)) },
                     modifier = Modifier.minimumInteractiveComponentSize(),
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous day")
@@ -1169,7 +1182,7 @@ private fun ManualEntrySheet(
                 IconButton(
                     onClick = {
                         val next = chosenDay.plusDays(1)
-                        if (next <= today) chosenDay = next
+                        if (next <= today) setChosenDay(next)
                     },
                     enabled = chosenDay < today,
                     modifier = Modifier.minimumInteractiveComponentSize(),
@@ -1270,7 +1283,8 @@ private fun ManualEntrySheet(
                 FilterChip(
                     selected = isSelected,
                     onClick = {
-                        selectedTags = if (isSelected) selectedTags - tag else selectedTags + tag
+                        val updated = if (isSelected) selectedTags - tag else selectedTags + tag
+                        selectedTagsEncoded = PracticeTags.encode(updated.toList())
                     },
                     label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
                     colors = FilterChipDefaults.filterChipColors(

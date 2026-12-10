@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.pow
@@ -53,9 +54,12 @@ class AcousticAudioEngine(private val context: Context) {
     private var previewAmbientStopSignal: java.util.concurrent.atomic.AtomicBoolean? = null
     private var multiStrikeJob: Job? = null
     private var bellMixerJob: Job? = null
+    private var mixerRunning: Boolean = false
 
     private val activeBellVoices = CopyOnWriteArrayList<BellVoice>()
     private val mixerLock = Any()
+    private val ambientLock = Any()
+    private val previewLock = Any()
 
     private class BellVoice(
         val interleavedStereoPcm: ShortArray,
@@ -226,9 +230,10 @@ class AcousticAudioEngine(private val context: Context) {
     }
 
     private fun enqueueBellVoice(pcm: ShortArray, volume: Float, isPreview: Boolean) {
-        activeBellVoices.add(BellVoice(pcm, volume, isPreview))
         synchronized(mixerLock) {
-            if (bellMixerJob?.isActive != true) {
+            activeBellVoices.add(BellVoice(pcm, volume, isPreview))
+            if (!mixerRunning) {
+                mixerRunning = true
                 bellMixerJob = scope.launch { runStereoBellMixer() }
             }
         }
@@ -248,6 +253,7 @@ class AcousticAudioEngine(private val context: Context) {
             .build()
 
         var track: AudioTrack? = null
+        var exitedWithError = false
         try {
             track = AudioTrack.Builder()
                 .setAudioAttributes(audioAttributes)
@@ -268,7 +274,19 @@ class AcousticAudioEngine(private val context: Context) {
             while (scope.isActive && coroutineContextIsActive()) {
                 val hasVoices = activeBellVoices.isNotEmpty()
                 if (!hasVoices) {
-                    if (silentChunksRemaining <= 0) break
+                    if (silentChunksRemaining <= 0) {
+                        val shouldStop = synchronized(mixerLock) {
+                            if (activeBellVoices.isEmpty()) {
+                                mixerRunning = false
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldStop) break
+                        silentChunksRemaining = 6
+                        continue
+                    }
                     silentChunksRemaining--
                     outBuffer.fill(0)
                     val written = track.write(outBuffer, 0, outBuffer.size)
@@ -322,12 +340,22 @@ class AcousticAudioEngine(private val context: Context) {
             }
         } catch (_: Throwable) {
             // Gracefully handle devices/tests without active AudioTrack support
+            exitedWithError = true
+            activeBellVoices.clear()
         } finally {
             runCatching {
                 track?.pause()
                 track?.flush()
                 track?.stop()
                 track?.release()
+            }
+            synchronized(mixerLock) {
+                if (!exitedWithError && activeBellVoices.isNotEmpty() && scope.isActive) {
+                    mixerRunning = true
+                    bellMixerJob = scope.launch { runStereoBellMixer() }
+                } else {
+                    mixerRunning = false
+                }
             }
         }
     }
@@ -342,39 +370,66 @@ class AcousticAudioEngine(private val context: Context) {
     }
 
     fun previewAmbient(sound: AmbientSound) {
-        stopPreviewAmbient()
-        if (sound == AmbientSound.SILENCE) return
-        val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
-        previewAmbientStopSignal = stopSignal
-        previewAmbientJob = scope.launch {
-            runAmbientStream(sound, previewDurationMs = 6000L, stopSignal = stopSignal, isPreview = true)
+        synchronized(previewLock) {
+            previewAmbientStopSignal?.set(true)
+            val previousJob = previewAmbientJob
+            if (sound == AmbientSound.SILENCE) {
+                previewAmbientStopSignal = null
+                previewAmbientJob = null
+                return
+            }
+            val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
+            previewAmbientStopSignal = stopSignal
+            previewAmbientJob = scope.launch {
+                if (previousJob != null) {
+                    withTimeoutOrNull(180L) { previousJob.join() }
+                    previousJob.cancel()
+                }
+                if (stopSignal.get() || !isActive) return@launch
+                runAmbientStream(sound, previewDurationMs = 6000L, stopSignal = stopSignal, isPreview = true)
+            }
         }
     }
 
     fun stopPreviewAmbient() {
-        previewAmbientStopSignal?.set(true)
-        previewAmbientStopSignal = null
-        previewAmbientJob = null
+        synchronized(previewLock) {
+            previewAmbientStopSignal?.set(true)
+            previewAmbientStopSignal = null
+            previewAmbientJob = null
+        }
     }
 
     fun startAmbient(sound: AmbientSound) {
-        // Gracefully fade out any prior ambient stream before starting the new one
-        ambientStopSignal?.set(true)
-        ambientStopSignal = null
-        ambientEndingFadeMultiplier = 1.0f
-        if (sound == AmbientSound.SILENCE) return
-        val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
-        ambientStopSignal = stopSignal
-        ambientJob = scope.launch {
-            runAmbientStream(sound, previewDurationMs = null, stopSignal = stopSignal, isPreview = false)
+        synchronized(ambientLock) {
+            // Gracefully fade out any prior ambient stream before starting the new one
+            ambientStopSignal?.set(true)
+            val previousJob = ambientJob
+            ambientEndingFadeMultiplier = 1.0f
+            if (sound == AmbientSound.SILENCE) {
+                ambientStopSignal = null
+                ambientJob = null
+                return
+            }
+            val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
+            ambientStopSignal = stopSignal
+            ambientJob = scope.launch {
+                if (previousJob != null) {
+                    withTimeoutOrNull(250L) { previousJob.join() }
+                    previousJob.cancel()
+                }
+                if (stopSignal.get() || !isActive) return@launch
+                runAmbientStream(sound, previewDurationMs = null, stopSignal = stopSignal, isPreview = false)
+            }
         }
     }
 
     fun stopAmbient() {
-        ambientStopSignal?.set(true)
-        ambientStopSignal = null
-        ambientJob = null
-        ambientEndingFadeMultiplier = 1.0f
+        synchronized(ambientLock) {
+            ambientStopSignal?.set(true)
+            ambientStopSignal = null
+            ambientJob = null
+            ambientEndingFadeMultiplier = 1.0f
+        }
     }
 
     fun stopAll() {
@@ -456,7 +511,8 @@ class AcousticAudioEngine(private val context: Context) {
 
             while (scope.isActive && coroutineContextIsActive()) {
                 val elapsed = System.currentTimeMillis() - startTime
-                val isStopping = stopSignal.get() ||
+                val manualStop = stopSignal.get()
+                val isStopping = manualStop ||
                     (previewDurationMs != null && elapsed >= previewDurationMs - 1100L)
                 val endingFade = if (isPreview) 1.0f else ambientEndingFadeMultiplier
                 val perceptualVolume = computePerceptualAmbientGain(ambientVolume)
@@ -465,7 +521,8 @@ class AcousticAudioEngine(private val context: Context) {
                 } else {
                     perceptualVolume * ambientDuckMultiplier * endingFade
                 }
-                val smoothing = if (targetGain < currentGain) fadeOutCoeff else fadeInCoeff
+                val activeFadeOutCoeff = if (isPreview && manualStop) 0.0018f else fadeOutCoeff
+                val smoothing = if (targetGain < currentGain) activeFadeOutCoeff else fadeInCoeff
 
                 currentGain = stream.renderInterleaved(
                     outBuffer = outChunk,

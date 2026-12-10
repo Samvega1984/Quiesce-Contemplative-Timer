@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,9 +69,10 @@ internal fun CompletionOverlay(
     presetName: String,
     onDismiss: (String, List<String>) -> Unit,
 ) {
-    var note by remember { mutableStateOf("") }
-    var selectedTags by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var showReflectionEditor by remember { mutableStateOf(false) }
+    var note by rememberSaveable { mutableStateOf("") }
+    var encodedTags by rememberSaveable { mutableStateOf("") }
+    val selectedTags = remember(encodedTags) { PracticeTags.decode(encodedTags).toSet() }
+    var showReflectionEditor by rememberSaveable { mutableStateOf(false) }
     val durationLabel = formatSessionDurationReadable(durationSec)
     val hasNoteOrTags = note.isNotBlank() || selectedTags.isNotEmpty()
 
@@ -234,7 +236,8 @@ internal fun CompletionOverlay(
                             FilterChip(
                                 selected = isSelected,
                                 onClick = {
-                                    selectedTags = if (isSelected) selectedTags - tag else selectedTags + tag
+                                    val updated = if (isSelected) selectedTags - tag else selectedTags + tag
+                                    encodedTags = PracticeTags.encode(updated.toList())
                                 },
                                 label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
                                 colors = FilterChipDefaults.filterChipColors(

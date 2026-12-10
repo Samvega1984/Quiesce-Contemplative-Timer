@@ -436,14 +436,13 @@ class BackupManager(private val context: Context) {
     }
 
     private fun parseCsvSessions(content: String): List<MeditationSession> {
-        val lines = content.lines().filter { it.isNotBlank() }
-        if (lines.size <= 1) return emptyList()
+        val records = parseCsvRecords(content)
+        if (records.size <= 1) return emptyList()
         val list = mutableListOf<MeditationSession>()
-        for (line in lines.drop(1)) {
-            val cols = parseCsvLine(line)
+        for (cols in records.drop(1)) {
             if (cols.size < 3) continue
-            val ts = cols.getOrNull(1)?.toLongOrNull() ?: continue
-            val dur = cols.getOrNull(2)?.toIntOrNull() ?: continue
+            val ts = cols.getOrNull(1)?.trim()?.toLongOrNull() ?: continue
+            val dur = cols.getOrNull(2)?.trim()?.toIntOrNull() ?: continue
             if (ts <= 0L || dur <= 0) continue
             val preset = cols.getOrNull(4)?.takeIf { it.isNotBlank() } ?: "Imported"
             val notes = cols.getOrNull(5) ?: ""
@@ -461,40 +460,61 @@ class BackupManager(private val context: Context) {
         return list
     }
 
-    private fun escapeCsv(value: String): String {
-        return if (value.contains(',') || value.contains('"') || value.contains('\n')) {
-            "\"${value.replace("\"", "\"\"")}\""
-        } else {
-            value
-        }
-    }
-
-    private fun parseCsvLine(line: String): List<String> {
-        val result = mutableListOf<String>()
-        val current = StringBuilder()
-        var inQuotes = false
-        var i = 0
-        while (i < line.length) {
-            val ch = line[i]
-            when {
-                inQuotes && ch == '"' -> {
-                    if (i + 1 < line.length && line[i + 1] == '"') {
-                        current.append('"')
-                        i++
-                    } else {
-                        inQuotes = false
-                    }
-                }
-                ch == '"' -> inQuotes = true
-                ch == ',' && !inQuotes -> {
-                    result.add(current.toString())
-                    current.clear()
-                }
-                else -> current.append(ch)
+    companion object {
+        internal fun escapeCsv(value: String): String {
+            return if (value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r')) {
+                "\"${value.replace("\"", "\"\"")}\""
+            } else {
+                value
             }
-            i++
         }
-        result.add(current.toString())
-        return result
+
+        internal fun parseCsvRecords(content: String): List<List<String>> {
+            val records = mutableListOf<List<String>>()
+            val currentRow = mutableListOf<String>()
+            val currentField = StringBuilder()
+            var inQuotes = false
+            var i = 0
+            while (i < content.length) {
+                val ch = content[i]
+                when {
+                    inQuotes && ch == '"' -> {
+                        if (i + 1 < content.length && content[i + 1] == '"') {
+                            currentField.append('"')
+                            i++
+                        } else {
+                            inQuotes = false
+                        }
+                    }
+                    !inQuotes && ch == '"' -> {
+                        inQuotes = true
+                    }
+                    !inQuotes && ch == ',' -> {
+                        currentRow.add(currentField.toString())
+                        currentField.clear()
+                    }
+                    !inQuotes && (ch == '\n' || ch == '\r') -> {
+                        if (ch == '\r' && i + 1 < content.length && content[i + 1] == '\n') {
+                            i++
+                        }
+                        currentRow.add(currentField.toString())
+                        currentField.clear()
+                        if (currentRow.any { it.isNotBlank() }) {
+                            records.add(currentRow.toList())
+                        }
+                        currentRow.clear()
+                    }
+                    else -> currentField.append(ch)
+                }
+                i++
+            }
+            if (currentField.isNotEmpty() || currentRow.isNotEmpty()) {
+                currentRow.add(currentField.toString())
+                if (currentRow.any { it.isNotBlank() }) {
+                    records.add(currentRow.toList())
+                }
+            }
+            return records
+        }
     }
 }

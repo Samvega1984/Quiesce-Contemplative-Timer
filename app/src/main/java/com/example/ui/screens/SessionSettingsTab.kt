@@ -805,7 +805,7 @@ internal fun LazyListScope.sessionSettingsItems(
                             text = if (preset.hasStages) {
                                 "${preset.stages.size} stages · ${preset.effectiveDurationSec / 60}m total"
                             } else {
-                                "Optional · Chain timed phases (e.g., Breath → Sitting → Metta)"
+                                "Optional · Chain timed phases (e.g., Breath → Stillness → Open Awareness)"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

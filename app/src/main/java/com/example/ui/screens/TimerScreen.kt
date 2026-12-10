@@ -149,6 +149,7 @@ fun TimerScreen(
     onSetBreathPacerEnabled: (Boolean) -> Unit,
     onRefreshDndPermission: () -> Unit,
     onNextQuote: () -> Unit,
+    onModalOpenChanged: (Boolean) -> Unit = {},
 ) {
     val timer = uiState.timer
     val isActive = timer.isActiveSession
@@ -259,11 +260,28 @@ fun TimerScreen(
         lastSeenBellPulse = timer.bellPulseCount
     }
 
-    LaunchedEffect(isActive) {
+    val hasModalOpen = showStopConfirmDialog ||
+        showQuickOptionsSheet ||
+        showDurationSheet ||
+        showDndRationaleDialog
+    LaunchedEffect(hasModalOpen) {
+        onModalOpenChanged(hasModalOpen)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onModalOpenChanged(false) }
+    }
+
+    LaunchedEffect(isActive, timer.phase) {
         if (!isActive) hideClockDigits = false
         if (isActive) {
             showQuickOptionsSheet = false
             pendingEnableDndAfterSettings = false
+        }
+        if (timer.phase == TimerPhase.COMPLETED ||
+            timer.phase == TimerPhase.OVERTIME ||
+            timer.phase == TimerPhase.IDLE
+        ) {
+            showStopConfirmDialog = false
         }
     }
 

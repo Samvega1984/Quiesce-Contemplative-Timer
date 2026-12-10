@@ -26,41 +26,67 @@ class ReminderScheduler(private val context: Context) {
         }
     }
 
-    fun scheduleDaily(hour: Int, minute: Int, forceNextDay: Boolean = false) {
+    /**
+     * Schedules the daily reminder alarm.
+     *
+     * When [rescheduledAfterFire] is true (called from [DailyReminderReceiver] after delivering
+     * a reminder), a 15-minute minimum lead window prevents double-firing if Android delivered an
+     * inexact alarm slightly early, while still preserving tonight's reminder if Doze delayed a
+     * late-night alarm (e.g., 23:55) past midnight (e.g., 00:05).
+     */
+    fun scheduleDaily(
+        hour: Int,
+        minute: Int,
+        rescheduledAfterFire: Boolean = false,
+    ) {
         ensureChannel()
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val pendingIntent = buildPendingIntent()
+        val pendingIntent = buildPendingIntent(PendingIntent.FLAG_UPDATE_CURRENT) ?: return
 
-        val now = Calendar.getInstance()
-        val target = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
-            set(Calendar.MINUTE, minute.coerceIn(0, 59))
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (forceNextDay || timeInMillis <= now.timeInMillis + 15_000L) {
-                add(Calendar.DAY_OF_YEAR, 1)
-            }
-        }
+        val triggerAtMillis = computeNextTriggerMillis(
+            now = Calendar.getInstance(),
+            hour = hour,
+            minute = minute,
+            minLeadMillis = if (rescheduledAfterFire) POST_FIRE_LEAD_MS else INTERACTIVE_LEAD_MS,
+        )
 
         alarmManager.setAndAllowWhileIdle(
             AlarmManager.RTC_WAKEUP,
-            target.timeInMillis,
+            triggerAtMillis,
             pendingIntent,
         )
     }
 
-    fun cancel() {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        alarmManager.cancel(buildPendingIntent())
+    /**
+     * Re-arms the daily reminder only if Android has cleared the alarm (for example after a device
+     * reboot), without disturbing an already scheduled alarm.
+     */
+    fun ensureScheduledIfMissing(hour: Int, minute: Int) {
+        if (!isAlarmPending()) {
+            scheduleDaily(hour = hour, minute = minute, rescheduledAfterFire = false)
+        }
     }
 
-    private fun buildPendingIntent(): PendingIntent {
+    fun isAlarmPending(): Boolean {
+        return buildPendingIntent(PendingIntent.FLAG_NO_CREATE) != null
+    }
+
+    fun cancel() {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val existing = buildPendingIntent(PendingIntent.FLAG_NO_CREATE)
+        if (existing != null) {
+            alarmManager.cancel(existing)
+            existing.cancel()
+        }
+    }
+
+    private fun buildPendingIntent(extraFlags: Int): PendingIntent? {
         val intent = Intent(context, DailyReminderReceiver::class.java)
         return PendingIntent.getBroadcast(
             context,
             REQUEST_CODE,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            extraFlags or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 
@@ -68,5 +94,25 @@ class ReminderScheduler(private val context: Context) {
         const val CHANNEL_ID = "stillness_daily_reminder"
         const val NOTIFICATION_ID = 2002
         private const val REQUEST_CODE = 2002
+        internal const val INTERACTIVE_LEAD_MS = 15_000L
+        internal const val POST_FIRE_LEAD_MS = 15 * 60_000L
+
+        internal fun computeNextTriggerMillis(
+            now: Calendar,
+            hour: Int,
+            minute: Int,
+            minLeadMillis: Long,
+        ): Long {
+            val target = (now.clone() as Calendar).apply {
+                set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+                set(Calendar.MINUTE, minute.coerceIn(0, 59))
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= now.timeInMillis + minLeadMillis) {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }
+            }
+            return target.timeInMillis
+        }
     }
 }

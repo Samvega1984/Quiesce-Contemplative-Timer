@@ -46,6 +46,7 @@ class StillnessApplication : Application() {
         preferencesRepository = UserPreferencesRepository(this)
         audioEngine = AcousticAudioEngine(this)
         dndManager = DndManager(this)
+        dndManager.recoverStaleDndIfNeeded()
         reminderScheduler = ReminderScheduler(this)
         backupManager = BackupManager(this)
         healthConnectManager = HealthConnectManager(this)
@@ -56,7 +57,7 @@ class StillnessApplication : Application() {
             audioEngine.setBellVolume(prefs.bellVolume)
             audioEngine.setAmbientVolume(prefs.ambientVolume)
             if (prefs.reminderEnabled) {
-                reminderScheduler.scheduleDaily(prefs.reminderHour, prefs.reminderMinute)
+                reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
             }
             StillnessWidgetUpdater.updateAllBlocking(this@StillnessApplication)
         }

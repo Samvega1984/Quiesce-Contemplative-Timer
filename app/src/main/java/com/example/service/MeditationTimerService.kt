@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -43,13 +45,17 @@ import kotlinx.coroutines.launch
 class MeditationTimerService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var startSessionJob: Job? = null
     private var tickJob: Job? = null
     private var ringOutJob: Job? = null
+    private var prefsObserverJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wakeLockAcquiredAtRealtime: Long = 0L
 
     private lateinit var app: StillnessApplication
 
     private var activePreset: MeditationPreset? = null
+    private var sessionInitialized: Boolean = false
     private var vibrationFallback: Boolean = true
     private var silentMode: Boolean = false
     private var autoDndEnabled: Boolean = false
@@ -79,10 +85,26 @@ class MeditationTimerService : Service() {
     private var audioFocusRequest: AudioFocusRequest? = null
     private var hasAudioFocus: Boolean = false
     private var autoResumeOnFocusGain: Boolean = false
+    private var noisyReceiverRegistered: Boolean = false
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         serviceScope.launch {
             handleAudioFocusChange(focusChange)
+        }
+    }
+
+    private val noisyAudioReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            serviceScope.launch {
+                val phase = TimerStateHolder.state.value.phase
+                if (!silentMode && (phase == TimerPhase.RUNNING || phase == TimerPhase.WARMUP || phase == TimerPhase.OVERTIME)) {
+                    autoResumeOnFocusGain = false
+                    app.audioEngine.fadeOutBells()
+                    app.audioEngine.stopAmbient()
+                    pauseSession(pausedByInterruption = true)
+                }
+            }
         }
     }
 
@@ -91,6 +113,72 @@ class MeditationTimerService : Service() {
         app = application as StillnessApplication
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         ensureNotificationChannel()
+        noisyReceiverRegistered = runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                noisyAudioReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            true
+        }.getOrDefault(false)
+        observePreferencesMidSession()
+    }
+
+    private fun observePreferencesMidSession() {
+        prefsObserverJob?.cancel()
+        prefsObserverJob = serviceScope.launch {
+            app.preferencesRepository.preferencesFlow.collect { prefs ->
+                if (!sessionInitialized || !TimerStateHolder.state.value.isActiveSession) return@collect
+                val preset = activePreset ?: return@collect
+                val currentPhase = TimerStateHolder.state.value.phase
+
+                app.audioEngine.setBellVolume(prefs.bellVolume)
+                app.audioEngine.setAmbientVolume(prefs.ambientVolume)
+                vibrationFallback = prefs.vibrationFallback
+                overtimeEnabled = prefs.overtimeEnabled
+                healthConnectEnabled = prefs.healthConnectEnabled
+
+                val prevSilent = silentMode
+                silentMode = prefs.silentMode
+                if (silentMode != prevSilent) {
+                    if (silentMode) {
+                        app.audioEngine.fadeOutBells()
+                        app.audioEngine.stopAmbient()
+                    } else if (currentPhase == TimerPhase.RUNNING && preset.ambientSoundEnum != AmbientSound.SILENCE) {
+                        app.audioEngine.startAmbient(preset.ambientSoundEnum)
+                    }
+                }
+
+                val prevDnd = autoDndEnabled
+                autoDndEnabled = prefs.autoDndEnabled
+                if (autoDndEnabled != prevDnd) {
+                    if (autoDndEnabled) {
+                        app.dndManager.enableDndIfAllowed()
+                    } else {
+                        app.dndManager.restoreDndIfChanged()
+                    }
+                }
+
+                val prevPauseOnInt = pauseOnInterruption
+                pauseOnInterruption = prefs.pauseOnInterruption
+                if (pauseOnInterruption != prevPauseOnInt) {
+                    if (pauseOnInterruption && currentPhase != TimerPhase.PAUSED) {
+                        requestAudioFocusIfEnabled()
+                    } else if (!pauseOnInterruption) {
+                        abandonAudioFocus()
+                    }
+                }
+
+                val prevAod = aodTimerEnabled
+                aodTimerEnabled = prefs.aodTimerEnabled
+                if (aodTimerEnabled != prevAod) {
+                    lastNotificationSec = -1L
+                    lastAodProgressBucket = -1
+                    postActiveNotificationForCurrentState()
+                }
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -117,9 +205,13 @@ class MeditationTimerService : Service() {
     }
 
     private fun startSession(presetId: Long, durationOverride: Int) {
+        startSessionJob?.cancel()
         tickJob?.cancel()
         ringOutJob?.cancel()
         ringOutJob = null
+        sessionInitialized = false
+        app.audioEngine.fadeOutBells()
+        app.audioEngine.stopAmbient()
         firedIntervals.clear()
         lastNotificationSec = -1L
         lastAodProgressBucket = -1
@@ -138,7 +230,7 @@ class MeditationTimerService : Service() {
             )
         )
 
-        serviceScope.launch {
+        startSessionJob = serviceScope.launch {
             val prefs = app.preferencesRepository.getPreferencesOnce()
             val presetFromDb = app.repository.getPresetById(presetId)
                 ?: app.repository.getAllPresetsOnce().firstOrNull()
@@ -180,6 +272,7 @@ class MeditationTimerService : Service() {
 
             requestAudioFocusIfEnabled()
             acquireWakeLock()
+            sessionInitialized = true
 
             val milestones = TimerStateHolder.computeIntervalMilestones(
                 durationSec = preset.durationSec,
@@ -345,6 +438,7 @@ class MeditationTimerService : Service() {
             while (isActive) {
                 val preset = activePreset ?: break
                 val now = SystemClock.elapsedRealtime()
+                renewWakeLockIfNeeded(now)
                 if (currentlyWarmup) {
                     val remaining = (phaseEndRealtime - now).coerceAtLeast(0L)
                     TimerStateHolder.update { it.copy(warmupRemainingMillis = remaining) }
@@ -577,6 +671,7 @@ class MeditationTimerService : Service() {
             while (isActive) {
                 val preset = activePreset ?: break
                 val now = SystemClock.elapsedRealtime()
+                renewWakeLockIfNeeded(now)
                 val overtimeMs = (overtimeAccumulatedMillis + (now - overtimeSegmentStartRealtime))
                     .coerceAtLeast(0L)
                 val overtimeSec = (overtimeMs / 1000L).toInt()
@@ -616,6 +711,8 @@ class MeditationTimerService : Service() {
         }
 
         tickJob?.cancel()
+        sessionInitialized = false
+        app.audioEngine.fadeOutBells()
         app.audioEngine.stopAmbient()
         abandonAudioFocus()
         app.dndManager.restoreDndIfChanged()
@@ -672,6 +769,7 @@ class MeditationTimerService : Service() {
         ) return
 
         tickJob?.cancel()
+        app.audioEngine.fadeOutBells()
         app.audioEngine.stopAmbient()
         releaseWakeLock()
         if (!pausedByInterruption) {
@@ -772,7 +870,10 @@ class MeditationTimerService : Service() {
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 // Incoming/active phone call or assistant that broke through DND (or DND off)
-                if (currentPhase == TimerPhase.RUNNING || currentPhase == TimerPhase.WARMUP) {
+                if (currentPhase == TimerPhase.RUNNING ||
+                    currentPhase == TimerPhase.WARMUP ||
+                    currentPhase == TimerPhase.OVERTIME
+                ) {
                     autoResumeOnFocusGain = true
                     app.audioEngine.fadeOutBells()
                     pauseSession(pausedByInterruption = true)
@@ -781,7 +882,10 @@ class MeditationTimerService : Service() {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 // Permanent audio takeover (e.g., user started a call/media elsewhere)
                 hasAudioFocus = false
-                if (currentPhase == TimerPhase.RUNNING || currentPhase == TimerPhase.WARMUP) {
+                if (currentPhase == TimerPhase.RUNNING ||
+                    currentPhase == TimerPhase.WARMUP ||
+                    currentPhase == TimerPhase.OVERTIME
+                ) {
                     autoResumeOnFocusGain = false
                     app.audioEngine.fadeOutBells()
                     pauseSession(pausedByInterruption = true)
@@ -874,9 +978,12 @@ class MeditationTimerService : Service() {
             }
         }
 
+        startSessionJob?.cancel()
         tickJob?.cancel()
         ringOutJob?.cancel()
         ringOutJob = null
+        sessionInitialized = false
+        app.audioEngine.fadeOutBells()
         app.audioEngine.stopAmbient()
         app.audioEngine.setAmbientEndingFade(1.0f)
         app.dndManager.restoreDndIfChanged()
@@ -951,6 +1058,7 @@ class MeditationTimerService : Service() {
         tickJob?.cancel()
         ringOutJob?.cancel()
         ringOutJob = null
+        sessionInitialized = false
         app.audioEngine.stopAmbient()
         app.audioEngine.setAmbientEndingFade(1.0f)
         val endSound = effectiveBellSound(preset.endBellEnum)
@@ -1031,11 +1139,23 @@ class MeditationTimerService : Service() {
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
+        val now = SystemClock.elapsedRealtime()
+        if (wakeLock?.isHeld == true) {
+            wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
+            wakeLockAcquiredAtRealtime = now
+            return
+        }
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Stillness::TimerWakeLock").apply {
             setReferenceCounted(false)
-            acquire(3 * 60 * 60 * 1000L) // max 3 hours safety cap
+            acquire(WAKELOCK_TIMEOUT_MS)
+        }
+        wakeLockAcquiredAtRealtime = now
+    }
+
+    private fun renewWakeLockIfNeeded(nowRealtime: Long) {
+        if (nowRealtime - wakeLockAcquiredAtRealtime >= WAKELOCK_RENEW_INTERVAL_MS) {
+            acquireWakeLock()
         }
     }
 
@@ -1044,6 +1164,7 @@ class MeditationTimerService : Service() {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         }
         wakeLock = null
+        wakeLockAcquiredAtRealtime = 0L
     }
 
     private fun refreshActiveNotificationFromPrefs() {
@@ -1313,18 +1434,34 @@ class MeditationTimerService : Service() {
     }
 
     override fun onDestroy() {
+        startSessionJob?.cancel()
+        prefsObserverJob?.cancel()
         tickJob?.cancel()
         ringOutJob?.cancel()
+        sessionInitialized = false
+        if (noisyReceiverRegistered) {
+            runCatching { unregisterReceiver(noisyAudioReceiver) }
+            noisyReceiverRegistered = false
+        }
+        app.audioEngine.fadeOutBells()
         app.audioEngine.stopAmbient()
         abandonAudioFocus()
         app.dndManager.restoreDndIfChanged()
         releaseWakeLock()
+        // If Android/OEM battery optimizer killed the service mid-session, reset UI state
+        // so the timer screen never remains stuck in an unresponsive active state.
+        if (TimerStateHolder.state.value.isActiveSession) {
+            TimerStateHolder.dismissCompletion(activePreset)
+            StillnessTileService.requestRefresh(this)
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
 
     companion object {
         const val AMBIENT_ENDING_FADE_MS = 18_000L
+        private const val WAKELOCK_TIMEOUT_MS = 2 * 60 * 60 * 1000L // 2h rolling cap
+        private const val WAKELOCK_RENEW_INTERVAL_MS = 90 * 60 * 1000L // renew every 90m
         const val CHANNEL_ID = "stillness_timer_channel"
         const val CHANNEL_ID_AOD = "stillness_timer_aod_channel"
         const val NOTIFICATION_ID = 1001
@@ -1350,46 +1487,45 @@ class MeditationTimerService : Service() {
             ContextCompat.startForegroundService(context, intent)
         }
 
+        private fun sendServiceActionSafely(context: Context, action: String) {
+            runCatching {
+                context.startService(
+                    Intent(context, MeditationTimerService::class.java).apply { this.action = action }
+                )
+            }.onFailure {
+                // If the service is no longer running and Android blocks background startService,
+                // keep UI state consistent rather than crashing.
+                if (action == ACTION_STOP_DISCARD || action == ACTION_STOP_FINISH || action == ACTION_FINISH_OVERTIME) {
+                    TimerStateHolder.dismissCompletion(null)
+                }
+            }
+        }
+
         fun pause(context: Context) {
-            context.startService(
-                Intent(context, MeditationTimerService::class.java).apply { action = ACTION_PAUSE }
-            )
+            sendServiceActionSafely(context, ACTION_PAUSE)
         }
 
         fun resume(context: Context) {
-            context.startService(
-                Intent(context, MeditationTimerService::class.java).apply { action = ACTION_RESUME }
-            )
+            sendServiceActionSafely(context, ACTION_RESUME)
         }
 
         fun stop(context: Context, logElapsed: Boolean) {
-            context.startService(
-                Intent(context, MeditationTimerService::class.java).apply {
-                    action = if (logElapsed) ACTION_STOP_FINISH else ACTION_STOP_DISCARD
-                }
+            sendServiceActionSafely(
+                context,
+                if (logElapsed) ACTION_STOP_FINISH else ACTION_STOP_DISCARD,
             )
         }
 
         fun finishOvertime(context: Context) {
-            context.startService(
-                Intent(context, MeditationTimerService::class.java).apply {
-                    action = ACTION_FINISH_OVERTIME
-                }
-            )
+            sendServiceActionSafely(context, ACTION_FINISH_OVERTIME)
         }
 
         fun strikeBell(context: Context) {
-            context.startService(
-                Intent(context, MeditationTimerService::class.java).apply { action = ACTION_STRIKE_BELL }
-            )
+            sendServiceActionSafely(context, ACTION_STRIKE_BELL)
         }
 
         fun refreshNotification(context: Context) {
-            context.startService(
-                Intent(context, MeditationTimerService::class.java).apply {
-                    action = ACTION_REFRESH_NOTIFICATION
-                }
-            )
+            sendServiceActionSafely(context, ACTION_REFRESH_NOTIFICATION)
         }
     }
 }

@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var currentTimerPhase: TimerPhase = TimerPhase.IDLE
     private var isOnTimerRoute = mutableStateOf(true)
+    private var hasBlockingModalOpen = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,21 +84,34 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val signal by quickStartSignal
             val onTimerRoute by isOnTimerRoute
+            val modalOpen by hasBlockingModalOpen
             val lifecycleOwner = LocalLifecycleOwner.current
+            var isActivityResumed by remember {
+                mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+            }
 
-            LaunchedEffect(uiState.preferences.volumeKeyControls, uiState.timer.phase, onTimerRoute) {
+            LaunchedEffect(uiState.preferences.volumeKeyControls, uiState.timer.phase, onTimerRoute, modalOpen) {
                 currentTimerPhase = uiState.timer.phase
                 volumeControlsActive = onTimerRoute &&
+                    !modalOpen &&
                     uiState.preferences.volumeKeyControls &&
-                    uiState.timer.isActiveSession
+                    (uiState.timer.phase == TimerPhase.RUNNING || uiState.timer.phase == TimerPhase.PAUSED)
             }
 
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME) {
-                        viewModel.refreshCurrentDay()
-                        viewModel.refreshDndPermission()
-                        viewModel.refreshHealthConnectStatus()
+                    when (event) {
+                        Lifecycle.Event.ON_RESUME -> {
+                            isActivityResumed = true
+                            viewModel.refreshCurrentDay()
+                            viewModel.refreshDndPermission()
+                            viewModel.refreshHealthConnectStatus()
+                            viewModel.ensureReminderScheduledIfEnabled()
+                        }
+                        Lifecycle.Event.ON_PAUSE -> {
+                            isActivityResumed = false
+                        }
+                        else -> Unit
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -111,17 +125,31 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Keep screen dimly awake during active sessions while always yielding
-            // to a lower system or Adaptive Brightness setting in dark rooms.
-            val keepAwake = uiState.preferences.keepScreenAwake && (
+            // Keep screen awake during active sessions. When High Visibility Mode is enabled,
+            // keep the screen awake at normal readable brightness rather than dimming to 4%.
+            // Unregister ambient light sensor & brightness observers whenever backgrounded.
+            val keepScreenOn = uiState.preferences.keepScreenAwake && (
                 uiState.timer.phase == TimerPhase.RUNNING ||
                     uiState.timer.phase == TimerPhase.WARMUP ||
                     uiState.timer.phase == TimerPhase.OVERTIME
                 )
+            val shouldDimScreen = keepScreenOn &&
+                !uiState.preferences.highVisibilityMode &&
+                isActivityResumed
 
-            DisposableEffect(keepAwake) {
-                if (!keepAwake) {
+            DisposableEffect(keepScreenOn) {
+                if (keepScreenOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                onDispose {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+
+            DisposableEffect(shouldDimScreen) {
+                if (!shouldDimScreen) {
                     val params = window.attributes
                     if (params.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
                         params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
@@ -129,7 +157,6 @@ class MainActivity : ComponentActivity() {
                     }
                     onDispose { }
                 } else {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     var latestAmbientLux: Float? = null
 
                     fun applyAdaptiveSafeDimBrightness() {
@@ -202,10 +229,11 @@ class MainActivity : ComponentActivity() {
                         if (sensorManager != null && lightListener != null) {
                             runCatching { sensorManager.unregisterListener(lightListener) }
                         }
-                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         val params = window.attributes
-                        params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                        window.attributes = params
+                        if (params.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                            params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                            window.attributes = params
+                        }
                     }
                 }
             }
@@ -249,6 +277,7 @@ class MainActivity : ComponentActivity() {
                             viewModel = viewModel,
                             uiState = uiState,
                             onRouteChanged = { route -> isOnTimerRoute.value = route == ROUTE_TIMER },
+                            onModalOpenChanged = { open -> hasBlockingModalOpen.value = open },
                         )
                     }
                 }
@@ -260,6 +289,10 @@ class MainActivity : ComponentActivity() {
         if (volumeControlsActive &&
             (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
         ) {
+            val phase = currentTimerPhase
+            if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP && phase != TimerPhase.RUNNING) {
+                return super.dispatchKeyEvent(event)
+            }
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_VOLUME_UP -> {
@@ -267,7 +300,7 @@ class MainActivity : ComponentActivity() {
                         MeditationTimerService.strikeBell(this)
                     }
                     KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                        if (currentTimerPhase == TimerPhase.PAUSED) {
+                        if (phase == TimerPhase.PAUSED) {
                             StillnessAccessibility.hapticResume(this)
                             MeditationTimerService.resume(this)
                         } else {
@@ -305,6 +338,7 @@ private fun StillnessAppNav(
     viewModel: StillnessViewModel,
     uiState: com.example.ui.StillnessUiState,
     onRouteChanged: (String?) -> Unit,
+    onModalOpenChanged: (Boolean) -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -371,6 +405,7 @@ private fun StillnessAppNav(
                 onSetBreathPacerEnabled = viewModel::setBreathPacerEnabled,
                 onRefreshDndPermission = viewModel::refreshDndPermission,
                 onNextQuote = viewModel::nextQuote,
+                onModalOpenChanged = onModalOpenChanged,
             )
         }
 

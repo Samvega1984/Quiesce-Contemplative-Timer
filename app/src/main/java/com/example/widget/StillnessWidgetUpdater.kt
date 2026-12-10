@@ -82,6 +82,9 @@ object StillnessWidgetUpdater {
 
         val sessions = app.repository.getAllSessionsOnce()
         val prefs = app.preferencesRepository.getPreferencesOnce()
+        if (prefs.reminderEnabled) {
+            app.reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
+        }
         val today = CalendarDay.today()
         val snapshot = computeSnapshot(sessions, prefs.dailyGoalMinutes, today = today)
         val quoteOffset = prefs.effectiveQuoteOffset(today)
@@ -131,6 +134,9 @@ object StillnessWidgetUpdater {
         val manager = AppWidgetManager.getInstance(context)
         val sessions = app.repository.getAllSessionsOnce()
         val prefs = app.preferencesRepository.getPreferencesOnce()
+        if (prefs.reminderEnabled) {
+            app.reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
+        }
         val today = CalendarDay.today()
         val snapshot = computeSnapshot(sessions, prefs.dailyGoalMinutes, today = today)
         val quoteOffset = prefs.effectiveQuoteOffset(today)

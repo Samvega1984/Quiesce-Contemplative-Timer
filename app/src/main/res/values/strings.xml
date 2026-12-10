@@ -43,5 +43,5 @@
     <string name="cd_stop_action_label">Finish or end session</string>
     <string name="muted_media_warning">Media volume is muted · tap to unmute</string>
     <string name="muted_bell_warning">Bell volume is 0% · tap to adjust</string>
-    <string name="cd_quick_sit_options">Quick sit options</string>
+    <string name="cd_quick_sit_options">Quick options</string>
 </resources>

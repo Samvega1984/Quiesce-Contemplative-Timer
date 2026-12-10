@@ -43,11 +43,11 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     })
                 }
 
-                // Reschedule for tomorrow at the same time
+                // Reschedule for the next upcoming occurrence without skipping a day if Doze delayed past midnight
                 app.reminderScheduler.scheduleDaily(
                     hour = prefs.reminderHour,
                     minute = prefs.reminderMinute,
-                    forceNextDay = true,
+                    rescheduledAfterFire = true,
                 )
             } finally {
                 pendingResult.finish()
