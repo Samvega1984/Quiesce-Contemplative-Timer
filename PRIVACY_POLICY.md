@@ -58,7 +58,6 @@ Quiesce requests only the permissions required for its features:
 - **Notifications (`POST_NOTIFICATIONS`, `POST_PROMOTED_NOTIFICATIONS`):** Displays optional ongoing timer countdown notifications and optional daily practice reminders that you configure.
 - **Vibration (`VIBRATE`):** Provides optional gentle haptic cues for bell strikes.
 - **Do Not Disturb Access (`ACCESS_NOTIFICATION_POLICY`):** Optional, user-enabled feature that silences distractions during a session and automatically restores your previous Do Not Disturb state when the session ends.
-- **Run at Startup (`RECEIVE_BOOT_COMPLETED`):** Reschedules your optional daily practice reminder after a device reboot or timezone change.
 - **Health Connect Mindfulness (`health.WRITE_MINDFULNESS`):** Optional, write-only sync of completed meditation sessions to Android Health Connect.
 
 ---
