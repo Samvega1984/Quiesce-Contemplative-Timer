@@ -196,7 +196,7 @@ fun MultiStageEditorContent(
                                     },
                                     shape = CircleShape,
                                     contentPadding = PaddingValues(0.dp),
-                                    modifier = Modifier.size(40.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Remove,
@@ -221,7 +221,7 @@ fun MultiStageEditorContent(
                                     },
                                     shape = CircleShape,
                                     contentPadding = PaddingValues(0.dp),
-                                    modifier = Modifier.size(40.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Add,

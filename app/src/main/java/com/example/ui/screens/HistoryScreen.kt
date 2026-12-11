@@ -301,8 +301,8 @@ fun HistoryScreen(
         ) {
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 600.dp),
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 92.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {

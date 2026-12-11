@@ -82,5 +82,38 @@ class MeditationRepository(
         }
     }
 
+    suspend fun nextPresetSortOrder(): Int = presetDao.maxSortOrder() + 1
+
+    suspend fun reorderPresets(orderedIds: List<Long>) {
+        val current = presetDao.getAllPresetsOnce()
+        val updated = applyPresetOrder(current, orderedIds)
+        if (updated != current) {
+            presetDao.updateAll(updated)
+        }
+    }
+
     suspend fun deletePreset(id: Long) = presetDao.deleteById(id)
+}
+
+internal fun applyPresetOrder(
+    current: List<MeditationPreset>,
+    orderedIds: List<Long>,
+): List<MeditationPreset> {
+    val byId = current.associateBy { it.id }
+    val ordered = buildList {
+        val seen = HashSet<Long>(orderedIds.size)
+        for (id in orderedIds) {
+            if (seen.add(id)) {
+                byId[id]?.let { add(it) }
+            }
+        }
+        for (preset in current) {
+            if (seen.add(preset.id)) {
+                add(preset)
+            }
+        }
+    }
+    return ordered.mapIndexed { index, preset ->
+        preset.copy(sortOrder = index)
+    }
 }

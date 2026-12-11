@@ -125,9 +125,13 @@ internal fun LazyListScope.appSettingsItems(
                 checked = prefs.autoDndEnabled && uiState.hasDndPermission,
                 onCheckedChange = { wantEnabled ->
                     if (wantEnabled && !uiState.hasDndPermission) {
-                        context.startActivity(
-                            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-                        )
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                            )
+                        }.onFailure {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                        }
                     } else {
                         onSetAutoDnd(wantEnabled)
                     }
@@ -139,9 +143,13 @@ internal fun LazyListScope.appSettingsItems(
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-                        )
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                            )
+                        }.onFailure {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                        }
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("grant_dnd_button"),

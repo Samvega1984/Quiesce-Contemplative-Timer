@@ -64,6 +64,8 @@ data class MeditationPreset(
     val keepScreenAwake: Boolean? = null,
     @ColumnInfo(name = "stages_json")
     val stagesJson: String = "",
+    @ColumnInfo(name = "sort_order")
+    val sortOrder: Int = 0,
 ) {
     val stages: List<SessionStage> get() = SessionStageCodec.decode(stagesJson)
     val hasStages: Boolean get() = stages.size >= 2

@@ -122,6 +122,7 @@ import com.example.data.quotes.ContemplativeQuotes
 import com.example.service.TimerPhase
 import com.example.ui.StillnessAccessibility
 import com.example.ui.StillnessUiState
+import com.example.ui.components.ReorderableProfileDropdownList
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.LocalHighVisibilityMode
 import kotlinx.coroutines.delay
@@ -133,6 +134,7 @@ fun TimerScreen(
     onNavigateHistory: () -> Unit,
     onNavigateSettings: () -> Unit,
     onSelectPreset: (Long) -> Unit,
+    onReorderPresets: (List<Long>) -> Unit,
     onUpdateDuration: (Int) -> Unit,
     onStartTimer: () -> Unit,
     onPauseTimer: () -> Unit,
@@ -306,8 +308,8 @@ fun TimerScreen(
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
                 .widthIn(max = 560.dp)
+                .fillMaxSize()
                 .align(Alignment.Center)
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -512,42 +514,15 @@ fun TimerScreen(
                     onDismissRequest = { showPresetMenu = false },
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
-                    uiState.presets.forEach { preset ->
-                        val isSelected = preset.id == uiState.activePreset.id
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = preset.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                    )
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                    Text(
-                                        text = when {
-                                            preset.hasStages -> "${preset.effectiveDurationSec / 60}m · ${preset.stages.size} stages"
-                                            preset.isFreeSit -> "Open"
-                                            else -> "${preset.durationSec / 60}m"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            },
-                            onClick = {
-                                showPresetMenu = false
-                                onSelectPreset(preset.id)
-                            },
-                        )
-                    }
+                    ReorderableProfileDropdownList(
+                        presets = uiState.presets,
+                        activePresetId = uiState.activePreset.id,
+                        onSelectPreset = { id ->
+                            showPresetMenu = false
+                            onSelectPreset(id)
+                        },
+                        onReorderPresets = onReorderPresets,
+                    )
                     HorizontalDivider(
                         modifier = Modifier.padding(vertical = 4.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
@@ -967,9 +942,15 @@ fun TimerScreen(
                     onClick = {
                         showDndRationaleDialog = false
                         pendingEnableDndAfterSettings = true
-                        context.startActivity(
-                            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-                        )
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                            )
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                            }
+                        }
                     },
                     modifier = Modifier.testTag("confirm_open_dnd_settings"),
                 ) {
@@ -1344,8 +1325,8 @@ private fun HomeContemplativeQuote(
     val quote = quotes[((quoteIndex % quotes.size) + quotes.size) % quotes.size]
     Column(
         modifier = modifier
-            .fillMaxWidth()
             .widthIn(max = 420.dp)
+            .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .clickable(
                 role = Role.Button,

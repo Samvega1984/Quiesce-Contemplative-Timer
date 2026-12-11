@@ -372,6 +372,7 @@ private fun StillnessAppNav(
                     navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
                 },
                 onSelectPreset = viewModel::selectPreset,
+                onReorderPresets = viewModel::reorderPresets,
                 onUpdateDuration = viewModel::updateActiveDuration,
                 onStartTimer = {
                     if (uiState.preferences.aodTimerEnabled &&
@@ -417,6 +418,7 @@ private fun StillnessAppNav(
                 onUpdatePreset = viewModel::updatePreset,
                 onRenamePreset = viewModel::renamePreset,
                 onCreatePreset = viewModel::createPreset,
+                onReorderPresets = viewModel::reorderPresets,
                 onDeletePreset = viewModel::deletePreset,
                 onPreviewBell = viewModel::previewBell,
                 onPreviewBellStrikes = viewModel::previewBellStrikes,

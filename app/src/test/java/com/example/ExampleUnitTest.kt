@@ -4,9 +4,11 @@ import com.example.audio.AcousticAudioEngine
 import com.example.audio.AmbientSoundSynthesizer
 import com.example.audio.BellSynthesizer
 import com.example.data.MeditationRepository
+import com.example.data.applyPresetOrder
 import com.example.data.backup.RestoredPreferences
 import com.example.data.local.MeditationPreset
 import com.example.data.local.MeditationSession
+import com.example.data.local.StillnessDatabase
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
 import com.example.data.model.IntervalMode
@@ -22,8 +24,11 @@ import com.example.data.backup.BackupManager
 import com.example.data.stats.CalendarDay
 import com.example.data.stats.StreakCalculator
 import com.example.reminder.ReminderScheduler
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import com.example.service.DndManager
 import com.example.service.TimerStateHolder
+import com.example.ui.components.findDragSwapTargetIndex
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Calendar
@@ -560,6 +565,98 @@ class ExampleUnitTest {
     assertTrue(DndManager.isAlreadySilenced(NotificationManager.INTERRUPTION_FILTER_NONE))
     assertTrue(DndManager.isAlreadySilenced(NotificationManager.INTERRUPTION_FILTER_ALARMS))
     assertFalse(DndManager.isAlreadySilenced(NotificationManager.INTERRUPTION_FILTER_ALL))
+  }
+
+  @Test
+  fun defaultTimerPreset_hasNoIntervalBellAndSequentialSortOrder() {
+    val defaults = StillnessDatabase.DEFAULT_PRESETS
+    assertTrue(defaults.isNotEmpty())
+    assertEquals(IntervalMode.OFF, defaults.first().intervalModeEnum)
+    assertEquals(defaults.indices.toList(), defaults.map { it.sortOrder })
+  }
+
+  @Test
+  fun applyPresetOrder_reordersSequentiallyAndPreservesUnlistedPresets() {
+    val presets = listOf(
+      MeditationPreset(id = 1L, name = "Morning Practice", durationSec = 1200, sortOrder = 0),
+      MeditationPreset(id = 2L, name = "Open Session", durationSec = 0, sortOrder = 1),
+      MeditationPreset(id = 3L, name = "Quick Reset", durationSec = 300, sortOrder = 2),
+      MeditationPreset(id = 4L, name = "Deep Session", durationSec = 2700, sortOrder = 3),
+    )
+
+    // Reorder with duplicate and unknown IDs ignored, plus an unlisted preset preserved at the end
+    val reordered = applyPresetOrder(presets, listOf(3L, 1L, 99L, 3L, 4L))
+    assertEquals(listOf(3L, 1L, 4L, 2L), reordered.map { it.id })
+    assertEquals(listOf(0, 1, 2, 3), reordered.map { it.sortOrder })
+  }
+
+  @Test
+  fun dragSwapTargeting_handlesVerticalAndUnequalWidthChipsWithoutOscillation() {
+    // 1. Vertical list (Timer dropdown)
+    val verticalBounds = mapOf(
+      1L to Rect(0f, 0f, 300f, 48f),
+      2L to Rect(0f, 48f, 300f, 96f),
+      3L to Rect(0f, 96f, 300f, 144f),
+    )
+    // Dragging item 1 down past row 2 center (y = 72) swaps to index 1
+    assertEquals(
+      1,
+      findDragSwapTargetIndex(
+        orderedIds = listOf(1L, 2L, 3L),
+        itemBounds = verticalBounds,
+        draggedId = 1L,
+        dragCenter = Offset(150f, 75f),
+        dragDelta = Offset(0f, 4f),
+        verticalOnly = true,
+      ),
+    )
+    // Before crossing row 2 center, does not swap prematurely
+    assertEquals(
+      -1,
+      findDragSwapTargetIndex(
+        orderedIds = listOf(1L, 2L, 3L),
+        itemBounds = verticalBounds,
+        draggedId = 1L,
+        dragCenter = Offset(150f, 65f),
+        dragDelta = Offset(0f, 4f),
+        verticalOnly = true,
+      ),
+    )
+
+    // 2. Unequal-width chips in a 2D FlowRow: wide [0..200] + narrow [208..310]
+    val beforeSwapBounds = mapOf(
+      1L to Rect(0f, 0f, 200f, 48f),
+      2L to Rect(208f, 0f, 310f, 48f),
+    )
+    // Drag narrow chip 2 leftward past wide chip 1 center (x = 100) -> swaps to index 0
+    assertEquals(
+      0,
+      findDragSwapTargetIndex(
+        orderedIds = listOf(1L, 2L),
+        itemBounds = beforeSwapBounds,
+        draggedId = 2L,
+        dragCenter = Offset(95f, 24f),
+        dragDelta = Offset(-5f, 0f),
+        verticalOnly = false,
+      ),
+    )
+    // After swapping, chip 2 is [0..102] and wide chip 1 is [110..310].
+    // Continuing leftward drag must NEVER swap back even if finger is still over chip 1!
+    val afterSwapBounds = mapOf(
+      2L to Rect(0f, 0f, 102f, 48f),
+      1L to Rect(110f, 0f, 310f, 48f),
+    )
+    assertEquals(
+      -1,
+      findDragSwapTargetIndex(
+        orderedIds = listOf(2L, 1L),
+        itemBounds = afterSwapBounds,
+        draggedId = 2L,
+        dragCenter = Offset(130f, 24f),
+        dragDelta = Offset(-5f, 0f),
+        verticalOnly = false,
+      ),
+    )
   }
 }
 

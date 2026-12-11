@@ -63,12 +63,14 @@ import com.example.data.model.BellSound
 import com.example.data.model.IntervalMode
 import com.example.ui.StillnessUiState
 import com.example.ui.components.MultiStageEditorContent
+import com.example.ui.components.ReorderableProfileChipGroup
 
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.sessionSettingsItems(
     uiState: StillnessUiState,
     onSelectPreset: (Long) -> Unit,
     onUpdatePreset: (MeditationPreset) -> Unit,
+    onReorderPresets: (List<Long>) -> Unit,
     onOpenNewPresetDialog: () -> Unit,
     onOpenRenamePresetDialog: () -> Unit,
     onDeletePreset: (Long) -> Unit,
@@ -105,41 +107,34 @@ internal fun LazyListScope.sessionSettingsItems(
     // 1. Session Profiles & Duration
     item {
         SettingsSectionCard(title = "SESSION PROFILES") {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                uiState.presets.forEach { item ->
+            ReorderableProfileChipGroup(
+                presets = uiState.presets,
+                activePresetId = preset.id,
+                onSelectPreset = onSelectPreset,
+                onReorderPresets = onReorderPresets,
+                trailingContent = {
                     FilterChip(
-                        selected = item.id == preset.id,
-                        onClick = { onSelectPreset(item.id) },
-                        label = {
-                            Text(
-                                when {
-                                    item.hasStages -> "${item.name} · ${item.effectiveDurationSec / 60}m"
-                                    item.isFreeSit -> "${item.name} · Open"
-                                    else -> "${item.name} · ${item.durationSec / 60}m"
-                                }
+                        selected = false,
+                        onClick = onOpenNewPresetDialog,
+                        label = { Text("New") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = stringResource(R.string.cd_add_preset),
+                                modifier = Modifier.size(16.dp),
                             )
                         },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary,
-                        ),
+                        modifier = Modifier.testTag("add_preset_chip"),
                     )
-                }
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenNewPresetDialog,
-                    label = { Text("New") },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Rounded.Add,
-                            contentDescription = stringResource(R.string.cd_add_preset),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    },
-                    modifier = Modifier.testTag("add_preset_chip"),
+                },
+            )
+
+            if (uiState.presets.size > 1) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.reorder_profiles_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                 )
             }
 

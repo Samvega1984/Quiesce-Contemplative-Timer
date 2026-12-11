@@ -12,7 +12,7 @@ import com.example.data.model.IntervalMode
 
 @Database(
     entities = [MeditationSession::class, MeditationPreset::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class StillnessDatabase : RoomDatabase() {
@@ -75,6 +75,22 @@ abstract class StillnessDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE presets ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    UPDATE presets
+                    SET sort_order = (
+                        SELECT COUNT(*) FROM presets AS p2 WHERE p2.id < presets.id
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): StillnessDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -83,7 +99,7 @@ abstract class StillnessDatabase : RoomDatabase() {
                     "stillness.db",
                 )
                     .setJournalMode(JournalMode.TRUNCATE)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -96,12 +112,13 @@ abstract class StillnessDatabase : RoomDatabase() {
                 warmupSec = 10,
                 startBell = BellSound.TIBETAN_BOWL.id,
                 startBellStrikes = 1,
-                intervalMode = IntervalMode.HALFWAY.id,
+                intervalMode = IntervalMode.OFF.id,
                 intervalSec = 5 * 60,
                 intervalBell = BellSound.CHIME.id,
                 endBell = BellSound.ZEN_GONG.id,
                 endBellStrikes = 3,
                 ambientSound = AmbientSound.SILENCE.id,
+                sortOrder = 0,
             ),
             MeditationPreset(
                 name = "Open Session",
@@ -115,6 +132,7 @@ abstract class StillnessDatabase : RoomDatabase() {
                 endBell = BellSound.ZEN_GONG.id,
                 endBellStrikes = 3,
                 ambientSound = AmbientSound.SILENCE.id,
+                sortOrder = 1,
             ),
             MeditationPreset(
                 name = "Quick Reset",
@@ -128,6 +146,7 @@ abstract class StillnessDatabase : RoomDatabase() {
                 endBell = BellSound.TINGSHA.id,
                 endBellStrikes = 1,
                 ambientSound = AmbientSound.SILENCE.id,
+                sortOrder = 2,
             ),
             MeditationPreset(
                 name = "Deep Session",
@@ -141,6 +160,7 @@ abstract class StillnessDatabase : RoomDatabase() {
                 endBell = BellSound.ZEN_GONG.id,
                 endBellStrikes = 3,
                 ambientSound = AmbientSound.RAIN.id,
+                sortOrder = 3,
             ),
         )
     }

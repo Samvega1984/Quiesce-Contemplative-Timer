@@ -151,6 +151,7 @@ class BackupManager(private val context: Context) {
                     p.overtimeEnabled?.let { put("overtime_enabled", it) }
                     p.keepScreenAwake?.let { put("keep_screen_awake", it) }
                     if (p.stagesJson.isNotBlank()) put("stages_json", p.stagesJson)
+                    put("sort_order", p.sortOrder)
                 }
             )
         }
@@ -350,10 +351,11 @@ class BackupManager(private val context: Context) {
                     overtimeEnabled = obj.optNullableBoolean("overtime_enabled"),
                     keepScreenAwake = obj.optNullableBoolean("keep_screen_awake"),
                     stagesJson = obj.optString("stages_json", ""),
+                    sortOrder = obj.optInt("sort_order", i),
                 )
             )
         }
-        return list
+        return list.sortedBy { it.sortOrder }
     }
 
     private fun parseJsonPreferences(content: String): RestoredPreferences? {

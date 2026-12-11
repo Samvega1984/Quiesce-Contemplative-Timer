@@ -217,8 +217,8 @@ fun OnboardingScreen(
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 560.dp),
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -280,8 +280,8 @@ fun OnboardingScreen(
                     ) {
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = 560.dp),
+                                .widthIn(max = 560.dp)
+                                .fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -368,8 +368,8 @@ fun OnboardingScreen(
                 ) { currentStep ->
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
                             .widthIn(max = 560.dp)
+                            .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 24.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,

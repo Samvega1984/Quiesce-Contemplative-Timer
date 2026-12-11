@@ -78,6 +78,7 @@ fun SettingsScreen(
     onUpdatePreset: (MeditationPreset) -> Unit,
     onRenamePreset: (MeditationPreset, String) -> Unit,
     onCreatePreset: (String, MeditationPreset) -> Unit,
+    onReorderPresets: (List<Long>) -> Unit,
     onDeletePreset: (Long) -> Unit,
     onPreviewBell: (BellSound) -> Unit,
     onPreviewBellStrikes: (BellSound, Int, Int) -> Unit,
@@ -240,8 +241,8 @@ fun SettingsScreen(
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 600.dp),
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize(),
             ) {
                 // Clean two-tab switcher separating per-profile Session setup from App-wide settings
                 Surface(
@@ -288,6 +289,7 @@ fun SettingsScreen(
                             uiState = uiState,
                             onSelectPreset = onSelectPreset,
                             onUpdatePreset = onUpdatePreset,
+                            onReorderPresets = onReorderPresets,
                             onOpenNewPresetDialog = { showNewPresetDialog = true },
                             onOpenRenamePresetDialog = { showRenamePresetDialog = true },
                             onDeletePreset = onDeletePreset,

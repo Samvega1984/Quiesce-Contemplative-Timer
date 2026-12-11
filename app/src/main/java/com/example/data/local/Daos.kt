@@ -41,10 +41,10 @@ interface SessionDao {
 
 @Dao
 interface PresetDao {
-    @Query("SELECT * FROM presets ORDER BY id ASC")
+    @Query("SELECT * FROM presets ORDER BY sort_order ASC, id ASC")
     fun getAllPresets(): Flow<List<MeditationPreset>>
 
-    @Query("SELECT * FROM presets ORDER BY id ASC")
+    @Query("SELECT * FROM presets ORDER BY sort_order ASC, id ASC")
     suspend fun getAllPresetsOnce(): List<MeditationPreset>
 
     @Query("SELECT * FROM presets WHERE id = :id LIMIT 1")
@@ -53,11 +53,17 @@ interface PresetDao {
     @Query("SELECT COUNT(*) FROM presets")
     suspend fun count(): Int
 
+    @Query("SELECT COALESCE(MAX(sort_order), -1) FROM presets")
+    suspend fun maxSortOrder(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(preset: MeditationPreset): Long
 
     @Update
     suspend fun update(preset: MeditationPreset)
+
+    @Update
+    suspend fun updateAll(presets: List<MeditationPreset>)
 
     @Query("DELETE FROM presets WHERE id = :id")
     suspend fun deleteById(id: Long)

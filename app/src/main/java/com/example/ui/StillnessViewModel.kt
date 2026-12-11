@@ -330,9 +330,19 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     fun createPreset(name: String, basedOn: MeditationPreset) {
         val cleanName = name.trim().ifBlank { "Custom Practice" }
         viewModelScope.launch {
-            val newId = repository.savePreset(basedOn.copy(id = 0L, name = cleanName))
+            val nextOrder = repository.nextPresetSortOrder()
+            val newId = repository.savePreset(
+                basedOn.copy(id = 0L, name = cleanName, sortOrder = nextOrder)
+            )
             prefsRepo.setActivePresetId(newId)
             statusMessage.value = "Preset \"$cleanName\" created"
+        }
+    }
+
+    fun reorderPresets(orderedIds: List<Long>) {
+        if (orderedIds.size < 2) return
+        viewModelScope.launch {
+            repository.reorderPresets(orderedIds)
         }
     }
 
@@ -803,8 +813,9 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
                         shouldRefreshWidgets = true
                     }
                     if (parsed.presetsToInsert.isNotEmpty()) {
+                        var nextOrder = repository.nextPresetSortOrder()
                         parsed.presetsToInsert.forEach { preset ->
-                            repository.savePreset(preset)
+                            repository.savePreset(preset.copy(sortOrder = nextOrder++))
                         }
                     }
                     if (parsed.preferences != null) {
