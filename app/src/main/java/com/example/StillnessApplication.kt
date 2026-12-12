@@ -10,6 +10,7 @@ import com.example.health.HealthConnectManager
 import com.example.reminder.MindfulnessBellScheduler
 import com.example.reminder.ReminderScheduler
 import com.example.service.DndManager
+import com.example.service.WatchNotificationHelper
 import com.example.widget.StillnessWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,7 @@ class StillnessApplication : Application() {
         audioEngine = AcousticAudioEngine(this)
         dndManager = DndManager(this)
         dndManager.recoverStaleDndIfNeeded()
+        WatchNotificationHelper.ensureWatchChannels(this)
         reminderScheduler = ReminderScheduler(this)
         mindfulnessBellScheduler = MindfulnessBellScheduler(this)
         backupManager = BackupManager(this)

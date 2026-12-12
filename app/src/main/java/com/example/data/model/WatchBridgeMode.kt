@@ -12,12 +12,12 @@ enum class WatchBridgeMode(
     STANDARD(
         id = "standard",
         label = "Watch Controls",
-        description = "Shares your active timer and Pause/Stop controls with supported watches without sending extra wrist alerts.",
+        description = "Bridges a quiet session card with live timer and Pause/Stop controls to your watch without wrist vibrations.",
     ),
     WRIST_CUES(
         id = "wrist_cues",
         label = "Wrist Cues",
-        description = "Sends gentle, silent wrist taps with Pause/Stop controls at chosen session milestones across Wear OS, Garmin, and Fitbit.",
+        description = "Bridges active Pause/Stop controls plus gentle wrist vibrations at chosen session milestones across Pixel Watch, Wear OS, Galaxy Watch, Garmin, and Fitbit.",
     ),
     QUIET_WATCH(
         id = "quiet_watch",

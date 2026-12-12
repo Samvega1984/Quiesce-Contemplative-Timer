@@ -71,6 +71,8 @@ import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.StreakCalculator
 import com.example.health.HealthConnectAvailability
 import com.example.health.HealthConnectStatus
+import com.example.service.WatchNotificationDiagnostics
+import com.example.service.WatchNotificationHelper
 import com.example.ui.StillnessUiState
 import com.example.ui.components.DAILY_GOAL_PRESET_SECONDS
 import com.example.ui.components.QuiesceBrandMark
@@ -84,10 +86,11 @@ internal fun LazyListScope.appSettingsItems(
     uiState: StillnessUiState,
     is24HourFormat: Boolean,
     canPostPromoted: Boolean,
+    watchDiagnostics: WatchNotificationDiagnostics,
     onRequestAodNotifPermission: () -> Unit,
     onRequestReminderNotifPermission: () -> Unit,
     onRequestMindfulnessBellNotifPermission: () -> Unit,
-    onRequestWatchNotifPermission: (sendTestAfterGrant: Boolean) -> Unit,
+    onRequestWatchNotifPermission: (WatchPermissionAction) -> Unit,
     onOpenTimePicker: () -> Unit,
     onOpenCustomGoalDialog: () -> Unit,
     onLaunchExportJson: () -> Unit,
@@ -106,6 +109,7 @@ internal fun LazyListScope.appSettingsItems(
     onSetWatchCueOnInterval: (Boolean) -> Unit,
     onSetWatchCueOnEnd: (Boolean) -> Unit,
     onSendTestWatchCue: () -> Unit,
+    onSendDelayedTestWatchCue: () -> Unit,
     onToggleQuoteTradition: (QuoteTradition) -> Unit,
     onSetVibrationFallback: (Boolean) -> Unit,
     onSetSilentMode: (Boolean) -> Unit,
@@ -313,15 +317,8 @@ internal fun LazyListScope.appSettingsItems(
     // 1b. Smartwatch Companion Bridging & Silent Wrist Cues
     item {
         val activeWatchMode = prefs.watchBridgeMode
-        fun isNotifPermissionGranted(): Boolean =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                true
-            }
+        val watchChannelReady = watchDiagnostics.isChannelReadyFor(activeWatchMode)
+        val countdownSec = uiState.watchTestCountdownSec
 
         SettingsSectionCard(title = "SMARTWATCH") {
             Text(
@@ -344,8 +341,13 @@ internal fun LazyListScope.appSettingsItems(
                     FilterChip(
                         selected = isSelected,
                         onClick = {
-                            if (mode == WatchBridgeMode.WRIST_CUES && !isNotifPermissionGranted()) {
-                                onRequestWatchNotifPermission(false)
+                            if (mode != WatchBridgeMode.QUIET_WATCH && !watchDiagnostics.notificationsAllowed) {
+                                val action = if (mode == WatchBridgeMode.WRIST_CUES) {
+                                    WatchPermissionAction.SELECT_WRIST_CUES
+                                } else {
+                                    WatchPermissionAction.SELECT_STANDARD
+                                }
+                                onRequestWatchNotifPermission(action)
                             } else {
                                 onSetWatchBridgeMode(mode)
                             }
@@ -372,88 +374,244 @@ internal fun LazyListScope.appSettingsItems(
                 }
             }
 
-            if (activeWatchMode == WatchBridgeMode.WRIST_CUES) {
-                SectionDivider()
-                Text(
-                    text = "WRIST CUE MILESTONES",
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val milestones = listOf(
-                        Triple("Start", prefs.watchCueOnStart, "watch_cue_start" to onSetWatchCueOnStart),
-                        Triple("Intervals & Stages", prefs.watchCueOnInterval, "watch_cue_interval" to onSetWatchCueOnInterval),
-                        Triple("Ending", prefs.watchCueOnEnd, "watch_cue_end" to onSetWatchCueOnEnd),
+            if (activeWatchMode != WatchBridgeMode.QUIET_WATCH) {
+                if (!watchChannelReady) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = if (!watchDiagnostics.notificationsAllowed) {
+                                    "Notifications are currently turned off for Quiesce. Android uses notifications to bridge controls and cues to your watch."
+                                } else {
+                                    "The smartwatch notification channel for Quiesce is muted in Android Settings."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    if (!watchDiagnostics.notificationsAllowed) {
+                                        onRequestWatchNotifPermission(WatchPermissionAction.ENABLE_NOTIFICATIONS_ONLY)
+                                    } else {
+                                        WatchNotificationHelper.openWatchNotificationSettings(
+                                            context = context,
+                                            mode = activeWatchMode,
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("enable_watch_notifications_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Notifications,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    if (!watchDiagnostics.notificationsAllowed) {
+                                        "Allow Notifications"
+                                    } else {
+                                        "Enable Watch Channel"
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (activeWatchMode == WatchBridgeMode.WRIST_CUES) {
+                    SectionDivider()
+                    Text(
+                        text = "WRIST CUE MILESTONES",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    milestones.forEach { (label, checked, tagAndHandler) ->
-                        val (tag, onToggle) = tagAndHandler
-                        FilterChip(
-                            selected = checked,
-                            onClick = { onToggle(!checked) },
-                            label = { Text(label) },
-                            leadingIcon = if (checked) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.secondary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
-                            ),
-                            modifier = Modifier.testTag(tag),
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val milestones = listOf(
+                            Triple("Start", prefs.watchCueOnStart, "watch_cue_start" to onSetWatchCueOnStart),
+                            Triple("Intervals & Stages", prefs.watchCueOnInterval, "watch_cue_interval" to onSetWatchCueOnInterval),
+                            Triple("Ending", prefs.watchCueOnEnd, "watch_cue_end" to onSetWatchCueOnEnd),
+                        )
+                        milestones.forEach { (label, checked, tagAndHandler) ->
+                            val (tag, onToggle) = tagAndHandler
+                            FilterChip(
+                                selected = checked,
+                                onClick = { onToggle(!checked) },
+                                label = { Text(label) },
+                                leadingIcon = if (checked) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
+                                ),
+                                modifier = Modifier.testTag(tag),
+                            )
+                        }
+                    }
+
+                    if (!prefs.watchCueOnStart && !prefs.watchCueOnInterval && !prefs.watchCueOnEnd) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Select at least one milestone to feel wrist cues during practice.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
 
-                if (!prefs.watchCueOnStart && !prefs.watchCueOnInterval && !prefs.watchCueOnEnd) {
+                SectionDivider()
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            if (!watchDiagnostics.notificationsAllowed) {
+                                onRequestWatchNotifPermission(WatchPermissionAction.SEND_TEST_NOW)
+                            } else {
+                                onSendTestWatchCue()
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("send_test_watch_cue_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Watch,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Send Test")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (!watchDiagnostics.notificationsAllowed) {
+                                onRequestWatchNotifPermission(WatchPermissionAction.SEND_TEST_DELAYED)
+                            } else {
+                                onSendDelayedTestWatchCue()
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("send_delayed_test_watch_cue_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (countdownSec != null) {
+                                "Lock phone · ${countdownSec}s"
+                            } else {
+                                "Test in 5s"
+                            }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Quiesce bridges through Android notifications — no separate watch app or Health permission is required. Make sure Quiesce is enabled under Notifications in your watch companion app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (prefs.keepScreenAwake) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Select at least one milestone to feel wrist cues during practice.",
+                        text = "Pixel Watch tip: tap Test in 5s and lock your phone. If 'Mute notifications when using phone' is on in the Watch app, wrist alerts stay quiet while Keep Screen Dimly Awake is enabled.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = {
-                        if (!isNotifPermissionGranted()) {
-                            onRequestWatchNotifPermission(true)
-                        } else {
-                            onSendTestWatchCue()
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("send_test_watch_cue_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Watch,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                if (prefs.autoDndEnabled) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Note: if your watch syncs Do Not Disturb from your phone, Watch DND may silence wrist taps during sessions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Send Test Wrist Cue")
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Allow Quiesce in your watch companion app (Wear OS, Galaxy Wearable, Garmin Connect, or Fitbit) to mirror silent cues to your wrist.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(
+                        onClick = {
+                            WatchNotificationHelper.openWatchNotificationSettings(
+                                context = context,
+                                mode = activeWatchMode,
+                            )
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("open_watch_notif_settings_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Notifications,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Notification Settings")
+                    }
+
+                    val companion = watchDiagnostics.companionApp
+                    if (companion != null) {
+                        TextButton(
+                            onClick = {
+                                WatchNotificationHelper.openWatchCompanionApp(
+                                    context = context,
+                                    packageName = companion.packageName,
+                                )
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("open_watch_companion_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Watch,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Open ${companion.label}")
+                        }
+                    }
+                }
             }
         }
     }

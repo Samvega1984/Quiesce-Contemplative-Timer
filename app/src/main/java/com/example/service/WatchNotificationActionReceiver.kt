@@ -17,12 +17,10 @@ class WatchNotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
 
-        // Always clear any transient wrist-cue card once acted upon
-        WatchNotificationHelper.cancelWatchCue(context)
-
         val currentState = TimerStateHolder.state.value
         if (!currentState.isActiveSession) {
             // Stale bridged tap after session already ended: ignore cleanly and clear stray cards
+            WatchNotificationHelper.cancelWatchCue(context)
             return
         }
 
@@ -38,9 +36,11 @@ class WatchNotificationActionReceiver : BroadcastReceiver() {
                 }
             }
             MeditationTimerService.ACTION_STOP_FINISH -> {
+                WatchNotificationHelper.cancelWatchCue(context)
                 MeditationTimerService.stop(context, logElapsed = true)
             }
             MeditationTimerService.ACTION_FINISH_OVERTIME -> {
+                WatchNotificationHelper.cancelWatchCue(context)
                 MeditationTimerService.finishOvertime(context)
             }
         }

@@ -66,10 +66,20 @@ import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
 import com.example.data.model.WatchBridgeMode
 import com.example.data.quotes.QuoteTradition
+import com.example.service.WatchNotificationHelper
 import com.example.ui.StillnessUiState
 import com.example.ui.components.CustomDailyGoalDialog
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 
 private enum class SettingsTab { SESSION, APP }
+internal enum class WatchPermissionAction {
+    ENABLE_NOTIFICATIONS_ONLY,
+    SELECT_STANDARD,
+    SELECT_WRIST_CUES,
+    SEND_TEST_NOW,
+    SEND_TEST_DELAYED,
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,6 +113,7 @@ fun SettingsScreen(
     onSetWatchCueOnInterval: (Boolean) -> Unit,
     onSetWatchCueOnEnd: (Boolean) -> Unit,
     onSendTestWatchCue: () -> Unit,
+    onSendDelayedTestWatchCue: () -> Unit,
     onToggleQuoteTradition: (QuoteTradition) -> Unit,
     onSetVibrationFallback: (Boolean) -> Unit,
     onSetSilentMode: (Boolean) -> Unit,
@@ -134,6 +145,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
     val is24HourFormat = remember(context) { DateFormat.is24HourFormat(context) }
 
     val preset = uiState.activePreset
@@ -144,6 +156,9 @@ fun SettingsScreen(
     var showRenamePresetDialog by remember { mutableStateOf(false) }
     var showTimePickerDialog by remember { mutableStateOf(false) }
     var showCustomGoalDialog by remember { mutableStateOf(false) }
+    var watchDiagnostics by remember {
+        mutableStateOf(WatchNotificationHelper.inspectDiagnostics(context))
+    }
     var canPostPromoted by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= 36) {
@@ -155,12 +170,13 @@ fun SettingsScreen(
         )
     }
 
-    // Refresh DND & Live Updates permission status whenever returning from Android System Settings
+    // Refresh DND, Health Connect, Watch notification & Live Updates status whenever returning from Android Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 onRefreshDndPermission()
                 onRefreshHealthConnectStatus()
+                watchDiagnostics = WatchNotificationHelper.inspectDiagnostics(context)
                 if (Build.VERSION.SDK_INT >= 36) {
                     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                     canPostPromoted = nm?.canPostPromotedNotifications() ?: true
@@ -211,17 +227,31 @@ fun SettingsScreen(
         }
     }
 
-    var pendingTestWatchCueAfterPermission by remember { mutableStateOf(false) }
+    var pendingWatchAction by remember { mutableStateOf<WatchPermissionAction?>(null) }
     val watchNotifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        val sendTest = pendingTestWatchCueAfterPermission
-        pendingTestWatchCueAfterPermission = false
+        val action = pendingWatchAction
+        pendingWatchAction = null
+        watchDiagnostics = WatchNotificationHelper.inspectDiagnostics(context)
         if (granted) {
-            if (sendTest) {
-                onSendTestWatchCue()
-            } else {
-                onSetWatchBridgeMode(WatchBridgeMode.WRIST_CUES)
+            when (action) {
+                WatchPermissionAction.SELECT_STANDARD -> onSetWatchBridgeMode(WatchBridgeMode.STANDARD)
+                WatchPermissionAction.SELECT_WRIST_CUES -> onSetWatchBridgeMode(WatchBridgeMode.WRIST_CUES)
+                WatchPermissionAction.SEND_TEST_NOW -> onSendTestWatchCue()
+                WatchPermissionAction.SEND_TEST_DELAYED -> onSendDelayedTestWatchCue()
+                WatchPermissionAction.ENABLE_NOTIFICATIONS_ONLY, null -> Unit
+            }
+        } else {
+            when (action) {
+                WatchPermissionAction.SELECT_STANDARD -> onSetWatchBridgeMode(WatchBridgeMode.STANDARD)
+                WatchPermissionAction.SELECT_WRIST_CUES -> onSetWatchBridgeMode(WatchBridgeMode.WRIST_CUES)
+                else -> Unit
+            }
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(
+                    "Enable notifications for Quiesce in Notification Settings to bridge to your watch"
+                )
             }
         }
     }
@@ -344,6 +374,7 @@ fun SettingsScreen(
                             uiState = uiState,
                             is24HourFormat = is24HourFormat,
                             canPostPromoted = canPostPromoted,
+                            watchDiagnostics = watchDiagnostics,
                             onRequestAodNotifPermission = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     aodNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -359,10 +390,17 @@ fun SettingsScreen(
                                     mindfulnessBellNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             },
-                            onRequestWatchNotifPermission = { sendTestAfterGrant ->
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    pendingTestWatchCueAfterPermission = sendTestAfterGrant
+                            onRequestWatchNotifPermission = { action ->
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !WatchNotificationHelper.hasRuntimeNotificationPermission(context)
+                                ) {
+                                    pendingWatchAction = action
                                     watchNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    WatchNotificationHelper.openWatchNotificationSettings(
+                                        context = context,
+                                        mode = prefs.watchBridgeMode,
+                                    )
                                 }
                             },
                             onOpenTimePicker = { showTimePickerDialog = true },
@@ -393,6 +431,7 @@ fun SettingsScreen(
                             onSetWatchCueOnInterval = onSetWatchCueOnInterval,
                             onSetWatchCueOnEnd = onSetWatchCueOnEnd,
                             onSendTestWatchCue = onSendTestWatchCue,
+                            onSendDelayedTestWatchCue = onSendDelayedTestWatchCue,
                             onToggleQuoteTradition = onToggleQuoteTradition,
                             onSetVibrationFallback = onSetVibrationFallback,
                             onSetSilentMode = onSetSilentMode,

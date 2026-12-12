@@ -24,8 +24,10 @@
     <string name="notif_channel_timer_desc">Ongoing countdown and audio playback during meditation sessions</string>
     <string name="notif_channel_aod_timer_name">Always-On Display Timer</string>
     <string name="notif_channel_aod_timer_desc">Silent live countdown shown on your Lock Screen and Always-On Display during sessions</string>
+    <string name="notif_channel_watch_controls_name">Smartwatch Session Controls</string>
+    <string name="notif_channel_watch_controls_desc">Quiet companion card bridged to your smartwatch during active sessions for Pause and Stop controls</string>
     <string name="notif_channel_watch_cue_name">Smartwatch Wrist Cues</string>
-    <string name="notif_channel_watch_cue_desc">Gentle, silent haptic cues bridged to your paired smartwatch at session milestones</string>
+    <string name="notif_channel_watch_cue_desc">Gentle haptic cues bridged to your smartwatch at session start, intervals, and completion</string>
     <string name="notif_channel_reminder_name">Daily Practice Reminder</string>
     <string name="notif_channel_reminder_desc">Single daily reminder for your contemplative practice</string>
     <string name="notif_channel_mindfulness_bell_name">Bell of Mindfulness</string>

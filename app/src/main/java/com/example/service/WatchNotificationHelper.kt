@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -28,19 +29,53 @@ enum class WatchCueEvent {
 data class WatchCueCopy(
     val title: String,
     val body: String,
+    /**
+     * Auto-dismiss duration in milliseconds. `0L` keeps active-session watch cards alive
+     * until updated or explicitly cancelled when the session ends (avoiding premature
+     * dismissal before Bluetooth bridging delivers the notification to Wear OS).
+     */
     val timeoutMs: Long,
     val includeSessionControls: Boolean,
     val isOvertime: Boolean = false,
 )
 
+data class WatchCompanionApp(
+    val packageName: String,
+    val label: String,
+)
+
+data class WatchNotificationDiagnostics(
+    val notificationsAllowed: Boolean = true,
+    val controlsChannelEnabled: Boolean = true,
+    val cueChannelEnabled: Boolean = true,
+    val companionApp: WatchCompanionApp? = null,
+) {
+    fun isChannelReadyFor(mode: WatchBridgeMode): Boolean = when (mode) {
+        WatchBridgeMode.QUIET_WATCH -> true
+        WatchBridgeMode.STANDARD -> notificationsAllowed && controlsChannelEnabled
+        WatchBridgeMode.WRIST_CUES -> notificationsAllowed && cueChannelEnabled
+    }
+}
+
 /**
- * Handles smartwatch-friendly notification bridging (`WearableExtender`, Live Updates,
- * `setLocalOnly` quiet mode, and silent haptic wrist cues across Wear OS, Galaxy Watch,
- * Garmin, and Fitbit) without requiring a separate watch app.
+ * Handles smartwatch-friendly notification bridging across Pixel Watch / Wear OS,
+ * Galaxy Watch, Garmin, and Fitbit without requiring a separate watch app.
+ *
+ * Key Wear OS bridging rules respected here:
+ * 1. Ongoing foreground-service notifications (`setOngoing(true)`) are dropped by Wear OS
+ *    bridging on Pixel Watch (Wear OS 4/5/6). We therefore bridge a dedicated non-ongoing
+ *    companion card (`NOTIFICATION_ID_WATCH_CUE`) whenever Watch Controls or Wrist Cues is on.
+ * 2. Active-session watch cards do NOT use short auto-timeouts (which previously caused cards
+ *    to self-cancel before Bluetooth bridging or while the phone screen was awake); they remain
+ *    accessible in the watch tray for Pause/Stop controls and are cancelled when the session ends.
+ * 3. Wrist Cues use a dedicated `IMPORTANCE_HIGH`, vibration-enabled channel (`v2`) so Wear OS
+ *    reliably surfaces and vibrates on the wrist while remaining acoustically silent on the phone.
  */
 object WatchNotificationHelper {
 
-    const val CHANNEL_ID_WATCH_CUE = "stillness_watch_cue_channel"
+    private const val LEGACY_CHANNEL_ID_WATCH_CUE = "stillness_watch_cue_channel"
+    const val CHANNEL_ID_WATCH_CONTROLS = "stillness_watch_controls_channel"
+    const val CHANNEL_ID_WATCH_CUE = "stillness_watch_cue_channel_v2"
     const val NOTIFICATION_ID_WATCH_CUE = 1002
 
     const val BRIDGE_TAG_TIMER = "quiesce_timer"
@@ -48,21 +83,32 @@ object WatchNotificationHelper {
     const val DISMISSAL_ID_SESSION = "quiesce_active_session"
     const val DISMISSAL_ID_CUE = "quiesce_wrist_cue_card"
 
-    private const val TIMEOUT_ACTIVE_CUE_MS = 5_500L
-    private const val TIMEOUT_END_CUE_MS = 8_000L
-    private const val TIMEOUT_TEST_CUE_MS = 5_000L
+    private const val TIMEOUT_ACTIVE_CARD_MS = 0L
+    private const val TIMEOUT_END_CUE_MS = 30_000L
+    private const val TIMEOUT_TEST_CUE_MS = 25_000L
 
-    private val GENTLE_WRIST_VIBRATION = longArrayOf(0L, 110L)
+    private val GENTLE_WRIST_VIBRATION = longArrayOf(0L, 140L)
+
+    private val KNOWN_WATCH_COMPANIONS = listOf(
+        WatchCompanionApp("com.google.android.apps.wear.companion", "Pixel Watch"),
+        WatchCompanionApp("com.google.android.wearable.app", "Wear OS"),
+        WatchCompanionApp("com.samsung.android.app.watchmanager", "Galaxy Wearable"),
+        WatchCompanionApp("com.garmin.android.apps.connectmobile", "Garmin Connect"),
+        WatchCompanionApp("com.fitbit.FitbitMobile", "Fitbit"),
+    )
+
+    @Volatile
+    private var lastPostedChannelId: String? = null
 
     /**
-     * Returns whether the ongoing session notification should be eligible to bridge
-     * to paired smartwatches (true unless the user explicitly selected Quiet Watch).
+     * Returns whether an active session should bridge a companion card to paired smartwatches
+     * (true for Watch Controls and Wrist Cues; false for Quiet Watch).
      */
     fun shouldBridgeSessionNotification(mode: WatchBridgeMode): Boolean =
         mode != WatchBridgeMode.QUIET_WATCH
 
     /**
-     * Pure decision helper for whether a transient silent wrist cue should be bridged
+     * Pure decision helper for whether an alerting haptic wrist cue should be bridged
      * for a given meditation milestone.
      */
     fun shouldSendWatchCue(
@@ -95,25 +141,25 @@ object WatchNotificationHelper {
             WatchCueEvent.START -> WatchCueCopy(
                 title = safeName,
                 body = detail?.takeIf { it.isNotBlank() } ?: "Session begun",
-                timeoutMs = TIMEOUT_ACTIVE_CUE_MS,
+                timeoutMs = TIMEOUT_ACTIVE_CARD_MS,
                 includeSessionControls = true,
             )
             WatchCueEvent.INTERVAL -> WatchCueCopy(
                 title = safeName,
                 body = detail?.takeIf { it.isNotBlank() } ?: "Mindfulness chime",
-                timeoutMs = TIMEOUT_ACTIVE_CUE_MS,
+                timeoutMs = TIMEOUT_ACTIVE_CARD_MS,
                 includeSessionControls = true,
             )
             WatchCueEvent.STAGE -> WatchCueCopy(
                 title = safeName,
                 body = detail?.takeIf { it.isNotBlank() } ?: "Next stage",
-                timeoutMs = TIMEOUT_ACTIVE_CUE_MS,
+                timeoutMs = TIMEOUT_ACTIVE_CARD_MS,
                 includeSessionControls = true,
             )
             WatchCueEvent.OVERTIME_ENTER -> WatchCueCopy(
                 title = safeName,
                 body = detail?.takeIf { it.isNotBlank() } ?: "Ending bell · Continuing in overtime",
-                timeoutMs = TIMEOUT_END_CUE_MS,
+                timeoutMs = TIMEOUT_ACTIVE_CARD_MS,
                 includeSessionControls = true,
                 isOvertime = true,
             )
@@ -124,34 +170,60 @@ object WatchNotificationHelper {
                 includeSessionControls = false,
             )
             WatchCueEvent.TEST -> WatchCueCopy(
-                title = "Quiesce · Wrist Cue",
-                body = "Gentle silent cue ready on your watch",
+                title = "Quiesce · Watch Connected",
+                body = "Your watch is receiving Quiesce notifications",
                 timeoutMs = TIMEOUT_TEST_CUE_MS,
                 includeSessionControls = false,
             )
         }
     }
 
+    fun hasRuntimeNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun canPostNotifications(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return false
-        }
+        if (!hasRuntimeNotificationPermission(context)) return false
         return runCatching {
             NotificationManagerCompat.from(context).areNotificationsEnabled()
         }.getOrDefault(true)
     }
 
     fun ensureWatchCueChannel(context: Context) {
+        ensureWatchChannels(context)
+    }
+
+    fun ensureWatchChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val channel = NotificationChannel(
+
+        // Remove the legacy IMPORTANCE_DEFAULT cue channel so upgraders cleanly get the
+        // IMPORTANCE_HIGH vibrating channel without duplicate entries in Android Settings.
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_WATCH_CUE) }
+
+        val controlsChannel = NotificationChannel(
+            CHANNEL_ID_WATCH_CONTROLS,
+            context.getString(R.string.notif_channel_watch_controls_name),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = context.getString(R.string.notif_channel_watch_controls_desc)
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            if (nm.isNotificationPolicyAccessGranted) {
+                setBypassDnd(true)
+            }
+        }
+
+        val cueChannel = NotificationChannel(
             CHANNEL_ID_WATCH_CUE,
             context.getString(R.string.notif_channel_watch_cue_name),
-            NotificationManager.IMPORTANCE_DEFAULT,
+            NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             description = context.getString(R.string.notif_channel_watch_cue_desc)
             setShowBadge(false)
@@ -163,7 +235,82 @@ object WatchNotificationHelper {
                 setBypassDnd(true)
             }
         }
-        nm.createNotificationChannel(channel)
+
+        nm.createNotificationChannel(controlsChannel)
+        nm.createNotificationChannel(cueChannel)
+    }
+
+    fun inspectDiagnostics(context: Context): WatchNotificationDiagnostics {
+        ensureWatchChannels(context)
+        val notificationsAllowed = canPostNotifications(context)
+        var controlsEnabled = notificationsAllowed
+        var cueEnabled = notificationsAllowed
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notificationsAllowed) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val controls = nm?.getNotificationChannel(CHANNEL_ID_WATCH_CONTROLS)
+            val cue = nm?.getNotificationChannel(CHANNEL_ID_WATCH_CUE)
+            if (controls != null) {
+                controlsEnabled = controls.importance != NotificationManager.IMPORTANCE_NONE
+            }
+            if (cue != null) {
+                cueEnabled = cue.importance != NotificationManager.IMPORTANCE_NONE
+            }
+        }
+        val companion = findInstalledWatchCompanion(context)
+        return WatchNotificationDiagnostics(
+            notificationsAllowed = notificationsAllowed,
+            controlsChannelEnabled = controlsEnabled,
+            cueChannelEnabled = cueEnabled,
+            companionApp = companion,
+        )
+    }
+
+    fun findInstalledWatchCompanion(context: Context): WatchCompanionApp? {
+        val pm = context.packageManager
+        return KNOWN_WATCH_COMPANIONS.firstOrNull { app ->
+            runCatching { pm.getLaunchIntentForPackage(app.packageName) != null }.getOrDefault(false)
+        }
+    }
+
+    fun openWatchNotificationSettings(context: Context, mode: WatchBridgeMode) {
+        ensureWatchChannels(context)
+        val notificationsAllowed = canPostNotifications(context)
+        val targetIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notificationsAllowed) {
+            val channelId = if (mode == WatchBridgeMode.WRIST_CUES) {
+                CHANNEL_ID_WATCH_CUE
+            } else {
+                CHANNEL_ID_WATCH_CONTROLS
+            }
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+            }
+        } else {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        }
+        runCatching {
+            context.startActivity(targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            runCatching {
+                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+            }
+        }
+    }
+
+    fun openWatchCompanionApp(context: Context, packageName: String): Boolean {
+        val launchIntent = runCatching {
+            context.packageManager.getLaunchIntentForPackage(packageName)
+        }.getOrNull() ?: return false
+        return runCatching {
+            context.startActivity(launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
     }
 
     fun createActionPendingIntent(
@@ -233,9 +380,82 @@ object WatchNotificationHelper {
     }
 
     /**
-     * Posts a silent, non-ongoing notification tailored to bridge cleanly across Wear OS,
-     * Galaxy Watch, Garmin, and Fitbit, then auto-dismisses after a few seconds so it
-     * never clutters the phone shade or watch tray.
+     * Posts or quietly updates a non-ongoing bridged session card (`CHANNEL_ID_WATCH_CONTROLS`)
+     * so Pixel Watch / Wear OS displays the active timer and Pause/Resume/Stop actions in the
+     * watch notification tray without buzzing the wrist.
+     */
+    fun postWatchControlsCard(
+        context: Context,
+        title: String,
+        body: String,
+        isPaused: Boolean,
+        isOvertime: Boolean = false,
+        canFinishAndLog: Boolean = false,
+        chronometerBaseWallMs: Long? = null,
+        chronometerCountDown: Boolean = true,
+    ): Boolean {
+        if (!canPostNotifications(context)) return false
+        ensureWatchChannels(context)
+
+        val openIntent = createOpenAppPendingIntent(context)
+        val actions = buildSessionActions(
+            context = context,
+            isPaused = isPaused,
+            isOvertime = isOvertime,
+            canFinishAndLog = canFinishAndLog,
+        )
+
+        val wearableExtender = NotificationCompat.WearableExtender()
+            .setBridgeTag(BRIDGE_TAG_TIMER)
+            .setDismissalId(DISMISSAL_ID_SESSION)
+            .apply {
+                actions.forEach { addAction(it) }
+            }
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID_WATCH_CONTROLS)
+            .setSmallIcon(R.drawable.ic_qs_stillness)
+            .setContentTitle(title.ifBlank { "Quiesce" })
+            .setContentText(body)
+            .setAutoCancel(false)
+            .setOngoing(false)
+            .setLocalOnly(false)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openIntent)
+            .extend(wearableExtender)
+
+        if (!isPaused && chronometerBaseWallMs != null) {
+            builder
+                .setShowWhen(true)
+                .setWhen(chronometerBaseWallMs)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(chronometerCountDown)
+        } else {
+            builder
+                .setShowWhen(false)
+                .setUsesChronometer(false)
+                .setChronometerCountDown(false)
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            builder.setSound(null).setVibrate(longArrayOf()).setDefaults(0)
+        }
+
+        actions.forEach { builder.addAction(it) }
+
+        return notifyWatchCard(
+            context = context,
+            channelId = CHANNEL_ID_WATCH_CONTROLS,
+            notification = builder.build(),
+            repostOnChannelSwitch = false,
+        )
+    }
+
+    /**
+     * Posts a non-ongoing, acoustically silent haptic cue tailored to bridge reliably across
+     * Pixel Watch / Wear OS, Galaxy Watch, Garmin, and Fitbit.
      *
      * @return true if the cue notification was posted.
      */
@@ -245,19 +465,14 @@ object WatchNotificationHelper {
         presetName: String,
         detail: String? = null,
         canFinishAndLog: Boolean = false,
+        chronometerBaseWallMs: Long? = null,
+        chronometerCountDown: Boolean = true,
     ): Boolean {
         if (!canPostNotifications(context)) return false
-        ensureWatchCueChannel(context)
+        ensureWatchChannels(context)
 
         val copy = buildWatchCueCopy(event = event, presetName = presetName, detail = detail)
-        val openIntent = PendingIntent.getActivity(
-            context,
-            200,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val openIntent = createOpenAppPendingIntent(context)
 
         val actions = if (copy.includeSessionControls) {
             buildSessionActions(
@@ -272,7 +487,7 @@ object WatchNotificationHelper {
 
         val wearableExtender = NotificationCompat.WearableExtender()
             .setBridgeTag(BRIDGE_TAG_CUE)
-            .setDismissalId(DISMISSAL_ID_CUE)
+            .setDismissalId(if (copy.includeSessionControls) DISMISSAL_ID_SESSION else DISMISSAL_ID_CUE)
             .apply {
                 actions.forEach { addAction(it) }
             }
@@ -281,18 +496,32 @@ object WatchNotificationHelper {
             .setSmallIcon(R.drawable.ic_qs_stillness)
             .setContentTitle(copy.title)
             .setContentText(copy.body)
-            .setAutoCancel(true)
+            .setAutoCancel(!copy.includeSessionControls)
             .setOngoing(false)
             .setLocalOnly(false)
             .setOnlyAlertOnce(false)
-            .setWhen(System.currentTimeMillis())
-            .setShowWhen(true)
-            .setTimeoutAfter(copy.timeoutMs)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openIntent)
             .extend(wearableExtender)
+
+        if (copy.includeSessionControls && chronometerBaseWallMs != null) {
+            builder
+                .setShowWhen(true)
+                .setWhen(chronometerBaseWallMs)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(chronometerCountDown)
+        } else {
+            builder
+                .setShowWhen(true)
+                .setWhen(System.currentTimeMillis())
+                .setUsesChronometer(false)
+        }
+
+        if (copy.timeoutMs > 0L) {
+            builder.setTimeoutAfter(copy.timeoutMs)
+        }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             builder.setSound(null).setVibrate(GENTLE_WRIST_VIBRATION)
@@ -300,15 +529,45 @@ object WatchNotificationHelper {
 
         actions.forEach { builder.addAction(it) }
 
+        return notifyWatchCard(
+            context = context,
+            channelId = CHANNEL_ID_WATCH_CUE,
+            notification = builder.build(),
+            repostOnChannelSwitch = true,
+        )
+    }
+
+    private fun notifyWatchCard(
+        context: Context,
+        channelId: String,
+        notification: Notification,
+        repostOnChannelSwitch: Boolean,
+    ): Boolean {
         return runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return false
-            nm.notify(NOTIFICATION_ID_WATCH_CUE, builder.build())
+            if (repostOnChannelSwitch && lastPostedChannelId != null && lastPostedChannelId != channelId) {
+                nm.cancel(NOTIFICATION_ID_WATCH_CUE)
+            }
+            nm.notify(NOTIFICATION_ID_WATCH_CUE, notification)
+            lastPostedChannelId = channelId
             true
         }.getOrDefault(false)
     }
 
+    private fun createOpenAppPendingIntent(context: Context): PendingIntent {
+        return PendingIntent.getActivity(
+            context,
+            200,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
     fun cancelWatchCue(context: Context) {
+        lastPostedChannelId = null
         runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(NOTIFICATION_ID_WATCH_CUE)

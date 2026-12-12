@@ -389,7 +389,7 @@ private fun StillnessAppNav(
                 onUpdateDuration = viewModel::updateActiveDuration,
                 onStartTimer = {
                     val needsNotificationPermission = uiState.preferences.aodTimerEnabled ||
-                        uiState.preferences.watchBridgeMode == com.example.data.model.WatchBridgeMode.WRIST_CUES
+                        uiState.preferences.watchBridgeMode != com.example.data.model.WatchBridgeMode.QUIET_WATCH
                     if (needsNotificationPermission &&
                         !askedAodNotifPermission &&
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -456,6 +456,7 @@ private fun StillnessAppNav(
                 onSetWatchCueOnInterval = viewModel::setWatchCueOnInterval,
                 onSetWatchCueOnEnd = viewModel::setWatchCueOnEnd,
                 onSendTestWatchCue = viewModel::sendTestWatchCue,
+                onSendDelayedTestWatchCue = viewModel::sendDelayedTestWatchCue,
                 onToggleQuoteTradition = viewModel::toggleQuoteTradition,
                 onSetVibrationFallback = viewModel::setVibrationFallback,
                 onSetSilentMode = viewModel::setSilentMode,

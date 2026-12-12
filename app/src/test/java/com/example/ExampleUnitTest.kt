@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Rect
 import com.example.service.DndManager
 import com.example.service.MeditationTimerService
 import com.example.service.WatchCueEvent
+import com.example.service.WatchNotificationDiagnostics
 import com.example.service.WatchNotificationHelper
 import com.example.service.TimerPhase
 import com.example.service.TimerStateHolder
@@ -924,7 +925,7 @@ class ExampleUnitTest {
       ),
     )
 
-    // Watch cue copy includes session controls only while session is active
+    // Active watch cue cards persist (timeoutMs == 0L) until updated or cancelled when the session ends
     val startCopy = WatchNotificationHelper.buildWatchCueCopy(
       event = WatchCueEvent.START,
       presetName = "Morning Practice",
@@ -932,7 +933,7 @@ class ExampleUnitTest {
     )
     assertTrue(startCopy.includeSessionControls)
     assertFalse(startCopy.isOvertime)
-    assertTrue(startCopy.timeoutMs in 4_000L..10_000L)
+    assertEquals(0L, startCopy.timeoutMs)
 
     val overtimeCopy = WatchNotificationHelper.buildWatchCueCopy(
       event = WatchCueEvent.OVERTIME_ENTER,
@@ -940,6 +941,7 @@ class ExampleUnitTest {
     )
     assertTrue(overtimeCopy.includeSessionControls)
     assertTrue(overtimeCopy.isOvertime)
+    assertEquals(0L, overtimeCopy.timeoutMs)
 
     val endCopy = WatchNotificationHelper.buildWatchCueCopy(
       event = WatchCueEvent.END,
@@ -947,6 +949,33 @@ class ExampleUnitTest {
     )
     assertEquals("Quiesce", endCopy.title)
     assertFalse(endCopy.includeSessionControls)
+    assertTrue(endCopy.timeoutMs >= 20_000L)
+
+    val testCopy = WatchNotificationHelper.buildWatchCueCopy(
+      event = WatchCueEvent.TEST,
+      presetName = "Morning Practice",
+    )
+    assertFalse(testCopy.includeSessionControls)
+    assertTrue(testCopy.timeoutMs >= 20_000L)
+
+    // Diagnostics readiness per WatchBridgeMode
+    val onlyControlsEnabled = WatchNotificationDiagnostics(
+      notificationsAllowed = true,
+      controlsChannelEnabled = true,
+      cueChannelEnabled = false,
+    )
+    assertTrue(onlyControlsEnabled.isChannelReadyFor(WatchBridgeMode.STANDARD))
+    assertFalse(onlyControlsEnabled.isChannelReadyFor(WatchBridgeMode.WRIST_CUES))
+    assertTrue(onlyControlsEnabled.isChannelReadyFor(WatchBridgeMode.QUIET_WATCH))
+
+    val blockedNotifs = WatchNotificationDiagnostics(
+      notificationsAllowed = false,
+      controlsChannelEnabled = false,
+      cueChannelEnabled = false,
+    )
+    assertFalse(blockedNotifs.isChannelReadyFor(WatchBridgeMode.STANDARD))
+    assertFalse(blockedNotifs.isChannelReadyFor(WatchBridgeMode.WRIST_CUES))
+    assertTrue(blockedNotifs.isChannelReadyFor(WatchBridgeMode.QUIET_WATCH))
   }
 
   @Test

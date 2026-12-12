@@ -276,8 +276,12 @@ class MeditationTimerService : Service() {
                 watchCueOnStart = prefs.watchCueOnStart
                 watchCueOnInterval = prefs.watchCueOnInterval
                 watchCueOnEnd = prefs.watchCueOnEnd
-                if (watchBridgeMode == WatchBridgeMode.QUIET_WATCH && prevWatchMode != WatchBridgeMode.QUIET_WATCH) {
-                    WatchNotificationHelper.cancelWatchCue(this@MeditationTimerService)
+                if (watchBridgeMode != prevWatchMode) {
+                    if (watchBridgeMode == WatchBridgeMode.QUIET_WATCH) {
+                        WatchNotificationHelper.cancelWatchCue(this@MeditationTimerService)
+                    } else {
+                        syncWatchControlsCardForCurrentState()
+                    }
                 }
                 if (aodTimerEnabled != prevAod || watchBridgeMode != prevWatchMode) {
                     lastNotificationSec = -1L
@@ -449,6 +453,9 @@ class MeditationTimerService : Service() {
                         sessionStartWallMillis = sessionStartWallMillis,
                     )
                 }
+                if (WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
+                    syncWatchControlsCardForCurrentState()
+                }
                 startTickLoop(inWarmup = true)
                 StillnessTileService.requestRefresh(this@MeditationTimerService)
             } else {
@@ -491,6 +498,8 @@ class MeditationTimerService : Service() {
             preset = preset,
             detail = startCueDetail,
             canFinishAndLog = false,
+            chronometerBaseWallMs = if (preset.isFreeSit) sessionStartWallMillis else sessionStartWallMillis + totalMs,
+            chronometerCountDown = !preset.isFreeSit,
         )
         app.audioEngine.playBell(
             sound = startSound,
@@ -527,6 +536,9 @@ class MeditationTimerService : Service() {
         lastNotificationSec = -1L
         lastAodProgressBucket = 0
         postActiveNotificationForCurrentState()
+        if (!startCuePosted && WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
+            syncWatchControlsCardForCurrentState()
+        }
         StillnessTileService.requestRefresh(this)
         startTickLoop(inWarmup = false)
     }
@@ -605,6 +617,8 @@ class MeditationTimerService : Service() {
                                         preset = preset,
                                         detail = "Mindfulness chime · ${formatElapsedClock(elapsedMs)}",
                                         canFinishAndLog = elapsedSec >= 30,
+                                        chronometerBaseWallMs = System.currentTimeMillis() - elapsedMs,
+                                        chronometerCountDown = false,
                                     )
                                     app.audioEngine.playBell(
                                         sound = intervalSound,
@@ -629,6 +643,8 @@ class MeditationTimerService : Service() {
                                     preset = preset,
                                     detail = "Mindfulness chime · ${formatElapsedClock(elapsedMs)}",
                                     canFinishAndLog = elapsedSec >= 30,
+                                    chronometerBaseWallMs = System.currentTimeMillis() - elapsedMs,
+                                    chronometerCountDown = false,
                                 )
                                 app.audioEngine.playBell(
                                     sound = bellSound,
@@ -656,6 +672,9 @@ class MeditationTimerService : Service() {
                         notifiedCanFinish = true
                         if (aodTimerEnabled) {
                             postActiveNotificationForCurrentState()
+                        }
+                        if (WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
+                            syncWatchControlsCardForCurrentState()
                         }
                     }
 
@@ -714,6 +733,8 @@ class MeditationTimerService : Service() {
                             preset = preset,
                             detail = "${preCueMins}m remaining",
                             canFinishAndLog = elapsedSec >= 30,
+                            chronometerBaseWallMs = System.currentTimeMillis() + remaining,
+                            chronometerCountDown = true,
                         )
                         app.audioEngine.playBell(
                             sound = preBellSound,
@@ -726,6 +747,7 @@ class MeditationTimerService : Service() {
 
                     // Check interval & stage transition milestones
                     val milestones = TimerStateHolder.state.value.intervalMilestonesSec
+                    var milestoneWatchCuePosted = false
                     for (mark in milestones) {
                         if (elapsedSec >= mark && firedIntervals.add(mark)) {
                             val isStageBoundary = mark in activeStageBoundaries
@@ -745,7 +767,10 @@ class MeditationTimerService : Service() {
                                     "Interval · ${formatClock(remaining)} left"
                                 },
                                 canFinishAndLog = elapsedSec >= 30,
+                                chronometerBaseWallMs = System.currentTimeMillis() + remaining,
+                                chronometerCountDown = true,
                             )
+                            if (cuePosted) milestoneWatchCuePosted = true
                             app.audioEngine.playBell(
                                 sound = bellSound,
                                 strikes = 1,
@@ -770,6 +795,13 @@ class MeditationTimerService : Service() {
                     val crossedFinishThreshold = canFinish && !notifiedCanFinish
                     if (crossedFinishThreshold) {
                         notifiedCanFinish = true
+                    }
+                    if ((crossedFinishThreshold || stageChanged) &&
+                        !milestoneWatchCuePosted &&
+                        remaining > 1000L &&
+                        WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)
+                    ) {
+                        syncWatchControlsCardForCurrentState()
                     }
 
                     if (aodTimerEnabled) {
@@ -828,6 +860,8 @@ class MeditationTimerService : Service() {
             preset = preset,
             detail = "Ending bell · Continuing in overtime",
             canFinishAndLog = true,
+            chronometerBaseWallMs = System.currentTimeMillis(),
+            chronometerCountDown = false,
         )
         app.audioEngine.playBell(
             sound = endSound,
@@ -851,6 +885,9 @@ class MeditationTimerService : Service() {
             )
         }
         postActiveNotificationForCurrentState()
+        if (!overtimeCuePosted && WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
+            syncWatchControlsCardForCurrentState()
+        }
         StillnessTileService.requestRefresh(this)
         startOvertimeTickLoop()
     }
@@ -1009,6 +1046,9 @@ class MeditationTimerService : Service() {
         lastNotificationSec = -1L
         lastAodProgressBucket = -1
         postActiveNotificationForCurrentState()
+        if (WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
+            syncWatchControlsCardForCurrentState()
+        }
         StillnessTileService.requestRefresh(this)
     }
 
@@ -1056,6 +1096,9 @@ class MeditationTimerService : Service() {
                 postActiveNotificationForCurrentState()
                 startTickLoop(inWarmup = false)
             }
+        }
+        if (WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
+            syncWatchControlsCardForCurrentState()
         }
         StillnessTileService.requestRefresh(this)
     }
@@ -1223,6 +1266,9 @@ class MeditationTimerService : Service() {
                 detail = endDetail,
                 canFinishAndLog = false,
             )
+            if (!endCuePosted) {
+                WatchNotificationHelper.cancelWatchCue(this)
+            }
             app.audioEngine.playBell(
                 sound = endSound,
                 strikes = preset.endBellStrikes,
@@ -1321,6 +1367,9 @@ class MeditationTimerService : Service() {
             detail = "Session complete · ${formatElapsedClock(completedSec * 1000L)}",
             canFinishAndLog = false,
         )
+        if (!completeCuePosted) {
+            WatchNotificationHelper.cancelWatchCue(this)
+        }
         app.audioEngine.playBell(
             sound = endSound,
             strikes = preset.endBellStrikes,
@@ -1437,6 +1486,8 @@ class MeditationTimerService : Service() {
             watchCueOnEnd = prefs.watchCueOnEnd
             if (watchBridgeMode == WatchBridgeMode.QUIET_WATCH) {
                 WatchNotificationHelper.cancelWatchCue(this@MeditationTimerService)
+            } else {
+                syncWatchControlsCardForCurrentState()
             }
             lastNotificationSec = -1L
             lastAodProgressBucket = -1
@@ -1449,6 +1500,8 @@ class MeditationTimerService : Service() {
         preset: MeditationPreset,
         detail: String? = null,
         canFinishAndLog: Boolean = false,
+        chronometerBaseWallMs: Long? = null,
+        chronometerCountDown: Boolean = true,
     ): Boolean {
         if (!WatchNotificationHelper.shouldSendWatchCue(
                 mode = watchBridgeMode,
@@ -1466,7 +1519,104 @@ class MeditationTimerService : Service() {
             presetName = preset.name,
             detail = detail,
             canFinishAndLog = canFinishAndLog,
+            chronometerBaseWallMs = chronometerBaseWallMs,
+            chronometerCountDown = chronometerCountDown,
         )
+    }
+
+    /**
+     * Keeps a quiet, non-ongoing companion card bridged to paired smartwatches (Pixel Watch / Wear OS,
+     * Galaxy Watch, Garmin, Fitbit) during active sessions so Pause/Resume/Stop controls are always
+     * reachable on the wrist even though Wear OS does not bridge ongoing foreground notifications.
+     */
+    private fun syncWatchControlsCardForCurrentState() {
+        if (!WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
+            WatchNotificationHelper.cancelWatchCue(this)
+            return
+        }
+        val preset = activePreset ?: return
+        val current = TimerStateHolder.state.value
+        val nowRealtime = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+
+        when (current.phase) {
+            TimerPhase.WARMUP -> {
+                val remaining = (phaseEndRealtime - nowRealtime).coerceAtLeast(0L)
+                WatchNotificationHelper.postWatchControlsCard(
+                    context = this,
+                    title = preset.name,
+                    body = "Preparing to practice",
+                    isPaused = false,
+                    canFinishAndLog = false,
+                    chronometerBaseWallMs = nowWall + remaining,
+                    chronometerCountDown = true,
+                )
+            }
+            TimerPhase.RUNNING -> {
+                if (preset.isFreeSit) {
+                    val elapsedMs = (freeSitAccumulatedMillis + (nowRealtime - freeSitSegmentStartRealtime))
+                        .coerceAtLeast(0L)
+                    WatchNotificationHelper.postWatchControlsCard(
+                        context = this,
+                        title = preset.name,
+                        body = "Open session",
+                        isPaused = false,
+                        canFinishAndLog = (elapsedMs / 1000L) >= 30L,
+                        chronometerBaseWallMs = nowWall - elapsedMs,
+                        chronometerCountDown = false,
+                    )
+                } else {
+                    val remaining = (phaseEndRealtime - nowRealtime).coerceAtLeast(0L)
+                    val totalMs = preset.durationSec * 1000L
+                    val elapsedMs = (totalMs - remaining).coerceIn(0L, totalMs)
+                    val elapsedSec = (elapsedMs / 1000L).toInt().coerceIn(0, preset.durationSec)
+                    val (stageIdx, _) = TimerStateHolder.resolveStageProgress(preset.stages, elapsedMs)
+                    WatchNotificationHelper.postWatchControlsCard(
+                        context = this,
+                        title = preset.name,
+                        body = timedNotificationText(preset, remaining, stageIdx, forAod = true),
+                        isPaused = false,
+                        canFinishAndLog = elapsedSec >= 30,
+                        chronometerBaseWallMs = nowWall + remaining,
+                        chronometerCountDown = true,
+                    )
+                }
+            }
+            TimerPhase.OVERTIME -> {
+                val overtimeMs = (overtimeAccumulatedMillis + (nowRealtime - overtimeSegmentStartRealtime))
+                    .coerceAtLeast(0L)
+                WatchNotificationHelper.postWatchControlsCard(
+                    context = this,
+                    title = preset.name,
+                    body = "Overtime · Continuing",
+                    isPaused = false,
+                    isOvertime = true,
+                    canFinishAndLog = true,
+                    chronometerBaseWallMs = nowWall - overtimeMs,
+                    chronometerCountDown = false,
+                )
+            }
+            TimerPhase.PAUSED -> {
+                val pausedPrefix = if (current.pausedByInterruption) "Paused (Call/Audio)" else "Paused"
+                val detail = when {
+                    wasPausedInOvertime -> "$pausedPrefix · +${formatElapsedClock(overtimeAccumulatedMillis)}"
+                    preset.isFreeSit && !wasPausedInWarmup ->
+                        "$pausedPrefix · ${formatElapsedClock(freeSitAccumulatedMillis)}"
+                    wasPausedInWarmup -> "$pausedPrefix · ${((pausedRemainingMillis + 999L) / 1000L)}s prep"
+                    else -> "$pausedPrefix · ${formatClock(pausedRemainingMillis)}"
+                }
+                WatchNotificationHelper.postWatchControlsCard(
+                    context = this,
+                    title = preset.name,
+                    body = detail,
+                    isPaused = true,
+                    isOvertime = wasPausedInOvertime,
+                    canFinishAndLog = current.elapsedMeditationSec >= 30,
+                    chronometerBaseWallMs = null,
+                )
+            }
+            else -> WatchNotificationHelper.cancelWatchCue(this)
+        }
     }
 
     private fun postActiveNotificationForCurrentState() {
@@ -1628,16 +1778,17 @@ class MeditationTimerService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        val allowWatchBridge = sessionInitialized &&
-            !spec.isEnding &&
-            WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)
+        // Keep the ongoing foreground notification strictly local to the phone (Lock Screen / AOD /
+        // Android 16 Live Updates). Wear OS drops ongoing notifications on most watches anyway, and
+        // WatchNotificationHelper bridges a dedicated non-ongoing companion card (ID 1002) when Watch
+        // Controls or Wrist Cues is enabled, avoiding duplicate cards on Wear OS 7+.
         val channelId = if (aodTimerEnabled) CHANNEL_ID_AOD else CHANNEL_ID
         val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_qs_stillness)
             .setContentTitle(spec.title)
             .setContentText(spec.text)
             .setOngoing(true)
-            .setLocalOnly(!allowWatchBridge)
+            .setLocalOnly(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
@@ -1658,7 +1809,7 @@ class MeditationTimerService : Service() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 builder.setSound(null).setVibrate(longArrayOf()).setDefaults(0)
             }
-            // Request promotion to Android 16 Live Updates (AOD, lock screen, and Wear OS Live Updates)
+            // Request promotion to Android 16 Live Updates (AOD & lock screen)
             builder.setRequestPromotedOngoing(!spec.isEnding)
             val baseWallMs = spec.chronometerBaseWallMs
             if (!spec.isEnding && !spec.isPaused && baseWallMs != null) {
@@ -1699,16 +1850,6 @@ class MeditationTimerService : Service() {
             )
         }
         actions.forEach { builder.addAction(it) }
-
-        if (allowWatchBridge) {
-            val wearableExtender = NotificationCompat.WearableExtender()
-                .setBridgeTag(WatchNotificationHelper.BRIDGE_TAG_TIMER)
-                .setDismissalId(WatchNotificationHelper.DISMISSAL_ID_SESSION)
-                .apply {
-                    actions.forEach { addAction(it) }
-                }
-            builder.extend(wearableExtender)
-        }
 
         return builder.build()
     }

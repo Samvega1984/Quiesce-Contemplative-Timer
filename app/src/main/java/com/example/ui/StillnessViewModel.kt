@@ -25,6 +25,8 @@ import com.example.service.TimerStateHolder
 import com.example.service.WatchCueEvent
 import com.example.service.WatchNotificationHelper
 import com.example.widget.StillnessWidgetUpdater
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +53,7 @@ data class StillnessUiState(
     val isPreferencesLoaded: Boolean = false,
     val statusMessage: String? = null,
     val canUndoDelete: Boolean = false,
+    val watchTestCountdownSec: Int? = null,
 )
 
 class StillnessViewModel(application: Application) : AndroidViewModel(application) {
@@ -70,6 +73,8 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     private val currentDayState = MutableStateFlow(CalendarDay.today())
     private val statusMessage = MutableStateFlow<String?>(null)
     private val lastDeletedSession = MutableStateFlow<MeditationSession?>(null)
+    private val watchTestCountdownState = MutableStateFlow<Int?>(null)
+    private var delayedWatchTestJob: Job? = null
 
     private data class DerivedCoreData(
         val presets: List<MeditationPreset>,
@@ -111,12 +116,14 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         healthConnectStatusState,
         statusMessage,
         lastDeletedSession,
-    ) { hasDnd, hcStatus, message, deleted ->
+        watchTestCountdownState,
+    ) { hasDnd, hcStatus, message, deleted, watchCountdown ->
         StatusTuple(
             hasDnd = hasDnd,
             healthConnectStatus = hcStatus,
             message = message,
             canUndo = deleted != null,
+            watchTestCountdownSec = watchCountdown,
         )
     }
 
@@ -125,6 +132,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         val healthConnectStatus: HealthConnectStatus,
         val message: String?,
         val canUndo: Boolean,
+        val watchTestCountdownSec: Int?,
     )
 
     val uiState: StateFlow<StillnessUiState> = combine(
@@ -146,6 +154,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             isPreferencesLoaded = true,
             statusMessage = status.message,
             canUndoDelete = status.canUndo,
+            watchTestCountdownSec = status.watchTestCountdownSec,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -489,15 +498,47 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun sendTestWatchCue() {
+        delayedWatchTestJob?.cancel()
+        delayedWatchTestJob = null
+        watchTestCountdownState.value = null
         val posted = WatchNotificationHelper.postWatchCue(
             context = app,
             event = WatchCueEvent.TEST,
             presetName = uiState.value.activePreset.name,
         )
         statusMessage.value = if (posted) {
-            "Test wrist cue sent — check your watch"
+            "Test sent — check your watch tray (or tap Test in 5s and lock your phone)"
         } else {
-            "Enable notifications for Quiesce to send wrist cues"
+            "Enable notifications for Quiesce in Android Settings to send watch alerts"
+        }
+    }
+
+    fun sendDelayedTestWatchCue(delaySec: Int = 5) {
+        if (!WatchNotificationHelper.canPostNotifications(app)) {
+            statusMessage.value = "Enable notifications for Quiesce in Android Settings to send watch alerts"
+            return
+        }
+        delayedWatchTestJob?.cancel()
+        val safeDelay = delaySec.coerceIn(1, 15)
+        statusMessage.value = "Lock your phone now — sending watch test in ${safeDelay}s"
+        delayedWatchTestJob = viewModelScope.launch {
+            try {
+                for (remaining in safeDelay downTo 1) {
+                    watchTestCountdownState.value = remaining
+                    delay(1_000L)
+                }
+                watchTestCountdownState.value = null
+                val posted = WatchNotificationHelper.postWatchCue(
+                    context = app,
+                    event = WatchCueEvent.TEST,
+                    presetName = uiState.value.activePreset.name,
+                )
+                if (!posted) {
+                    statusMessage.value = "Enable notifications for Quiesce in Android Settings to send watch alerts"
+                }
+            } finally {
+                watchTestCountdownState.value = null
+            }
         }
     }
 
