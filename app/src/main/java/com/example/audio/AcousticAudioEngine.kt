@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Process
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -14,12 +15,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import kotlin.math.pow
 import kotlin.math.tanh
 
@@ -33,6 +36,12 @@ class AcousticAudioEngine(private val context: Context) {
 
     private val sampleRate = BellSynthesizer.SAMPLE_RATE
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val bellAudioDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread({
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+            runnable.run()
+        }, "QuiesceBellAudio").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
 
     private val bellCache = ConcurrentHashMap<BellSound, ShortArray>()
 
@@ -234,7 +243,7 @@ class AcousticAudioEngine(private val context: Context) {
             activeBellVoices.add(BellVoice(pcm, volume, isPreview))
             if (!mixerRunning) {
                 mixerRunning = true
-                bellMixerJob = scope.launch { runStereoBellMixer() }
+                bellMixerJob = scope.launch(bellAudioDispatcher) { runStereoBellMixer() }
             }
         }
     }
@@ -245,6 +254,8 @@ class AcousticAudioEngine(private val context: Context) {
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT,
         ).coerceAtLeast(8192)
+        // Generous buffer (~185ms+ stereo 16-bit) prevents first-chunk underruns during session start
+        val bufferSizeBytes = (minBufBytes * 3).coerceAtLeast(32768)
 
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -258,15 +269,38 @@ class AcousticAudioEngine(private val context: Context) {
             track = AudioTrack.Builder()
                 .setAudioAttributes(audioAttributes)
                 .setAudioFormat(format)
-                .setBufferSizeInBytes(minBufBytes * 2)
+                .setBufferSizeInBytes(bufferSizeBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
-            track.setVolume(1.0f)
-            track.play()
-
             val framesPerChunk = 1024
             val outBuffer = ShortArray(framesPerChunk * 2)
+
+            // Prime the AudioTrack ring buffer with pure silence BEFORE calling play() to avoid
+            // a cold-start buffer underrun, then stream ~70ms of silent warm-up frames while
+            // raising volume to 1.0 so the hardware DAC / speaker amp settles cleanly before
+            // frame 0 of the bell strike arrives.
+            track.setVolume(0f)
+            outBuffer.fill(0)
+            repeat(2) {
+                val preWritten = track.write(outBuffer, 0, outBuffer.size)
+                if (preWritten < 0) {
+                    exitedWithError = true
+                    activeBellVoices.clear()
+                    return
+                }
+            }
+            track.play()
+            track.setVolume(1.0f)
+            repeat(3) {
+                val warmWritten = track.write(outBuffer, 0, outBuffer.size)
+                if (warmWritten < 0) {
+                    exitedWithError = true
+                    activeBellVoices.clear()
+                    return
+                }
+            }
+
             // ~35ms smooth voice fade-out per frame when a preview is replaced
             val fadeStepPerFrame = 1.0f / (sampleRate * 0.035f)
             var silentChunksRemaining = 6 // ~140ms silence tail prevents hardware DAC stop pop
@@ -344,6 +378,7 @@ class AcousticAudioEngine(private val context: Context) {
             activeBellVoices.clear()
         } finally {
             runCatching {
+                track?.setVolume(0f)
                 track?.pause()
                 track?.flush()
                 track?.stop()
@@ -352,7 +387,7 @@ class AcousticAudioEngine(private val context: Context) {
             synchronized(mixerLock) {
                 if (!exitedWithError && activeBellVoices.isNotEmpty() && scope.isActive) {
                     mixerRunning = true
-                    bellMixerJob = scope.launch { runStereoBellMixer() }
+                    bellMixerJob = scope.launch(bellAudioDispatcher) { runStereoBellMixer() }
                 } else {
                     mixerRunning = false
                 }
@@ -482,6 +517,7 @@ class AcousticAudioEngine(private val context: Context) {
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT,
         ).coerceAtLeast(16384)
+        val bufferSizeBytes = (minBuf * 3).coerceAtLeast(32768)
 
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -494,15 +530,25 @@ class AcousticAudioEngine(private val context: Context) {
             track = AudioTrack.Builder()
                 .setAudioAttributes(audioAttributes)
                 .setAudioFormat(format)
-                .setBufferSizeInBytes(minBuf * 2)
+                .setBufferSizeInBytes(bufferSizeBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
-            track.setVolume(1.0f)
-            track.play()
-
             val framesPerChunk = 1024
             val outChunk = ShortArray(framesPerChunk * 2)
+            // Prime with silence before play() so the ambient stream starts without cold-start pop
+            track.setVolume(0f)
+            outChunk.fill(0)
+            repeat(2) {
+                val preWritten = track.write(outChunk, 0, outChunk.size)
+                if (preWritten < 0) return
+            }
+            track.play()
+            track.setVolume(1.0f)
+            repeat(2) {
+                val warmWritten = track.write(outChunk, 0, outChunk.size)
+                if (warmWritten < 0) return
+            }
             var currentGain = 0f
             val startTime = System.currentTimeMillis()
             // Smooth fade-in and fade-out coefficients at 44.1 kHz (gentle ~2.0s in session, ~0.8s in preview)

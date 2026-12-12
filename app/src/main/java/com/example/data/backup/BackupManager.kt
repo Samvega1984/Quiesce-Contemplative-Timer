@@ -42,6 +42,10 @@ data class RestoredPreferences(
     val reminderMinute: Int? = null,
     val reminderMessage: String? = null,
     val reminderSkipIfGoalMet: Boolean? = null,
+    val watchBridgeModeId: String? = null,
+    val watchCueOnStart: Boolean? = null,
+    val watchCueOnInterval: Boolean? = null,
+    val watchCueOnEnd: Boolean? = null,
 ) {
     val hasAnyValues: Boolean
         get() = quoteTraditionsCsv != null ||
@@ -68,7 +72,11 @@ data class RestoredPreferences(
             reminderHour != null ||
             reminderMinute != null ||
             reminderMessage != null ||
-            reminderSkipIfGoalMet != null
+            reminderSkipIfGoalMet != null ||
+            watchBridgeModeId != null ||
+            watchCueOnStart != null ||
+            watchCueOnInterval != null ||
+            watchCueOnEnd != null
 }
 
 data class ImportResult(
@@ -190,6 +198,10 @@ class BackupManager(private val context: Context) {
                     put("reminder_minute", preferences.reminderMinute)
                     put("reminder_message", preferences.reminderMessage)
                     put("reminder_skip_if_goal_met", preferences.reminderSkipIfGoalMet)
+                    put("watch_bridge_mode", preferences.watchBridgeMode.id)
+                    put("watch_cue_on_start", preferences.watchCueOnStart)
+                    put("watch_cue_on_interval", preferences.watchCueOnInterval)
+                    put("watch_cue_on_end", preferences.watchCueOnEnd)
                 }
             )
         }
@@ -407,6 +419,10 @@ class BackupManager(private val context: Context) {
             reminderMinute = obj.optNullableInt("reminder_minute")?.coerceIn(0, 59),
             reminderMessage = obj.optNullableString("reminder_message"),
             reminderSkipIfGoalMet = obj.optNullableBoolean("reminder_skip_if_goal_met"),
+            watchBridgeModeId = obj.optNullableString("watch_bridge_mode"),
+            watchCueOnStart = obj.optNullableBoolean("watch_cue_on_start"),
+            watchCueOnInterval = obj.optNullableBoolean("watch_cue_on_interval"),
+            watchCueOnEnd = obj.optNullableBoolean("watch_cue_on_end"),
         )
         return restored.takeIf { it.hasAnyValues }
     }

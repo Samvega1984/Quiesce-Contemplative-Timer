@@ -15,11 +15,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,13 +48,11 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -74,23 +70,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -98,8 +86,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -141,7 +127,6 @@ fun TimerScreen(
     onResumeTimer: () -> Unit,
     onStopEarly: (Boolean) -> Unit,
     onFinishOvertime: () -> Unit,
-    onStrikeBell: () -> Unit,
     onDismissCompletion: (String, List<String>) -> Unit,
     onSetAutoDnd: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
@@ -211,7 +196,6 @@ fun TimerScreen(
 
     var showDurationSheet by remember { mutableStateOf(false) }
     var showQuickOptionsSheet by remember { mutableStateOf(false) }
-    var showStopConfirmDialog by remember { mutableStateOf(false) }
     var showDndRationaleDialog by remember { mutableStateOf(false) }
     var pendingEnableDndAfterSettings by remember { mutableStateOf(false) }
     var showPresetMenu by remember { mutableStateOf(false) }
@@ -262,8 +246,7 @@ fun TimerScreen(
         lastSeenBellPulse = timer.bellPulseCount
     }
 
-    val hasModalOpen = showStopConfirmDialog ||
-        showQuickOptionsSheet ||
+    val hasModalOpen = showQuickOptionsSheet ||
         showDurationSheet ||
         showDndRationaleDialog
     LaunchedEffect(hasModalOpen) {
@@ -279,24 +262,12 @@ fun TimerScreen(
             showQuickOptionsSheet = false
             pendingEnableDndAfterSettings = false
         }
-        if (timer.phase == TimerPhase.COMPLETED ||
-            timer.phase == TimerPhase.OVERTIME ||
-            timer.phase == TimerPhase.IDLE
-        ) {
-            showStopConfirmDialog = false
-        }
     }
 
     val chromeAlpha by animateFloatAsState(
         targetValue = if (isRunning) (if (highVis) 0.88f else 0.42f) else 1f,
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 600),
         label = "chrome_alpha",
-    )
-
-    val activeDimOverlay by animateFloatAsState(
-        targetValue = if (isRunning && !highVis) 0.14f else 0f,
-        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 700),
-        label = "dim_overlay",
     )
 
     Box(
@@ -786,8 +757,8 @@ fun TimerScreen(
                         ActiveSessionControls(
                             isPaused = timer.phase == TimerPhase.PAUSED,
                             isFreeSit = timer.isFreeSit,
-                            canStrikeBell = timer.phase == TimerPhase.RUNNING,
-                            useLargeLabels = useLargeLabels,
+                            isDimmedAlwaysOn = uiState.preferences.keepScreenAwake,
+                            reduceMotion = reduceMotion,
                             onTogglePause = {
                                 if (timer.phase == TimerPhase.PAUSED) {
                                     StillnessAccessibility.hapticResume(context)
@@ -797,23 +768,9 @@ fun TimerScreen(
                                     onPauseTimer()
                                 }
                             },
-                            onHoldStopComplete = {
+                            onStopSession = {
                                 StillnessAccessibility.hapticFinish(context)
-                                if (timer.isFreeSit && timer.elapsedMeditationSec >= 30) {
-                                    onStopEarly(true)
-                                } else if (timer.elapsedMeditationSec >= 30) {
-                                    showStopConfirmDialog = true
-                                } else {
-                                    onStopEarly(false)
-                                }
-                            },
-                            onShortTapStop = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showStopConfirmDialog = true
-                            },
-                            onStrikeBell = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onStrikeBell()
+                                onStopEarly(true)
                             },
                         )
                     }
@@ -821,15 +778,6 @@ fun TimerScreen(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-        }
-
-        // Subtle OLED dim layer during active running state
-        if (activeDimOverlay > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = activeDimOverlay)),
-            )
         }
 
         // Completion calm overlay
@@ -969,84 +917,6 @@ fun TimerScreen(
             },
         )
     }
-
-    if (showStopConfirmDialog) {
-        val canLog = timer.elapsedMeditationSec >= 30
-        val isFreeSit = timer.isFreeSit
-        AlertDialog(
-            onDismissRequest = { showStopConfirmDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            title = {
-                Text(
-                    text = if (isFreeSit) "Finish open session?" else "End session early?",
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            },
-            text = {
-                val elapsedText = formatMinutesSeconds(timer.elapsedMeditationSec)
-                Text(
-                    text = when {
-                        canLog && isFreeSit ->
-                            "You have practiced for $elapsedText. Finishing will ring the ending bell and log this session."
-                        canLog ->
-                            "You have meditated for $elapsedText. Would you like to log this time or discard it?"
-                        else ->
-                            "Less than 30 seconds elapsed. End and return to the timer?"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                if (canLog) {
-                    Button(
-                        onClick = {
-                            showStopConfirmDialog = false
-                            onStopEarly(true)
-                        },
-                        modifier = Modifier.testTag("confirm_finish_log_button"),
-                    ) {
-                        Text("Finish & Log")
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            showStopConfirmDialog = false
-                            onStopEarly(false)
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        ),
-                        modifier = Modifier.testTag("confirm_discard_button"),
-                    ) {
-                        Text("End")
-                    }
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (canLog) {
-                        TextButton(
-                            onClick = {
-                                showStopConfirmDialog = false
-                                onStopEarly(false)
-                            },
-                            modifier = Modifier.testTag("confirm_discard_button"),
-                        ) {
-                            Text("Discard", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    TextButton(
-                        onClick = { showStopConfirmDialog = false },
-                        modifier = Modifier.testTag("cancel_stop_button"),
-                    ) {
-                        Text("Continue")
-                    }
-                }
-            },
-        )
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1054,259 +924,113 @@ fun TimerScreen(
 private fun ActiveSessionControls(
     isPaused: Boolean,
     isFreeSit: Boolean,
-    canStrikeBell: Boolean,
-    useLargeLabels: Boolean,
+    isDimmedAlwaysOn: Boolean,
+    reduceMotion: Boolean,
     onTogglePause: () -> Unit,
-    onHoldStopComplete: () -> Unit,
-    onShortTapStop: () -> Unit,
-    onStrikeBell: () -> Unit,
+    onStopSession: () -> Unit,
 ) {
-    var isPressingStop by remember { mutableStateOf(false) }
-    var holdProgress by remember { mutableFloatStateOf(0f) }
-    var holdCompletedThisPress by remember { mutableStateOf(false) }
-
-    val latestOnHoldStopComplete by rememberUpdatedState(onHoldStopComplete)
-    val latestOnShortTapStop by rememberUpdatedState(onShortTapStop)
-
-    LaunchedEffect(isPressingStop) {
-        if (isPressingStop) {
-            val start = System.currentTimeMillis()
-            val durationMs = 1000L
-            while (isPressingStop) {
-                val elapsed = System.currentTimeMillis() - start
-                holdProgress = (elapsed.toFloat() / durationMs).coerceIn(0f, 1f)
-                if (holdProgress >= 1f) {
-                    holdCompletedThisPress = true
-                    isPressingStop = false
-                    holdProgress = 0f
-                    latestOnHoldStopComplete()
-                    break
-                }
-                delay(16L)
-            }
-        } else {
-            holdProgress = 0f
-        }
-    }
-
+    val highVis = LocalHighVisibilityMode.current
+    val pauseCd = stringResource(
+        if (isPaused) R.string.cd_resume_session else R.string.cd_pause_session
+    )
     val stopCd = stringResource(
         if (isFreeSit) R.string.cd_finish_free_sit else R.string.cd_stop_session
     )
-    val stopActionLabel = stringResource(R.string.cd_stop_action_label)
-    val holdRingColor = if (isFreeSit) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.error
-    }
-    val borderColor = if (isFreeSit) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-    } else {
-        MaterialTheme.colorScheme.outline
-    }
+    val controlsAlpha by animateFloatAsState(
+        targetValue = when {
+            isPaused || highVis -> 1f
+            isDimmedAlwaysOn -> 0.56f
+            else -> 0.72f
+        },
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 500),
+        label = "active_controls_alpha",
+    )
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(
-                space = if (useLargeLabels) 12.dp else 24.dp,
-                alignment = Alignment.CenterHorizontally,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
-        ) {
-            // Pause / Resume button
-            if (useLargeLabels) {
-                Surface(
-                    onClick = onTogglePause,
-                    shape = RoundedCornerShape(32.dp),
-                    color = if (isPaused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (isPaused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                    border = if (isPaused) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 128.dp, minHeight = 62.dp)
-                        .testTag("pause_resume_button"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                            contentDescription = null,
-                            modifier = Modifier.size(26.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isPaused) "Resume" else "Pause",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                    }
-                }
+    FlowRow(
+        modifier = Modifier.alpha(controlsAlpha),
+        horizontalArrangement = Arrangement.spacedBy(
+            space = 16.dp,
+            alignment = Alignment.CenterHorizontally,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+    ) {
+        // Spacious, low-glare Pause / Resume button
+        Surface(
+            onClick = onTogglePause,
+            shape = RoundedCornerShape(32.dp),
+            color = if (isPaused) {
+                MaterialTheme.colorScheme.primary
             } else {
-                Surface(
-                    onClick = onTogglePause,
-                    shape = CircleShape,
-                    color = if (isPaused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (isPaused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                    border = if (isPaused) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .size(68.dp)
-                        .testTag("pause_resume_button"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                            contentDescription = stringResource(
-                                if (isPaused) R.string.cd_resume_session else R.string.cd_pause_session
-                            ),
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                }
-            }
-
-            // Accessible Stop / Finish button:
-            // - Supports TalkBack & Switch Access via Role.Button + onClick semantics
-            // - Supports 1-second press-and-hold for instant finish (never double-fires on release)
-            // - Any shorter tap reliably opens the confirmation dialog
-            val stopModifier = Modifier
-                .clip(if (useLargeLabels) RoundedCornerShape(32.dp) else CircleShape)
-                .background(MaterialTheme.colorScheme.surface)
-                .border(
-                    width = if (useLargeLabels) 1.5.dp else 1.dp,
-                    color = borderColor,
-                    shape = if (useLargeLabels) RoundedCornerShape(32.dp) else CircleShape,
+                MaterialTheme.colorScheme.surface
+            },
+            contentColor = if (isPaused) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = if (highVis) 1f else 0.88f)
+            },
+            border = if (isPaused) {
+                null
+            } else {
+                BorderStroke(
+                    width = if (highVis) 1.5.dp else 1.dp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (highVis) 0.55f else 0.24f),
                 )
-                .semantics(mergeDescendants = true) {
-                    role = Role.Button
-                    contentDescription = stopCd
-                    onClick(label = stopActionLabel) {
-                        latestOnShortTapStop()
-                        true
-                    }
-                }
-                .pointerInput(isFreeSit) {
-                    detectTapGestures(
-                        onPress = {
-                            holdCompletedThisPress = false
-                            isPressingStop = true
-                            val released = tryAwaitRelease()
-                            val alreadyCompleted = holdCompletedThisPress
-                            isPressingStop = false
-                            if (released && !alreadyCompleted) {
-                                latestOnShortTapStop()
-                            }
-                        },
-                    )
-                }
-                .testTag("stop_session_button")
-
-            if (useLargeLabels) {
-                Box(
-                    modifier = stopModifier.defaultMinSize(minWidth = 128.dp, minHeight = 62.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(modifier = Modifier.matchParentSize()) {
-                        if (holdProgress > 0.01f) {
-                            drawRect(
-                                color = holdRingColor.copy(alpha = 0.22f),
-                                size = Size(size.width * holdProgress, size.height),
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (isFreeSit) Icons.Rounded.Check else Icons.Rounded.Stop,
-                            contentDescription = null,
-                            tint = when {
-                                isPressingStop -> holdRingColor
-                                isFreeSit -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.size(24.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isFreeSit) "Finish" else "Stop",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (isFreeSit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            } else {
-                Box(
-                    modifier = stopModifier.size(68.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        if (holdProgress > 0.01f) {
-                            val stroke = 3.5.dp.toPx()
-                            drawArc(
-                                color = holdRingColor,
-                                startAngle = -90f,
-                                sweepAngle = holdProgress * 360f,
-                                useCenter = false,
-                                topLeft = Offset(stroke, stroke),
-                                size = Size(size.width - stroke * 2, size.height - stroke * 2),
-                                style = Stroke(width = stroke, cap = StrokeCap.Round),
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = if (isFreeSit) Icons.Rounded.Check else Icons.Rounded.Stop,
-                        contentDescription = null,
-                        tint = when {
-                            isPressingStop -> holdRingColor
-                            isFreeSit -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-            }
-
-            // Quiet manual mindfulness bell button during active running sits
-            if (canStrikeBell) {
-                Surface(
-                    onClick = onStrikeBell,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    border = BorderStroke(
-                        if (useLargeLabels) 1.5.dp else 1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.8f),
-                    ),
-                    modifier = Modifier
-                        .align(Alignment.CenterVertically)
-                        .size(if (useLargeLabels) 62.dp else 54.dp)
-                        .testTag("strike_bell_button"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsNone,
-                            contentDescription = stringResource(R.string.cd_strike_bell),
-                            modifier = Modifier.size(if (useLargeLabels) 26.dp else 22.dp),
-                        )
-                    }
-                }
+            },
+            modifier = Modifier
+                .defaultMinSize(minWidth = 144.dp, minHeight = 64.dp)
+                .semantics { contentDescription = pauseCd }
+                .testTag("pause_resume_button"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isPaused) "Resume" else "Pause",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Text(
-            text = when {
-                isPressingStop -> "Keep holding to finish..."
-                isFreeSit -> "Tap or hold to finish · rings ending bell"
-                else -> "Tap or hold stop to end early"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        // Calm, non-red Stop / Finish button (immediately ends session and rings ending chimes)
+        Surface(
+            onClick = onStopSession,
+            shape = RoundedCornerShape(32.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.primary,
+            border = BorderStroke(
+                width = if (highVis) 1.5.dp else 1.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.72f else 0.38f),
+            ),
+            modifier = Modifier
+                .defaultMinSize(minWidth = 144.dp, minHeight = 64.dp)
+                .semantics { contentDescription = stopCd }
+                .testTag("stop_session_button"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = if (isFreeSit) Icons.Rounded.Check else Icons.Rounded.Stop,
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isFreeSit) "Finish" else "Stop",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                )
+            }
+        }
     }
 }
 

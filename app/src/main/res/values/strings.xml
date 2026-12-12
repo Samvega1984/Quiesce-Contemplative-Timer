@@ -8,8 +8,8 @@
     <string name="cd_play_session">Start meditation session</string>
     <string name="cd_pause_session">Pause meditation session</string>
     <string name="cd_resume_session">Resume meditation session</string>
-    <string name="cd_stop_session">Hold to stop meditation session</string>
-    <string name="cd_finish_free_sit">Hold to finish open session and ring ending bell</string>
+    <string name="cd_stop_session">Stop meditation session and ring ending chimes</string>
+    <string name="cd_finish_free_sit">Finish open session and ring ending chimes</string>
     <string name="cd_strike_bell">Strike mindfulness bell</string>
     <string name="cd_manual_entry">Log offline meditation session</string>
     <string name="cd_prev_month">Previous month</string>
@@ -24,6 +24,8 @@
     <string name="notif_channel_timer_desc">Ongoing countdown and audio playback during meditation sessions</string>
     <string name="notif_channel_aod_timer_name">Always-On Display Timer</string>
     <string name="notif_channel_aod_timer_desc">Silent live countdown shown on your Lock Screen and Always-On Display during sessions</string>
+    <string name="notif_channel_watch_cue_name">Smartwatch Wrist Cues</string>
+    <string name="notif_channel_watch_cue_desc">Gentle, silent haptic cues bridged to your paired smartwatch at session milestones</string>
     <string name="notif_channel_reminder_name">Daily Practice Reminder</string>
     <string name="notif_channel_reminder_desc">Single daily reminder for your contemplative practice</string>
     <string name="default_reminder_message">Time to practice</string>

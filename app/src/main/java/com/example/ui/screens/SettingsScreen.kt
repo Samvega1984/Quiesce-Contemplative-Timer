@@ -64,6 +64,7 @@ import com.example.R
 import com.example.data.local.MeditationPreset
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
+import com.example.data.model.WatchBridgeMode
 import com.example.data.quotes.QuoteTradition
 import com.example.ui.StillnessUiState
 
@@ -93,6 +94,11 @@ fun SettingsScreen(
     onSetOvertimeEnabled: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
     onSetAodTimerEnabled: (Boolean) -> Unit,
+    onSetWatchBridgeMode: (WatchBridgeMode) -> Unit,
+    onSetWatchCueOnStart: (Boolean) -> Unit,
+    onSetWatchCueOnInterval: (Boolean) -> Unit,
+    onSetWatchCueOnEnd: (Boolean) -> Unit,
+    onSendTestWatchCue: () -> Unit,
     onToggleQuoteTradition: (QuoteTradition) -> Unit,
     onSetVibrationFallback: (Boolean) -> Unit,
     onSetSilentMode: (Boolean) -> Unit,
@@ -185,6 +191,21 @@ fun SettingsScreen(
     ) { granted ->
         if (granted) {
             onSetAodTimerEnabled(true)
+        }
+    }
+
+    var pendingTestWatchCueAfterPermission by remember { mutableStateOf(false) }
+    val watchNotifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val sendTest = pendingTestWatchCueAfterPermission
+        pendingTestWatchCueAfterPermission = false
+        if (granted) {
+            if (sendTest) {
+                onSendTestWatchCue()
+            } else {
+                onSetWatchBridgeMode(WatchBridgeMode.WRIST_CUES)
+            }
         }
     }
 
@@ -316,6 +337,12 @@ fun SettingsScreen(
                                     notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             },
+                            onRequestWatchNotifPermission = { sendTestAfterGrant ->
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    pendingTestWatchCueAfterPermission = sendTestAfterGrant
+                                    watchNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
                             onOpenTimePicker = { showTimePickerDialog = true },
                             onLaunchExportJson = { exportJsonLauncher.launch("quiesce_backup.json") },
                             onLaunchExportCsv = { exportCsvLauncher.launch("quiesce_history.csv") },
@@ -335,6 +362,11 @@ fun SettingsScreen(
                             onSetOvertimeEnabled = onSetOvertimeEnabled,
                             onSetKeepScreenAwake = onSetKeepScreenAwake,
                             onSetAodTimerEnabled = onSetAodTimerEnabled,
+                            onSetWatchBridgeMode = onSetWatchBridgeMode,
+                            onSetWatchCueOnStart = onSetWatchCueOnStart,
+                            onSetWatchCueOnInterval = onSetWatchCueOnInterval,
+                            onSetWatchCueOnEnd = onSetWatchCueOnEnd,
+                            onSendTestWatchCue = onSendTestWatchCue,
                             onToggleQuoteTradition = onToggleQuoteTradition,
                             onSetVibrationFallback = onSetVibrationFallback,
                             onSetSilentMode = onSetSilentMode,

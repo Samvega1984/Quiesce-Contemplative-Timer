@@ -12,15 +12,15 @@ object PaliQuotes {
     val all: List<ContemplativeQuote> = listOf(
         // Early Buddhist Texts (Pali Canon)
         ContemplativeQuote(
-            text = "Hard to check, swift, wandering wherever it likes: it is good to tame the mind. A tamed mind brings happiness.",
+            text = "Wonderful, indeed, it is to subdue the mind, so difficult to subdue, ever swift, and seizing whatever it desires. A tamed mind brings happiness.",
             source = "Dhammapada 35",
         ),
         ContemplativeQuote(
-            text = "Do not pursue the past. Do not lose yourself in the future. Let one see with insight each presently arisen state.",
+            text = "Let not a person revive the past or on the future build their hopes. Instead, with insight, let them see each presently arisen state.",
             source = "Bhaddekaratta Sutta · MN 131",
         ),
         ContemplativeQuote(
-            text = "In the seen, there is only the seen; in the heard, only the heard; in the sensed, only the sensed.",
+            text = "In the seen will be merely what is seen; in the heard will be merely what is heard; in the sensed will be merely what is sensed.",
             source = "Bahiya Sutta · Ud 1.10",
         ),
         ContemplativeQuote(
@@ -36,15 +36,15 @@ object PaliQuotes {
             source = "Satipatthana Sutta · MN 10",
         ),
         ContemplativeQuote(
-            text = "Just as a solid rock is not shaken by the wind, even so the wise are not ruffled by praise or blame.",
+            text = "Just as a solid rock is not shaken by the storm, even so the wise are not affected by praise or blame.",
             source = "Dhammapada 81",
         ),
         ContemplativeQuote(
-            text = "Be islands unto yourselves, refuges unto yourselves; with the Dhamma as your island.",
+            text = "Be islands unto yourselves, refuges unto yourselves, seeking no external refuge; with the Dhamma as your island, the Dhamma as your refuge.",
             source = "Mahaparinibbana Sutta · DN 16",
         ),
         ContemplativeQuote(
-            text = "Whatever has the nature of arising, all that has the nature of ceasing.",
+            text = "Whatever is subject to origination is all subject to cessation.",
             source = "Dhammacakkappavattana Sutta · SN 56.11",
         ),
         ContemplativeQuote(
@@ -52,15 +52,15 @@ object PaliQuotes {
             source = "Dhammapada 21",
         ),
         ContemplativeQuote(
-            text = "Better than a thousand hollow words is one word that brings peace.",
+            text = "Better than a thousand useless words is one useful word, hearing which one attains peace.",
             source = "Dhammapada 100",
         ),
         ContemplativeQuote(
-            text = "Calm is the body, calm is speech, calm is the mind of one who is rightly freed through knowing.",
+            text = "Calm is their thought, calm their speech, and calm their deed, who, truly knowing, are wholly freed and perfectly tranquil.",
             source = "Dhammapada 96",
         ),
         ContemplativeQuote(
-            text = "Mindfulness is helpful everywhere.",
+            text = "Mindfulness, I tell you, is everywhere useful.",
             source = "Aggi Sutta · SN 46.53",
         ),
         ContemplativeQuote(
@@ -68,150 +68,102 @@ object PaliQuotes {
             source = "Dhammapada 80",
         ),
         ContemplativeQuote(
-            text = "Having seen the rise and fall of phenomena, one abides independent, clinging to nothing in the world.",
+            text = "One abides independent, not clinging to anything in the world.",
             source = "Satipatthana Sutta · MN 10",
         ),
         ContemplativeQuote(
-            text = "Just as a mother would guard with her life her own child, so with a boundless heart should one cherish all living beings.",
+            text = "Even as a mother protects with her life her child, her only child, so with a boundless heart should one cherish all living beings.",
             source = "Karaniya Metta Sutta · Snp 1.8",
         ),
         ContemplativeQuote(
-            text = "When the rain pours down upon the mountain cave, seated inside, I meditate in cool stillness.",
-            source = "Mahakassapa · Theragatha 18.1",
+            text = "They do not sorrow over the past, nor do they hanker for the future. They maintain themselves with what is present: hence their complexion is so serene.",
+            source = "Arañña Sutta · SN 1.10",
         ),
         ContemplativeQuote(
-            text = "Let go of the front, let go of the back, let go of the middle. With mind released in every way, walk free.",
+            text = "Let go of the past, let go of the future, let go of the present, and cross over to the farther shore of existence.",
             source = "Dhammapada 348",
         ),
         ContemplativeQuote(
-            text = "When one rests in clear awareness without grasping, the waters of the mind settle of their own accord.",
-            source = "Buddhaghosa · Visuddhimagga",
+            text = "Mindfulness of breathing is peaceful and sublime, an unadulterated blissful abiding, and it stills unwholesome thoughts as soon as they arise.",
+            source = "Vesali Sutta · SN 54.9",
         ),
         ContemplativeQuote(
-            text = "Not by matted hair, nor by lineage, nor by birth does one become noble. In whom there is truth and stillness, that one is pure.",
+            text = "Not by matted hair, nor by lineage, nor by birth does one become noble. In whom there exist both truth and righteousness, that one is pure.",
             source = "Dhammapada 393",
         ),
         ContemplativeQuote(
-            text = "There is no meditation for one without wisdom, and no wisdom for one who does not meditate. In whom are both, that one is close to peace.",
+            text = "There is no meditation for one without wisdom, and no wisdom for one who does not meditate. In whom are both, that one is close to Nibbana.",
             source = "Dhammapada 372",
         ),
         ContemplativeQuote(
-            text = "Seated at the foot of a tree, mindful of the body, one lets the breath grow subtle until the whole frame becomes tranquil.",
+            text = "Wisdom is born of meditation; without meditation wisdom wanes.",
+            source = "Dhammapada 282",
+        ),
+        ContemplativeQuote(
+            text = "One trains thus: ‘I shall breathe in tranquillizing the bodily formation.’ One trains thus: ‘I shall breathe out tranquillizing the bodily formation.’",
             source = "Anapanasati Sutta · MN 118",
         ),
         ContemplativeQuote(
-            text = "When the mind is steadied, composed, and unperturbed, one sees things as they actually are.",
+            text = "Develop concentration; one who is concentrated understands things as they really are.",
             source = "Samadhi Sutta · SN 22.5",
         ),
         ContemplativeQuote(
-            text = "One thing, when developed and cultivated, leads to great peace: mindfulness immersed in the body.",
+            text = "One thing, when developed and cultivated, leads to great peace from bondage: mindfulness directed to the body.",
             source = "Kayagatasati Sutta · AN 1.575",
         ),
         ContemplativeQuote(
-            text = "Like a deep lake, clear and undisturbed, so the wise grow serene upon hearing the truth.",
+            text = "On hearing the teachings, the wise become perfectly serene, like a lake deep, clear, and still.",
             source = "Dhammapada 82",
         ),
         ContemplativeQuote(
-            text = "Watch the arising and passing of each breath as a gatekeeper watches who enters and leaves the city.",
-            source = "Patisambhidamagga",
+            text = "Like a lotus unstained by water, the sage does not cling to the seen, the heard, or the sensed.",
+            source = "Sutta Nipata 4.9",
         ),
         ContemplativeQuote(
-            text = "Like a lotus rising unstained above the water, abide untouched by the stirrings of the world.",
-            source = "Punnaka · Sutta Nipata 5.3",
-        ),
-        ContemplativeQuote(
-            text = "Free from yearning and free from sorrow, I sit with a cool, unburdened heart.",
+            text = "Free from greed and hatred, having gone to the shade of a tree, I meditate with ease.",
             source = "Sumangalamata · Therigatha 2.3",
         ),
 
         // Theravada Forest & Insight Teachers
         ContemplativeQuote(
-            text = "If you let go a little, you will have a little peace. If you let go a lot, you will have a lot of peace.",
-            source = "Ajahn Chah",
+            text = "If you let go a little, you will have a little peace. If you let go a lot, you will have a lot of peace. If you let go completely, you will know complete peace and freedom.",
+            source = "Ajahn Chah · A Still Forest Pool",
         ),
         ContemplativeQuote(
             text = "Try to be mindful, and let things take their natural course. Then your mind will become still in any surroundings, like a clear forest pool.",
-            source = "Ajahn Chah",
+            source = "Ajahn Chah · A Still Forest Pool",
         ),
         ContemplativeQuote(
-            text = "Peace is already within you; it is only obscured by the habit of chasing after thoughts.",
-            source = "Ajahn Chah",
+            text = "Do not try to become anything. Do not make yourself into anything. Do not be a meditator. When you sit, let it be. When you walk, let it be.",
+            source = "Ajahn Chah · Food for the Heart",
         ),
         ContemplativeQuote(
-            text = "Do not try to become anything. Do not make yourself into anything. Just know what is happening right now.",
-            source = "Ajahn Chah",
-        ),
-        ContemplativeQuote(
-            text = "When mindfulness is steady and continuous, the heart naturally settles into bright, unwavering stillness.",
-            source = "Ajahn Mun Bhuridatta",
-        ),
-        ContemplativeQuote(
-            text = "Keep the mind anchored to the breath as a post anchors a calf; eventually it tires of pulling and lies down quietly.",
+            text = "Keep your mind with the breath, for the breath is the one friend who stays with you right to the end.",
             source = "Ajahn Lee Dhammadharo",
         ),
         ContemplativeQuote(
-            text = "The breath is the one friend that stays with you in every moment. Learn to make it comfortable, and the mind will gladly stay home.",
-            source = "Ajahn Lee Dhammadharo",
-        ),
-        ContemplativeQuote(
-            text = "Awareness does not fight with thoughts; it simply notices them arise and lets them dissolve back into silence.",
+            text = "Right now, it is like this. Notice that simple truth, without needing to like it or dislike it, and the struggle drops away.",
             source = "Ajahn Sumedho",
         ),
         ContemplativeQuote(
-            text = "Right now, it is like this. Notice that simple truth, and the struggle drops away.",
-            source = "Ajahn Sumedho",
+            text = "Bare attention is the clear and single-minded awareness of what actually happens to us and in us, at the successive moments of perception.",
+            source = "Nyanaponika Thera · The Heart of Buddhist Meditation",
         ),
         ContemplativeQuote(
-            text = "Make peace with this moment. Kindness toward the present experience is the quickest door to stillness.",
-            source = "Ajahn Brahm",
+            text = "Mindfulness is mirror-thought. It reflects only what is presently happening and in exactly the way it is happening.",
+            source = "Bhante Gunaratana · Mindfulness in Plain English",
         ),
         ContemplativeQuote(
-            text = "Let the breath breathe itself. Your only task is to be the quiet witness.",
-            source = "Ajahn Brahm",
-        ),
-        ContemplativeQuote(
-            text = "Note each rising and falling simply, without adding a story. Bare attention reveals the truth directly.",
-            source = "Mahasi Sayadaw",
-        ),
-        ContemplativeQuote(
-            text = "Do not meditate to force the mind to be quiet; meditate to know the mind as it is, with a relaxed and curious attitude.",
+            text = "Meditating is not about forcing the mind to be quiet; it is about knowing what is happening in the mind right now with a relaxed and curious attitude.",
             source = "Sayadaw U Tejaniya",
         ),
         ContemplativeQuote(
-            text = "Only a little effort is needed to know what is happening now; too much effort only creates tension.",
-            source = "Sayadaw U Tejaniya",
-        ),
-        ContemplativeQuote(
-            text = "The entire universe is contained in a single breath when you attend to it completely.",
-            source = "Dipa Ma",
-        ),
-        ContemplativeQuote(
-            text = "Keep your awareness steady right here in the body. Whatever comes and goes, let it come and go on its own.",
-            source = "Upasika Kee Nanayon",
-        ),
-        ContemplativeQuote(
-            text = "When there is no clinging to ‘me’ or ‘mine,’ even an ordinary breath is filled with cool peace.",
+            text = "When there is no sense of ‘I’ or ‘mine,’ the mind is naturally cool, quiet, and free.",
             source = "Buddhadasa Bhikkhu",
         ),
         ContemplativeQuote(
-            text = "Firmness of mindfulness is built not by occasional intensity, but by returning gently again and again.",
-            source = "Ledi Sayadaw",
-        ),
-        ContemplativeQuote(
-            text = "Bare attention is the clear and single-minded awareness of what actually happens to us at the successive moments of perception.",
-            source = "Nyanaponika Thera",
-        ),
-        ContemplativeQuote(
-            text = "Mindfulness is not trying to get anywhere else. It is simply being fully present where you already are.",
-            source = "Bhante Gunaratana",
-        ),
-        ContemplativeQuote(
-            text = "Just keep coming back to the breath. Each return is not a failure; it is the training itself.",
-            source = "Bhikkhu Bodhi",
-        ),
-        ContemplativeQuote(
-            text = "Keep the mind in the present with every in-and-out breath; that alone is enough to awaken clarity.",
-            source = "Webu Sayadaw",
+            text = "Watch the mind right here in the present—do not go chasing after the past or the future.",
+            source = "Upasika Kee Nanayon",
         ),
     )
 

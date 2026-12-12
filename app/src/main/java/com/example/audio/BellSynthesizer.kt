@@ -72,6 +72,10 @@ object BellSynthesizer {
         applyDcBlocker(left)
         applyDcBlocker(right)
 
+        // Smooth raised-cosine onset polish so every bell begins smoothly from exact zero
+        val onsetPolishSec = if (sound == BellSound.WOODBLOCK) 0.0025 else 0.005
+        applyCosineOnsetPolish(left, right, onsetPolishSec)
+
         // Smooth cosine end-of-buffer tail fade so playback always lands at exact zero
         val tailFadeSec = if (sound == BellSound.WOODBLOCK) 0.14 else 0.65
         applyCosineTailFade(left, right, tailFadeSec)
@@ -108,19 +112,18 @@ object BellSynthesizer {
             ModalPartial(1182.0, 0.095, decaySec = 1.10, attackSec = 0.010, pan = -0.22, initialPhase = 0.7),
             ModalPartial(1185.6, 0.075, decaySec = 1.02, attackSec = 0.010, pan = 0.22, initialPhase = 1.9),
             // 4th rim mode (5,0) ~8.94x subtle bright bloom on strike
-            ModalPartial(1948.0, 0.038, decaySec = 0.42, attackSec = 0.007, pan = 0.15, initialPhase = 0.3),
-            ModalPartial(2890.0, 0.014, decaySec = 0.16, attackSec = 0.005, pan = -0.15, initialPhase = 1.5),
+            ModalPartial(1948.0, 0.038, decaySec = 0.42, attackSec = 0.008, pan = 0.15, initialPhase = 0.3),
+            ModalPartial(2890.0, 0.014, decaySec = 0.16, attackSec = 0.008, pan = -0.15, initialPhase = 1.5),
         )
         addPartials(left, right, partials)
-        // Soft suede-wrapped wooden mallet thump
-        addFilteredMalletTransient(
+        // Warm suede-wrapped wooden mallet thump (pure tonal resonance, zero white-noise static)
+        addSoftMalletThump(
             left = left,
             right = right,
             durationSec = 0.028,
-            lowCutHz = 160.0,
-            highCutHz = 560.0,
-            amplitude = 0.16,
-            seed = 101,
+            startFreqHz = 215.0,
+            endFreqHz = 145.0,
+            amplitude = 0.14,
         )
     }
 
@@ -128,27 +131,26 @@ object BellSynthesizer {
         // Two coupled heavy Tibetan brass cymbals struck edge-to-edge
         val partials = listOf(
             // Cymbal A fundamental doublet
-            ModalPartial(2156.0, 0.40, decaySec = 2.25, attackSec = 0.003, pan = -0.26, initialPhase = 0.0),
-            ModalPartial(2160.2, 0.34, decaySec = 2.15, attackSec = 0.003, pan = -0.08, initialPhase = 0.8),
+            ModalPartial(2156.0, 0.40, decaySec = 2.25, attackSec = 0.005, pan = -0.26, initialPhase = 0.0),
+            ModalPartial(2160.2, 0.34, decaySec = 2.15, attackSec = 0.005, pan = -0.08, initialPhase = 0.8),
             // Cymbal B fundamental doublet (slightly higher pitch creates authentic shimmering beat)
-            ModalPartial(2168.5, 0.36, decaySec = 2.10, attackSec = 0.003, pan = 0.26, initialPhase = 1.4),
-            ModalPartial(2172.0, 0.28, decaySec = 2.00, attackSec = 0.0035, pan = 0.10, initialPhase = 2.2),
+            ModalPartial(2168.5, 0.36, decaySec = 2.10, attackSec = 0.005, pan = 0.26, initialPhase = 1.4),
+            ModalPartial(2172.0, 0.28, decaySec = 2.00, attackSec = 0.0055, pan = 0.10, initialPhase = 2.2),
             // Silvery upper brass strike modes (decay faster so sustain stays pure and gentle)
-            ModalPartial(4120.0, 0.11, decaySec = 0.42, attackSec = 0.002, pan = -0.30, initialPhase = 0.5),
-            ModalPartial(4136.0, 0.09, decaySec = 0.38, attackSec = 0.002, pan = 0.30, initialPhase = 1.7),
-            ModalPartial(6180.0, 0.045, decaySec = 0.15, attackSec = 0.0018, pan = 0.18, initialPhase = 0.9),
-            ModalPartial(8090.0, 0.018, decaySec = 0.06, attackSec = 0.0015, pan = -0.18, initialPhase = 2.1),
+            ModalPartial(4120.0, 0.11, decaySec = 0.42, attackSec = 0.005, pan = -0.30, initialPhase = 0.5),
+            ModalPartial(4136.0, 0.09, decaySec = 0.38, attackSec = 0.005, pan = 0.30, initialPhase = 1.7),
+            ModalPartial(6180.0, 0.045, decaySec = 0.15, attackSec = 0.0045, pan = 0.18, initialPhase = 0.9),
+            ModalPartial(8090.0, 0.018, decaySec = 0.06, attackSec = 0.0045, pan = -0.18, initialPhase = 2.1),
         )
         addPartials(left, right, partials)
-        // Delicate brass-on-brass contact transient
-        addFilteredMalletTransient(
+        // Delicate brass-on-brass tonal contact ping (zero broadband noise)
+        addSoftMalletThump(
             left = left,
             right = right,
-            durationSec = 0.008,
-            lowCutHz = 2200.0,
-            highCutHz = 6200.0,
-            amplitude = 0.11,
-            seed = 202,
+            durationSec = 0.014,
+            startFreqHz = 3240.0,
+            endFreqHz = 2980.0,
+            amplitude = 0.055,
         )
     }
 
@@ -170,62 +172,59 @@ object BellSynthesizer {
             ModalPartial(912.0, 0.022, decaySec = 0.55, attackSec = 0.040, pan = -0.20, initialPhase = 0.3),
         )
         addPartials(left, right, partials)
-        // Deep padded gong mallet thump
-        addFilteredMalletTransient(
+        // Deep padded felt gong mallet thump (pure warm resonance, zero static crackle)
+        addSoftMalletThump(
             left = left,
             right = right,
-            durationSec = 0.042,
-            lowCutHz = 85.0,
-            highCutHz = 280.0,
-            amplitude = 0.22,
-            seed = 303,
+            durationSec = 0.048,
+            startFreqHz = 128.0,
+            endFreqHz = 76.0,
+            amplitude = 0.20,
         )
     }
 
     private fun renderWoodblock(left: DoubleArray, right: DoubleArray) {
         // Carved hollow camphor temple block (Mokugyo) — warm, rounded, non-harsh knock
         val partials = listOf(
-            ModalPartial(465.0, 0.58, decaySec = 0.062, attackSec = 0.0025, pan = -0.06, initialPhase = 0.0),
-            ModalPartial(472.0, 0.26, decaySec = 0.055, attackSec = 0.0025, pan = 0.06, initialPhase = 0.4),
-            ModalPartial(728.0, 0.34, decaySec = 0.042, attackSec = 0.0020, pan = 0.12, initialPhase = 1.1),
-            ModalPartial(1148.0, 0.16, decaySec = 0.022, attackSec = 0.0018, pan = -0.12, initialPhase = 0.7),
-            ModalPartial(1760.0, 0.06, decaySec = 0.011, attackSec = 0.0015, pan = 0.08, initialPhase = 1.9),
+            ModalPartial(465.0, 0.58, decaySec = 0.062, attackSec = 0.0035, pan = -0.06, initialPhase = 0.0),
+            ModalPartial(472.0, 0.26, decaySec = 0.055, attackSec = 0.0035, pan = 0.06, initialPhase = 0.4),
+            ModalPartial(728.0, 0.34, decaySec = 0.042, attackSec = 0.0030, pan = 0.12, initialPhase = 1.1),
+            ModalPartial(1148.0, 0.16, decaySec = 0.022, attackSec = 0.0030, pan = -0.12, initialPhase = 0.7),
+            ModalPartial(1760.0, 0.06, decaySec = 0.011, attackSec = 0.0028, pan = 0.08, initialPhase = 1.9),
         )
         addPartials(left, right, partials)
-        // Soft leather-wrapped beater grain transient
-        addFilteredMalletTransient(
+        // Soft leather-wrapped wooden beater knock (pure tonal body impulse, zero hiss)
+        addSoftMalletThump(
             left = left,
             right = right,
-            durationSec = 0.010,
-            lowCutHz = 420.0,
-            highCutHz = 1650.0,
-            amplitude = 0.24,
-            seed = 404,
+            durationSec = 0.018,
+            startFreqHz = 620.0,
+            endFreqHz = 360.0,
+            amplitude = 0.20,
         )
     }
 
     private fun renderChime(left: DoubleArray, right: DoubleArray) {
         // Delicate resonant meditation chime (pure harmonic series with gentle stereo warmth)
         val partials = listOf(
-            ModalPartial(880.0, 0.48, decaySec = 1.95, attackSec = 0.007, pan = -0.18, initialPhase = 0.0),
-            ModalPartial(881.2, 0.40, decaySec = 1.88, attackSec = 0.008, pan = 0.18, initialPhase = 0.5),
+            ModalPartial(880.0, 0.48, decaySec = 1.95, attackSec = 0.008, pan = -0.18, initialPhase = 0.0),
+            ModalPartial(881.2, 0.40, decaySec = 1.88, attackSec = 0.009, pan = 0.18, initialPhase = 0.5),
             // Sympathetic pure fifth overtone (E6) for angelic warmth
             ModalPartial(1318.5, 0.14, decaySec = 1.40, attackSec = 0.012, bloomDelaySec = 0.008, pan = 0.24, initialPhase = 1.2),
             // Octave & upper crystalline shimmer
-            ModalPartial(1760.8, 0.16, decaySec = 1.05, attackSec = 0.006, pan = -0.24, initialPhase = 0.8),
-            ModalPartial(2641.5, 0.075, decaySec = 0.52, attackSec = 0.005, pan = 0.20, initialPhase = 1.9),
-            ModalPartial(3522.0, 0.030, decaySec = 0.24, attackSec = 0.004, pan = -0.15, initialPhase = 0.3),
+            ModalPartial(1760.8, 0.16, decaySec = 1.05, attackSec = 0.007, pan = -0.24, initialPhase = 0.8),
+            ModalPartial(2641.5, 0.075, decaySec = 0.52, attackSec = 0.0065, pan = 0.20, initialPhase = 1.9),
+            ModalPartial(3522.0, 0.030, decaySec = 0.24, attackSec = 0.006, pan = -0.15, initialPhase = 0.3),
         )
         addPartials(left, right, partials)
-        // Soft glass/metal striker tap
-        addFilteredMalletTransient(
+        // Soft crystalline striker touch (pure tonal contact, zero static)
+        addSoftMalletThump(
             left = left,
             right = right,
-            durationSec = 0.007,
-            lowCutHz = 1400.0,
-            highCutHz = 4200.0,
-            amplitude = 0.08,
-            seed = 505,
+            durationSec = 0.016,
+            startFreqHz = 1760.0,
+            endFreqHz = 1580.0,
+            amplitude = 0.055,
         )
     }
 
@@ -268,55 +267,39 @@ object BellSynthesizer {
         }
     }
 
-    private fun addFilteredMalletTransient(
+    /**
+     * Pure tonal acoustic mallet/striker transient with raised-cosine onset and gentle pitch glide.
+     * Avoids raw white noise so bell onsets never exhibit static crackle on speakers or headphones.
+     */
+    private fun addSoftMalletThump(
         left: DoubleArray,
         right: DoubleArray,
         durationSec: Double,
-        lowCutHz: Double,
-        highCutHz: Double,
+        startFreqHz: Double,
+        endFreqHz: Double,
         amplitude: Double,
-        seed: Int,
     ) {
         val len = (durationSec * SAMPLE_RATE).toInt().coerceAtMost(left.size)
-        if (len <= 4) return
+        if (len <= 8) return
 
-        val rng = Random(seed)
-        val lpAlpha = (2.0 * PI * highCutHz / SAMPLE_RATE).coerceIn(0.01, 0.95)
-        val hpAlpha = exp(-2.0 * PI * lowCutHz / SAMPLE_RATE).coerceIn(0.05, 0.995)
-
-        var lpL = 0.0
-        var hpInPrevL = 0.0
-        var hpOutL = 0.0
-
-        var lpR = 0.0
-        var hpInPrevR = 0.0
-        var hpOutR = 0.0
-
-        val peakPos = (len * 0.18).coerceAtLeast(4.0)
+        val attackSamples = (len * 0.25).coerceAtLeast(16.0)
+        var phase = 0.0
 
         for (i in 0 until len) {
-            val env = if (i < peakPos) {
-                0.5 * (1.0 - cos(PI * i / peakPos))
+            val frac = i.toDouble() / len
+            val freq = startFreqHz + (endFreqHz - startFreqHz) * frac
+            val env = if (i < attackSamples) {
+                0.5 * (1.0 - cos(PI * i / attackSamples))
             } else {
-                val frac = (i - peakPos) / (len - peakPos)
-                val cosDrop = 0.5 * (1.0 + cos(PI * frac))
+                val decayFrac = (i - attackSamples) / (len - attackSamples)
+                val cosDrop = 0.5 * (1.0 + cos(PI * decayFrac))
                 cosDrop * cosDrop
             }
 
-            val noiseL = rng.nextDouble(-1.0, 1.0)
-            val noiseR = noiseL * 0.7 + rng.nextDouble(-1.0, 1.0) * 0.3
-
-            // Low-pass then high-pass for warm band-limited mallet character
-            lpL += lpAlpha * (noiseL - lpL)
-            hpOutL = hpAlpha * (hpOutL + lpL - hpInPrevL)
-            hpInPrevL = lpL
-
-            lpR += lpAlpha * (noiseR - lpR)
-            hpOutR = hpAlpha * (hpOutR + lpR - hpInPrevR)
-            hpInPrevR = lpR
-
-            left[i] += hpOutL * env * amplitude
-            right[i] += hpOutR * env * amplitude
+            val sample = sin(phase) * env * amplitude
+            left[i] += sample * 0.7071
+            right[i] += sample * 0.7071
+            phase += 2.0 * PI * freq / SAMPLE_RATE
         }
     }
 
@@ -391,6 +374,19 @@ object BellSynthesizer {
             prevIn = x
             prevOut = y
             channel[i] = y
+        }
+    }
+
+    private fun applyCosineOnsetPolish(left: DoubleArray, right: DoubleArray, onsetSec: Double) {
+        val onsetSamples = (onsetSec * SAMPLE_RATE).toInt().coerceAtMost(left.size)
+        for (i in 0 until onsetSamples) {
+            val gain = 0.5 * (1.0 - cos(PI * i.toDouble() / onsetSamples))
+            left[i] *= gain
+            right[i] *= gain
+        }
+        if (left.isNotEmpty()) {
+            left[0] = 0.0
+            right[0] = 0.0
         }
     }
 

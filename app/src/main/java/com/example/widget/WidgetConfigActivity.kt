@@ -119,7 +119,7 @@ class WidgetConfigActivity : ComponentActivity() {
             var highVisibilityMode by remember { mutableStateOf(false) }
             var pureBlackBackground by remember { mutableStateOf(true) }
             var hideStreak by remember { mutableStateOf(false) }
-            var quoteTraditions by remember { mutableStateOf(setOf(QuoteTradition.EARLY_BUDDHIST)) }
+            var quoteTraditions by remember { mutableStateOf<Set<QuoteTradition>>(emptySet()) }
             var quoteOffset by remember { mutableIntStateOf(0) }
             var previewSnapshot by remember {
                 mutableStateOf(

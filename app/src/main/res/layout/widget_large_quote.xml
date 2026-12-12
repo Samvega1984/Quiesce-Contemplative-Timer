@@ -115,7 +115,7 @@
         android:background="#22FFFFFF"
         android:contentDescription="@null" />
 
-    <!-- Early Buddhist / Pali Canon quote -->
+    <!-- Daily contemplative quote -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -131,7 +131,7 @@
             android:fontFamily="serif"
             android:lineSpacingMultiplier="1.15"
             android:maxLines="3"
-            android:text="“Mindfulness is helpful everywhere.”"
+            android:text="“Pause, breathe, and return to stillness.”"
             android:textColor="#F2EFE9"
             android:textSize="14sp"
             android:textStyle="italic" />
@@ -143,7 +143,7 @@
             android:layout_marginTop="5dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="— Aggi Sutta · SN 46.53"
+            android:text="— Quiesce"
             android:textColor="#E0B688"
             android:textSize="11sp" />
     </LinearLayout>

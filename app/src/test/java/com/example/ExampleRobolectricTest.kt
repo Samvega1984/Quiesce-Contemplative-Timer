@@ -533,12 +533,13 @@ class ExampleRobolectricTest {
             assertEquals(t, com.example.data.quotes.QuoteTradition.fromId(t.id))
         }
         assertEquals(
-            com.example.data.quotes.QuoteTradition.EARLY_BUDDHIST,
+            com.example.data.quotes.QuoteTradition.ALL,
             com.example.data.quotes.QuoteTradition.fromId("unknown_id"),
         )
         val defaults = com.example.data.preferences.UserPreferences()
-        assertEquals(com.example.data.quotes.QuoteTradition.EARLY_BUDDHIST, defaults.quoteTradition)
-        assertEquals(setOf(com.example.data.quotes.QuoteTradition.EARLY_BUDDHIST), defaults.quoteTraditions)
+        assertEquals(com.example.data.quotes.QuoteTradition.NONE, defaults.quoteTradition)
+        assertEquals(emptySet<com.example.data.quotes.QuoteTradition>(), defaults.quoteTraditions)
+        assertEquals(false, defaults.showDailyQuote)
         assertEquals(false, defaults.hasCompletedOnboarding)
     }
 
@@ -555,10 +556,10 @@ class ExampleRobolectricTest {
             com.example.data.quotes.ContemplativeQuotes.secular.size
         assertEquals(expectedSize, blended.size)
 
-        // First three entries interleave one from each selected tradition in canonical order
-        assertEquals(com.example.data.quotes.PaliQuotes.all.first(), blended[0])
-        assertEquals(com.example.data.quotes.ContemplativeQuotes.zenAndMahayana.first(), blended[1])
-        assertEquals(com.example.data.quotes.ContemplativeQuotes.secular.first(), blended[2])
+        // First three entries interleave one from each selected tradition in alphabetical order
+        assertEquals(com.example.data.quotes.ContemplativeQuotes.secular.first(), blended[0])
+        assertEquals(com.example.data.quotes.PaliQuotes.all.first(), blended[1])
+        assertEquals(com.example.data.quotes.ContemplativeQuotes.zenAndMahayana.first(), blended[2])
 
         // Encode / decode round-trip preserves exact multi-selection and handles empty set (No Quotes)
         val encoded = com.example.data.quotes.QuoteTradition.encodeSelection(selected)
@@ -571,7 +572,7 @@ class ExampleRobolectricTest {
 
         // Display titles & sample cycling
         assertEquals(
-            "Theravada · Zen · Secular",
+            "Secular · Theravada · Zen",
             com.example.data.quotes.ContemplativeQuotes.selectionTitle(selected),
         )
         assertEquals(

@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.backup.RestoredPreferences
+import com.example.data.model.WatchBridgeMode
 import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.CalendarDay
 import kotlinx.coroutines.flow.Flow
@@ -30,8 +31,8 @@ data class UserPreferences(
     val overtimeEnabled: Boolean = false,
     val keepScreenAwake: Boolean = true,
     val aodTimerEnabled: Boolean = true,
-    val showDailyQuote: Boolean = true,
-    val quoteTraditions: Set<QuoteTradition> = setOf(QuoteTradition.EARLY_BUDDHIST),
+    val showDailyQuote: Boolean = false,
+    val quoteTraditions: Set<QuoteTradition> = emptySet(),
     val hasCompletedOnboarding: Boolean = false,
     val vibrationFallback: Boolean = true,
     val silentMode: Boolean = false,
@@ -52,6 +53,10 @@ data class UserPreferences(
     val reminderSkipIfGoalMet: Boolean = true,
     val quoteOffset: Int = 0,
     val quoteOffsetDayKey: Int = 0,
+    val watchBridgeMode: WatchBridgeMode = WatchBridgeMode.STANDARD,
+    val watchCueOnStart: Boolean = true,
+    val watchCueOnInterval: Boolean = true,
+    val watchCueOnEnd: Boolean = true,
 ) {
     val quoteTradition: QuoteTradition
         get() = when {
@@ -100,6 +105,10 @@ class UserPreferencesRepository(private val context: Context) {
         val REMINDER_SKIP_IF_GOAL_MET = booleanPreferencesKey("reminder_skip_if_goal_met")
         val QUOTE_OFFSET = intPreferencesKey("quote_offset")
         val QUOTE_OFFSET_DAY_KEY = intPreferencesKey("quote_offset_day_key")
+        val WATCH_BRIDGE_MODE = stringPreferencesKey("watch_bridge_mode")
+        val WATCH_CUE_ON_START = booleanPreferencesKey("watch_cue_on_start")
+        val WATCH_CUE_ON_INTERVAL = booleanPreferencesKey("watch_cue_on_interval")
+        val WATCH_CUE_ON_END = booleanPreferencesKey("watch_cue_on_end")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.stillnessDataStore.data.map { prefs ->
@@ -113,8 +122,8 @@ class UserPreferencesRepository(private val context: Context) {
                 QuoteTradition.ALL -> QuoteTradition.selectableTraditions.toSet()
                 else -> setOf(legacy)
             }
-            legacyShowQuote == false -> emptySet()
-            else -> setOf(QuoteTradition.EARLY_BUDDHIST)
+            legacyShowQuote == true -> QuoteTradition.selectableTraditions.toSet()
+            else -> emptySet()
         }
         UserPreferences(
             activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: 1L,
@@ -147,6 +156,10 @@ class UserPreferencesRepository(private val context: Context) {
             reminderSkipIfGoalMet = prefs[Keys.REMINDER_SKIP_IF_GOAL_MET] ?: true,
             quoteOffset = prefs[Keys.QUOTE_OFFSET] ?: 0,
             quoteOffsetDayKey = prefs[Keys.QUOTE_OFFSET_DAY_KEY] ?: 0,
+            watchBridgeMode = WatchBridgeMode.fromId(prefs[Keys.WATCH_BRIDGE_MODE]),
+            watchCueOnStart = prefs[Keys.WATCH_CUE_ON_START] ?: true,
+            watchCueOnInterval = prefs[Keys.WATCH_CUE_ON_INTERVAL] ?: true,
+            watchCueOnEnd = prefs[Keys.WATCH_CUE_ON_END] ?: true,
         )
     }
 
@@ -189,7 +202,7 @@ class UserPreferencesRepository(private val context: Context) {
         if (!enabled) {
             setQuoteTraditions(emptySet())
         } else if (current.isEmpty()) {
-            setQuoteTraditions(setOf(QuoteTradition.EARLY_BUDDHIST))
+            setQuoteTraditions(QuoteTradition.selectableTraditions.toSet())
         }
     }
 
@@ -334,6 +347,22 @@ class UserPreferencesRepository(private val context: Context) {
         context.stillnessDataStore.edit { it[Keys.REMINDER_SKIP_IF_GOAL_MET] = skipIfGoalMet }
     }
 
+    suspend fun setWatchBridgeMode(mode: WatchBridgeMode) {
+        context.stillnessDataStore.edit { it[Keys.WATCH_BRIDGE_MODE] = mode.id }
+    }
+
+    suspend fun setWatchCueOnStart(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.WATCH_CUE_ON_START] = enabled }
+    }
+
+    suspend fun setWatchCueOnInterval(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.WATCH_CUE_ON_INTERVAL] = enabled }
+    }
+
+    suspend fun setWatchCueOnEnd(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.WATCH_CUE_ON_END] = enabled }
+    }
+
     suspend fun restoreFromBackup(restored: RestoredPreferences) {
         context.stillnessDataStore.edit { prefs ->
             restored.quoteTraditionsCsv?.let { csv ->
@@ -372,6 +401,10 @@ class UserPreferencesRepository(private val context: Context) {
             restored.reminderMinute?.let { prefs[Keys.REMINDER_MINUTE] = it.coerceIn(0, 59) }
             restored.reminderMessage?.let { prefs[Keys.REMINDER_MESSAGE] = it }
             restored.reminderSkipIfGoalMet?.let { prefs[Keys.REMINDER_SKIP_IF_GOAL_MET] = it }
+            restored.watchBridgeModeId?.let { prefs[Keys.WATCH_BRIDGE_MODE] = WatchBridgeMode.fromId(it).id }
+            restored.watchCueOnStart?.let { prefs[Keys.WATCH_CUE_ON_START] = it }
+            restored.watchCueOnInterval?.let { prefs[Keys.WATCH_CUE_ON_INTERVAL] = it }
+            restored.watchCueOnEnd?.let { prefs[Keys.WATCH_CUE_ON_END] = it }
         }
     }
 }

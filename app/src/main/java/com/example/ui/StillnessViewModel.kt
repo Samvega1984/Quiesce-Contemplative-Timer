@@ -10,6 +10,7 @@ import com.example.data.local.MeditationSession
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
 import com.example.data.model.PracticeTags
+import com.example.data.model.WatchBridgeMode
 import com.example.data.preferences.UserPreferences
 import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.CalendarDay
@@ -21,6 +22,8 @@ import com.example.service.StillnessTileService
 import com.example.service.TimerPhase
 import com.example.service.TimerSnapshot
 import com.example.service.TimerStateHolder
+import com.example.service.WatchCueEvent
+import com.example.service.WatchNotificationHelper
 import com.example.widget.StillnessWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -437,6 +440,49 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             if (TimerStateHolder.state.value.isActiveSession) {
                 MeditationTimerService.refreshNotification(app)
             }
+        }
+    }
+
+    fun setWatchBridgeMode(mode: WatchBridgeMode) {
+        viewModelScope.launch {
+            prefsRepo.setWatchBridgeMode(mode)
+            if (mode == WatchBridgeMode.QUIET_WATCH) {
+                WatchNotificationHelper.cancelWatchCue(app)
+            }
+            if (TimerStateHolder.state.value.isActiveSession) {
+                MeditationTimerService.refreshNotification(app)
+            }
+        }
+    }
+
+    fun setWatchCueOnStart(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setWatchCueOnStart(enabled)
+        }
+    }
+
+    fun setWatchCueOnInterval(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setWatchCueOnInterval(enabled)
+        }
+    }
+
+    fun setWatchCueOnEnd(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setWatchCueOnEnd(enabled)
+        }
+    }
+
+    fun sendTestWatchCue() {
+        val posted = WatchNotificationHelper.postWatchCue(
+            context = app,
+            event = WatchCueEvent.TEST,
+            presetName = uiState.value.activePreset.name,
+        )
+        statusMessage.value = if (posted) {
+            "Test wrist cue sent — check your watch"
+        } else {
+            "Enable notifications for Quiesce to send wrist cues"
         }
     }
 

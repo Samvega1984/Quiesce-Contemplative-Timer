@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import androidx.core.service.quicksettings.PendingIntentActivityWrapper
+import androidx.core.service.quicksettings.TileServiceCompat
 import com.example.MainActivity
 import com.example.StillnessApplication
 import kotlinx.coroutines.CoroutineScope
@@ -80,18 +82,14 @@ class StillnessTileService : TileService() {
                 putExtra(MainActivity.EXTRA_QUICK_START, shouldQuickStart)
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val pendingIntent = PendingIntent.getActivity(
-                    this,
-                    60_001,
-                    launchIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                startActivityAndCollapse(pendingIntent)
-            } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(launchIntent)
-            }
+            val wrapper = PendingIntentActivityWrapper(
+                this,
+                60_001,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT,
+                false,
+            )
+            TileServiceCompat.startActivityAndCollapse(this, wrapper)
         }
 
         if (isLocked) {

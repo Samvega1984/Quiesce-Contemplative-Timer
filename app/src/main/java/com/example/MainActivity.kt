@@ -285,16 +285,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (volumeControlsActive &&
-            (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
         ) {
             val phase = currentTimerPhase
-            if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP && phase != TimerPhase.RUNNING) {
-                return super.dispatchKeyEvent(event)
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && phase != TimerPhase.RUNNING) {
+                return super.onKeyDown(keyCode, event)
             }
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                when (event.keyCode) {
+            if (event?.repeatCount == 0) {
+                when (keyCode) {
                     KeyEvent.KEYCODE_VOLUME_UP -> {
                         StillnessAccessibility.hapticResume(this)
                         MeditationTimerService.strikeBell(this)
@@ -312,7 +312,20 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (volumeControlsActive &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            val phase = currentTimerPhase
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && phase != TimerPhase.RUNNING) {
+                return super.onKeyUp(keyCode, event)
+            }
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -375,7 +388,9 @@ private fun StillnessAppNav(
                 onReorderPresets = viewModel::reorderPresets,
                 onUpdateDuration = viewModel::updateActiveDuration,
                 onStartTimer = {
-                    if (uiState.preferences.aodTimerEnabled &&
+                    val needsNotificationPermission = uiState.preferences.aodTimerEnabled ||
+                        uiState.preferences.watchBridgeMode == com.example.data.model.WatchBridgeMode.WRIST_CUES
+                    if (needsNotificationPermission &&
                         !askedAodNotifPermission &&
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                     ) {
@@ -396,7 +411,6 @@ private fun StillnessAppNav(
                 onResumeTimer = viewModel::resumeTimer,
                 onStopEarly = viewModel::stopTimerEarly,
                 onFinishOvertime = viewModel::finishOvertime,
-                onStrikeBell = viewModel::strikeManualBell,
                 onDismissCompletion = viewModel::dismissCompletion,
                 onSetAutoDnd = viewModel::setAutoDnd,
                 onSetKeepScreenAwake = viewModel::setKeepScreenAwake,
@@ -433,6 +447,11 @@ private fun StillnessAppNav(
                 onSetOvertimeEnabled = viewModel::setOvertimeEnabled,
                 onSetKeepScreenAwake = viewModel::setKeepScreenAwake,
                 onSetAodTimerEnabled = viewModel::setAodTimerEnabled,
+                onSetWatchBridgeMode = viewModel::setWatchBridgeMode,
+                onSetWatchCueOnStart = viewModel::setWatchCueOnStart,
+                onSetWatchCueOnInterval = viewModel::setWatchCueOnInterval,
+                onSetWatchCueOnEnd = viewModel::setWatchCueOnEnd,
+                onSendTestWatchCue = viewModel::sendTestWatchCue,
                 onToggleQuoteTradition = viewModel::toggleQuoteTradition,
                 onSetVibrationFallback = viewModel::setVibrationFallback,
                 onSetSilentMode = viewModel::setSilentMode,

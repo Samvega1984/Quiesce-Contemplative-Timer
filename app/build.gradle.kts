@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.stillness.kvrxmp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 23
-    versionName = "23.0"
+    versionCode = 27
+    versionName = "27.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

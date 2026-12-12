@@ -15,6 +15,7 @@ import com.example.data.model.IntervalMode
 import com.example.data.model.PracticeTags
 import com.example.data.model.SessionStage
 import com.example.data.model.SessionStageCodec
+import com.example.data.model.WatchBridgeMode
 import com.example.data.preferences.UserPreferences
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.PaliQuotes
@@ -27,6 +28,10 @@ import com.example.reminder.ReminderScheduler
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.example.service.DndManager
+import com.example.service.MeditationTimerService
+import com.example.service.WatchCueEvent
+import com.example.service.WatchNotificationHelper
+import com.example.service.TimerPhase
 import com.example.service.TimerStateHolder
 import com.example.ui.components.findDragSwapTargetIndex
 import org.junit.Assert.*
@@ -58,10 +63,10 @@ class ExampleUnitTest {
       ContemplativeQuotes.secular.size
     assertEquals(expectedSize, blended.size)
 
-    // Interleaves round-robin across the 3 chosen traditions
-    assertEquals(PaliQuotes.all.first(), blended[0])
-    assertEquals(ContemplativeQuotes.zenAndMahayana.first(), blended[1])
-    assertEquals(ContemplativeQuotes.secular.first(), blended[2])
+    // Interleaves proportionally across the 3 chosen traditions in alphabetical order (Secular, Theravada, Zen)
+    assertEquals(ContemplativeQuotes.secular.first(), blended[0])
+    assertEquals(PaliQuotes.all.first(), blended[1])
+    assertEquals(ContemplativeQuotes.zenAndMahayana.first(), blended[2])
 
     // Round-trip CSV encoding/decoding & empty set -> No Quotes
     val encoded = QuoteTradition.encodeSelection(selected)
@@ -69,8 +74,8 @@ class ExampleUnitTest {
     assertEquals("", QuoteTradition.encodeSelection(emptySet()))
     assertEquals(emptySet<QuoteTradition>(), QuoteTradition.decodeSelection(""))
 
-    // Selection titles, daily quote, and default preferences
-    assertEquals("Theravada · Zen · Secular", ContemplativeQuotes.selectionTitle(selected))
+    // Selection titles, daily quote, and tradition-agnostic default preferences (All Traditions)
+    assertEquals("Secular · Theravada · Zen", ContemplativeQuotes.selectionTitle(selected))
     assertEquals("No Quotes", ContemplativeQuotes.selectionTitle(emptySet()))
     assertEquals(
       "All Traditions",
@@ -78,7 +83,57 @@ class ExampleUnitTest {
     )
     assertNull(ContemplativeQuotes.quoteForDay(emptySet(), CalendarDay(2026, 12, 5)))
     assertNotNull(ContemplativeQuotes.quoteForDay(selected, CalendarDay(2026, 12, 5)))
-    assertEquals(setOf(QuoteTradition.EARLY_BUDDHIST), UserPreferences().quoteTraditions)
+    assertEquals(emptySet<QuoteTradition>(), UserPreferences().quoteTraditions)
+    assertFalse(UserPreferences().showDailyQuote)
+  }
+
+  @Test
+  fun allElevenTraditions_areAlphabeticalHaveValidUniqueQuotesAndInterleaveEvenly() {
+    assertEquals(11, QuoteTradition.selectableTraditions.size)
+    assertTrue(QuoteTradition.TIBETAN_VAJRAYANA in QuoteTradition.selectableTraditions)
+    assertTrue(QuoteTradition.SIKH in QuoteTradition.selectableTraditions)
+    assertTrue(QuoteTradition.JAIN in QuoteTradition.selectableTraditions)
+
+    // Strictly alphabetical by chip label so no tradition is privileged
+    val shortNames = QuoteTradition.selectableTraditions.map { it.shortName }
+    assertEquals(shortNames.sorted(), shortNames)
+
+    val seenTexts = mutableSetOf<String>()
+    val quoteToTradition = mutableMapOf<String, QuoteTradition>()
+    var expectedTotal = 0
+    QuoteTradition.selectableTraditions.forEach { tradition ->
+      val quotes = ContemplativeQuotes.quotesFor(tradition)
+      assertTrue("Expected at least 18 quotes for $tradition", quotes.size >= 18)
+      assertNotNull("Expected sample quote for $tradition", ContemplativeQuotes.sampleQuote(tradition))
+      assertNotNull("Expected daily quote for $tradition", ContemplativeQuotes.quoteForDay(tradition, CalendarDay(2026, 12, 10)))
+      assertEquals(tradition, QuoteTradition.fromId(tradition.id))
+      quotes.forEach { quote ->
+        assertTrue("Blank quote text in $tradition", quote.text.isNotBlank())
+        assertTrue("Blank quote source in $tradition", quote.source.isNotBlank())
+        assertTrue("Duplicate quote text found: ${quote.text}", seenTexts.add(quote.text.lowercase()))
+        quoteToTradition[quote.text] = tradition
+      }
+      expectedTotal += quotes.size
+    }
+
+    assertEquals(expectedTotal, ContemplativeQuotes.allCombined.size)
+    // Proportional interleaving prevents any tradition from repeating back-to-back in All Traditions
+    val all = ContemplativeQuotes.allCombined
+    for (i in 1 until all.size) {
+      assertNotEquals(
+        "Consecutive duplicate tradition at index $i",
+        quoteToTradition[all[i - 1].text],
+        quoteToTradition[all[i].text],
+      )
+    }
+
+    val newThree = setOf(
+      QuoteTradition.TIBETAN_VAJRAYANA,
+      QuoteTradition.SIKH,
+      QuoteTradition.JAIN,
+    )
+    assertEquals(newThree, QuoteTradition.decodeSelection(QuoteTradition.encodeSelection(newThree)))
+    assertEquals("Jain · Sikh · Tibetan", ContemplativeQuotes.selectionTitle(newThree))
   }
 
   @Test
@@ -657,6 +712,234 @@ class ExampleUnitTest {
         verticalOnly = false,
       ),
     )
+  }
+
+  @Test
+  fun earlyStopEndingBellPolicy_ringsForActiveAndPausedSessionsNotWarmupOrOvertime() {
+    // Active meditation (timed or open session) and paused meditation always ring ending chimes
+    assertTrue(
+      MeditationTimerService.shouldPlayEndingBellOnEarlyStop(
+        phase = TimerPhase.RUNNING,
+        wasPausedInWarmup = false,
+        wasPausedInOvertime = false,
+      ),
+    )
+    assertTrue(
+      MeditationTimerService.shouldPlayEndingBellOnEarlyStop(
+        phase = TimerPhase.PAUSED,
+        wasPausedInWarmup = false,
+        wasPausedInOvertime = false,
+      ),
+    )
+
+    // Pre-session warmup never rings ending chimes (meditation hasn't begun)
+    assertFalse(
+      MeditationTimerService.shouldPlayEndingBellOnEarlyStop(
+        phase = TimerPhase.WARMUP,
+        wasPausedInWarmup = false,
+        wasPausedInOvertime = false,
+      ),
+    )
+    assertFalse(
+      MeditationTimerService.shouldPlayEndingBellOnEarlyStop(
+        phase = TimerPhase.PAUSED,
+        wasPausedInWarmup = true,
+        wasPausedInOvertime = false,
+      ),
+    )
+
+    // Overtime already rang ending chimes upon entering overtime
+    assertFalse(
+      MeditationTimerService.shouldPlayEndingBellOnEarlyStop(
+        phase = TimerPhase.OVERTIME,
+        wasPausedInWarmup = false,
+        wasPausedInOvertime = false,
+      ),
+    )
+    assertFalse(
+      MeditationTimerService.shouldPlayEndingBellOnEarlyStop(
+        phase = TimerPhase.PAUSED,
+        wasPausedInWarmup = false,
+        wasPausedInOvertime = true,
+      ),
+    )
+
+    // Idle and already-completed phases never ring
+    assertFalse(
+      MeditationTimerService.shouldPlayEndingBellOnEarlyStop(
+        phase = TimerPhase.IDLE,
+        wasPausedInWarmup = false,
+        wasPausedInOvertime = false,
+      ),
+    )
+    assertFalse(
+      MeditationTimerService.shouldPlayEndingBellOnEarlyStop(
+        phase = TimerPhase.COMPLETED,
+        wasPausedInWarmup = false,
+        wasPausedInOvertime = false,
+      ),
+    )
+  }
+
+  @Test
+  fun bellOnsets_haveSmoothZeroStartAndNoHighFrequencyStaticCrackle() {
+    val bells = listOf(
+      BellSound.TIBETAN_BOWL,
+      BellSound.ZEN_GONG,
+      BellSound.CHIME,
+      BellSound.TINGSHA,
+      BellSound.WOODBLOCK,
+    )
+    val onsetFrames = (0.035 * BellSynthesizer.SAMPLE_RATE).toInt() // first 35ms attack window
+    for (bell in bells) {
+      val pcm = BellSynthesizer.synthesizeStereo(bell)
+      assertTrue("Empty PCM for $bell", pcm.size > onsetFrames * 2)
+
+      // Exact zero-bounded onset (no initial DC step or impulse pop)
+      assertTrue("Non-zero onset L for $bell: ${pcm[0]}", abs(pcm[0].toInt()) <= 2)
+      assertTrue("Non-zero onset R for $bell: ${pcm[1]}", abs(pcm[1].toInt()) <= 2)
+
+      // Check second-order difference (high-frequency jerk/crackle detector) in first 35ms
+      var sumSqSignal = 0.0
+      var sumSqSecondDiff = 0.0
+      for (f in 2 until onsetFrames) {
+        val x0 = pcm[(f - 2) * 2].toDouble()
+        val x1 = pcm[(f - 1) * 2].toDouble()
+        val x2 = pcm[f * 2].toDouble()
+        val d2 = x2 - 2.0 * x1 + x0
+        sumSqSignal += x2 * x2
+        sumSqSecondDiff += d2 * d2
+      }
+      val rmsSignal = sqrt(sumSqSignal / onsetFrames).coerceAtLeast(1.0)
+      val rmsSecondDiff = sqrt(sumSqSecondDiff / onsetFrames)
+      val crackleRatio = rmsSecondDiff / rmsSignal
+
+      // Pure tonal instruments (even high-pitched Tingsha ~2.2-4.1 kHz) have low 2nd-difference
+      // ratio; broadband white-noise crackle pushes this ratio much higher (especially on low-pitched
+      // Zen Gong & Tibetan Bowl where pure mallet/bronze onset stays ultra-smooth).
+      val maxAllowedRatio = when (bell) {
+        BellSound.ZEN_GONG -> 0.06
+        BellSound.TIBETAN_BOWL -> 0.12
+        BellSound.WOODBLOCK -> 0.18
+        BellSound.CHIME -> 0.28
+        BellSound.TINGSHA -> 0.45
+        BellSound.NONE -> 0.0
+      }
+      assertTrue(
+        "Bell $bell onset exhibits excessive high-frequency crackle/static (ratio=$crackleRatio > $maxAllowedRatio)",
+        crackleRatio <= maxAllowedRatio,
+      )
+    }
+  }
+
+  @Test
+  fun watchBridgeMode_roundTripsIdsAndFallsBackSafelyToStandard() {
+    WatchBridgeMode.entries.forEach { mode ->
+      assertEquals(mode, WatchBridgeMode.fromId(mode.id))
+    }
+    assertEquals(WatchBridgeMode.STANDARD, WatchBridgeMode.fromId(null))
+    assertEquals(WatchBridgeMode.STANDARD, WatchBridgeMode.fromId("unknown_legacy_value"))
+    assertTrue(RestoredPreferences(watchBridgeModeId = WatchBridgeMode.WRIST_CUES.id).hasAnyValues)
+    assertTrue(RestoredPreferences(watchCueOnEnd = false).hasAnyValues)
+  }
+
+  @Test
+  fun watchNotificationHelper_enforcesBridgingAndMilestoneCuePolicies() {
+    // Ongoing timer bridges in STANDARD and WRIST_CUES, stays phone-only in QUIET_WATCH
+    assertTrue(WatchNotificationHelper.shouldBridgeSessionNotification(WatchBridgeMode.STANDARD))
+    assertTrue(WatchNotificationHelper.shouldBridgeSessionNotification(WatchBridgeMode.WRIST_CUES))
+    assertFalse(WatchNotificationHelper.shouldBridgeSessionNotification(WatchBridgeMode.QUIET_WATCH))
+
+    // Milestone cues only fire in WRIST_CUES mode (except explicit TEST button)
+    assertFalse(
+      WatchNotificationHelper.shouldSendWatchCue(
+        mode = WatchBridgeMode.STANDARD,
+        event = WatchCueEvent.START,
+        cueOnStart = true,
+        cueOnInterval = true,
+        cueOnEnd = true,
+      ),
+    )
+    assertFalse(
+      WatchNotificationHelper.shouldSendWatchCue(
+        mode = WatchBridgeMode.QUIET_WATCH,
+        event = WatchCueEvent.END,
+        cueOnStart = true,
+        cueOnInterval = true,
+        cueOnEnd = true,
+      ),
+    )
+    assertTrue(
+      WatchNotificationHelper.shouldSendWatchCue(
+        mode = WatchBridgeMode.STANDARD,
+        event = WatchCueEvent.TEST,
+        cueOnStart = false,
+        cueOnInterval = false,
+        cueOnEnd = false,
+      ),
+    )
+
+    // Individual milestone toggles respected cleanly in WRIST_CUES mode
+    assertTrue(
+      WatchNotificationHelper.shouldSendWatchCue(
+        mode = WatchBridgeMode.WRIST_CUES,
+        event = WatchCueEvent.START,
+        cueOnStart = true,
+        cueOnInterval = false,
+        cueOnEnd = false,
+      ),
+    )
+    assertFalse(
+      WatchNotificationHelper.shouldSendWatchCue(
+        mode = WatchBridgeMode.WRIST_CUES,
+        event = WatchCueEvent.INTERVAL,
+        cueOnStart = true,
+        cueOnInterval = false,
+        cueOnEnd = true,
+      ),
+    )
+    assertTrue(
+      WatchNotificationHelper.shouldSendWatchCue(
+        mode = WatchBridgeMode.WRIST_CUES,
+        event = WatchCueEvent.STAGE,
+        cueOnStart = false,
+        cueOnInterval = true,
+        cueOnEnd = false,
+      ),
+    )
+    assertTrue(
+      WatchNotificationHelper.shouldSendWatchCue(
+        mode = WatchBridgeMode.WRIST_CUES,
+        event = WatchCueEvent.OVERTIME_ENTER,
+        cueOnStart = false,
+        cueOnInterval = false,
+        cueOnEnd = true,
+      ),
+    )
+
+    // Watch cue copy includes session controls only while session is active
+    val startCopy = WatchNotificationHelper.buildWatchCueCopy(
+      event = WatchCueEvent.START,
+      presetName = "Morning Practice",
+      detail = "Session begun · 20:00",
+    )
+    assertTrue(startCopy.includeSessionControls)
+    assertFalse(startCopy.isOvertime)
+    assertTrue(startCopy.timeoutMs in 4_000L..10_000L)
+
+    val overtimeCopy = WatchNotificationHelper.buildWatchCueCopy(
+      event = WatchCueEvent.OVERTIME_ENTER,
+      presetName = "Morning Practice",
+    )
+    assertTrue(overtimeCopy.includeSessionControls)
+    assertTrue(overtimeCopy.isOvertime)
+
+    val endCopy = WatchNotificationHelper.buildWatchCueCopy(
+      event = WatchCueEvent.END,
+      presetName = "",
+    )
+    assertEquals("Quiesce", endCopy.title)
+    assertFalse(endCopy.includeSessionControls)
   }
 }
 
