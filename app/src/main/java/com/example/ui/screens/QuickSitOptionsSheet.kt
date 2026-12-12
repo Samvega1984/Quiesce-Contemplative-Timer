@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MoreTime
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
@@ -66,12 +67,14 @@ internal fun QuickOptionsStatusPill(
     val awakeActive = preferences.keepScreenAwake
     val highVisActive = preferences.highVisibilityMode
     val silentActive = preferences.silentMode
+    val headphonesOnlyActive = preferences.headphonesOnlyAudio
     val breathActive = preferences.breathPacerEnabled
 
     val activeIcons = buildList<Pair<ImageVector, String>> {
         if (dndActive) add(Icons.Rounded.DoNotDisturbOn to "Auto Do Not Disturb")
         if (awakeActive) add(Icons.Rounded.BrightnessLow to "Keep screen awake")
         if (silentActive) add(Icons.Rounded.Vibration to "Silent vibrate only")
+        if (headphonesOnlyActive) add(Icons.Rounded.Headphones to "Headphones only audio")
         if (highVisActive) add(Icons.Rounded.Visibility to "High visibility")
         if (overtimeActive) add(Icons.Rounded.MoreTime to "Overtime")
         if (breathActive) add(Icons.Rounded.Air to "Breath halo")

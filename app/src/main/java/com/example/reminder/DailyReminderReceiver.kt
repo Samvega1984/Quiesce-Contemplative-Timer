@@ -35,7 +35,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
 
                 val isPracticingNow = TimerStateHolder.state.value.isActiveSession
                 val skipForGoal = prefs.reminderSkipIfGoalMet &&
-                    app.repository.isDailyGoalMetToday(prefs.dailyGoalMinutes)
+                    app.repository.isDailyGoalMetTodaySeconds(prefs.dailyGoalSeconds)
 
                 if (!isPracticingNow && !skipForGoal) {
                     showReminderNotification(context, prefs.reminderMessage.ifBlank {
@@ -104,6 +104,13 @@ class ReminderTimeChangeReceiver : BroadcastReceiver() {
                 val prefs = app.preferencesRepository.getPreferencesOnce()
                 if (prefs.reminderEnabled) {
                     app.reminderScheduler.scheduleDaily(prefs.reminderHour, prefs.reminderMinute)
+                }
+                if (prefs.mindfulnessBellEnabled) {
+                    app.mindfulnessBellScheduler.scheduleNext(
+                        intervalMin = prefs.mindfulnessBellIntervalMin,
+                        startHour = prefs.mindfulnessBellStartHour,
+                        endHour = prefs.mindfulnessBellEndHour,
+                    )
                 }
                 StillnessWidgetUpdater.updateAllBlocking(context)
             } finally {

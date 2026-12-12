@@ -19,6 +19,7 @@ import java.util.Locale
 data class RestoredPreferences(
     val quoteTraditionsCsv: String? = null,
     val dailyGoalMinutes: Int? = null,
+    val dailyGoalSeconds: Int? = null,
     val bellVolume: Float? = null,
     val ambientVolume: Float? = null,
     val autoDndEnabled: Boolean? = null,
@@ -28,6 +29,9 @@ data class RestoredPreferences(
     val aodTimerEnabled: Boolean? = null,
     val vibrationFallback: Boolean? = null,
     val silentMode: Boolean? = null,
+    val headphonesOnlyAudio: Boolean? = null,
+    val faceDownBlackout: Boolean? = null,
+    val walkingTouchLock: Boolean? = null,
     val pureBlackBackground: Boolean? = null,
     val highVisibilityMode: Boolean? = null,
     val visualBellCue: Boolean? = null,
@@ -42,6 +46,11 @@ data class RestoredPreferences(
     val reminderMinute: Int? = null,
     val reminderMessage: String? = null,
     val reminderSkipIfGoalMet: Boolean? = null,
+    val mindfulnessBellEnabled: Boolean? = null,
+    val mindfulnessBellIntervalMin: Int? = null,
+    val mindfulnessBellStartHour: Int? = null,
+    val mindfulnessBellEndHour: Int? = null,
+    val mindfulnessBellSoundId: String? = null,
     val watchBridgeModeId: String? = null,
     val watchCueOnStart: Boolean? = null,
     val watchCueOnInterval: Boolean? = null,
@@ -50,6 +59,7 @@ data class RestoredPreferences(
     val hasAnyValues: Boolean
         get() = quoteTraditionsCsv != null ||
             dailyGoalMinutes != null ||
+            dailyGoalSeconds != null ||
             bellVolume != null ||
             ambientVolume != null ||
             autoDndEnabled != null ||
@@ -59,6 +69,9 @@ data class RestoredPreferences(
             aodTimerEnabled != null ||
             vibrationFallback != null ||
             silentMode != null ||
+            headphonesOnlyAudio != null ||
+            faceDownBlackout != null ||
+            walkingTouchLock != null ||
             pureBlackBackground != null ||
             highVisibilityMode != null ||
             visualBellCue != null ||
@@ -73,6 +86,11 @@ data class RestoredPreferences(
             reminderMinute != null ||
             reminderMessage != null ||
             reminderSkipIfGoalMet != null ||
+            mindfulnessBellEnabled != null ||
+            mindfulnessBellIntervalMin != null ||
+            mindfulnessBellStartHour != null ||
+            mindfulnessBellEndHour != null ||
+            mindfulnessBellSoundId != null ||
             watchBridgeModeId != null ||
             watchCueOnStart != null ||
             watchCueOnInterval != null ||
@@ -154,6 +172,7 @@ class BackupManager(private val context: Context) {
                     put("end_bell", p.endBell)
                     put("end_bell_strikes", p.endBellStrikes)
                     put("bell_strike_interval_sec", p.bellStrikeIntervalSec)
+                    put("pre_end_bell_sec", p.preEndBellSec)
                     put("ambient_sound", p.ambientSound)
                     p.autoDnd?.let { put("auto_dnd", it) }
                     p.overtimeEnabled?.let { put("overtime_enabled", it) }
@@ -175,6 +194,7 @@ class BackupManager(private val context: Context) {
                     }
                     put("quote_traditions", traditionsArr)
                     put("daily_goal_minutes", preferences.dailyGoalMinutes)
+                    put("daily_goal_seconds", preferences.dailyGoalSeconds)
                     put("bell_volume", preferences.bellVolume.toDouble())
                     put("ambient_volume", preferences.ambientVolume.toDouble())
                     put("auto_dnd", preferences.autoDndEnabled)
@@ -184,6 +204,9 @@ class BackupManager(private val context: Context) {
                     put("aod_timer_enabled", preferences.aodTimerEnabled)
                     put("vibration_fallback", preferences.vibrationFallback)
                     put("silent_mode", preferences.silentMode)
+                    put("headphones_only_audio", preferences.headphonesOnlyAudio)
+                    put("face_down_blackout", preferences.faceDownBlackout)
+                    put("walking_touch_lock", preferences.walkingTouchLock)
                     put("pure_black_background", preferences.pureBlackBackground)
                     put("high_visibility_mode", preferences.highVisibilityMode)
                     put("visual_bell_cue", preferences.visualBellCue)
@@ -198,6 +221,11 @@ class BackupManager(private val context: Context) {
                     put("reminder_minute", preferences.reminderMinute)
                     put("reminder_message", preferences.reminderMessage)
                     put("reminder_skip_if_goal_met", preferences.reminderSkipIfGoalMet)
+                    put("mindfulness_bell_enabled", preferences.mindfulnessBellEnabled)
+                    put("mindfulness_bell_interval_min", preferences.mindfulnessBellIntervalMin)
+                    put("mindfulness_bell_start_hour", preferences.mindfulnessBellStartHour)
+                    put("mindfulness_bell_end_hour", preferences.mindfulnessBellEndHour)
+                    put("mindfulness_bell_sound", preferences.mindfulnessBellSound)
                     put("watch_bridge_mode", preferences.watchBridgeMode.id)
                     put("watch_cue_on_start", preferences.watchCueOnStart)
                     put("watch_cue_on_interval", preferences.watchCueOnInterval)
@@ -358,6 +386,7 @@ class BackupManager(private val context: Context) {
                     endBell = obj.optString("end_bell", "tibetan_bowl"),
                     endBellStrikes = obj.optInt("end_bell_strikes", 1).coerceIn(1, 3),
                     bellStrikeIntervalSec = obj.optInt("bell_strike_interval_sec", 0).coerceIn(0, 30),
+                    preEndBellSec = obj.optInt("pre_end_bell_sec", 0).coerceIn(0, 600),
                     ambientSound = obj.optString("ambient_sound", "silence"),
                     autoDnd = obj.optNullableBoolean("auto_dnd"),
                     overtimeEnabled = obj.optNullableBoolean("overtime_enabled"),
@@ -396,6 +425,7 @@ class BackupManager(private val context: Context) {
         val restored = RestoredPreferences(
             quoteTraditionsCsv = quoteTraditionsCsv,
             dailyGoalMinutes = obj.optNullableInt("daily_goal_minutes")?.coerceIn(1, 180),
+            dailyGoalSeconds = obj.optNullableInt("daily_goal_seconds")?.coerceIn(0, 180 * 60),
             bellVolume = obj.optNullableFloat("bell_volume")?.coerceIn(0f, 1f),
             ambientVolume = obj.optNullableFloat("ambient_volume")?.coerceIn(0f, 1f),
             autoDndEnabled = obj.optNullableBoolean("auto_dnd"),
@@ -405,6 +435,9 @@ class BackupManager(private val context: Context) {
             aodTimerEnabled = obj.optNullableBoolean("aod_timer_enabled"),
             vibrationFallback = obj.optNullableBoolean("vibration_fallback"),
             silentMode = obj.optNullableBoolean("silent_mode"),
+            headphonesOnlyAudio = obj.optNullableBoolean("headphones_only_audio"),
+            faceDownBlackout = obj.optNullableBoolean("face_down_blackout"),
+            walkingTouchLock = obj.optNullableBoolean("walking_touch_lock"),
             pureBlackBackground = obj.optNullableBoolean("pure_black_background"),
             highVisibilityMode = obj.optNullableBoolean("high_visibility_mode"),
             visualBellCue = obj.optNullableBoolean("visual_bell_cue"),
@@ -419,6 +452,11 @@ class BackupManager(private val context: Context) {
             reminderMinute = obj.optNullableInt("reminder_minute")?.coerceIn(0, 59),
             reminderMessage = obj.optNullableString("reminder_message"),
             reminderSkipIfGoalMet = obj.optNullableBoolean("reminder_skip_if_goal_met"),
+            mindfulnessBellEnabled = obj.optNullableBoolean("mindfulness_bell_enabled"),
+            mindfulnessBellIntervalMin = obj.optNullableInt("mindfulness_bell_interval_min")?.coerceIn(15, 240),
+            mindfulnessBellStartHour = obj.optNullableInt("mindfulness_bell_start_hour")?.coerceIn(0, 22),
+            mindfulnessBellEndHour = obj.optNullableInt("mindfulness_bell_end_hour")?.coerceIn(1, 23),
+            mindfulnessBellSoundId = obj.optNullableString("mindfulness_bell_sound"),
             watchBridgeModeId = obj.optNullableString("watch_bridge_mode"),
             watchCueOnStart = obj.optNullableBoolean("watch_cue_on_start"),
             watchCueOnInterval = obj.optNullableBoolean("watch_cue_on_interval"),

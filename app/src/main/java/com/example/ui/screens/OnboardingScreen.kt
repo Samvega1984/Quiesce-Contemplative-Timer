@@ -96,7 +96,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.QuoteTradition
+import com.example.data.stats.StreakCalculator
 import com.example.ui.StillnessAccessibility
+import com.example.ui.components.CustomDailyGoalDialog
+import com.example.ui.components.DAILY_GOAL_PRESET_SECONDS
 import com.example.ui.components.QuiesceBrandMark
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.StillnessTheme
@@ -109,7 +112,7 @@ private const val TOTAL_ONBOARDING_STEPS = 3
 fun OnboardingScreen(
     initialTraditions: Set<QuoteTradition>,
     initialDurationSec: Int,
-    initialDailyGoalMinutes: Int,
+    initialDailyGoalSeconds: Int,
     initialReminderEnabled: Boolean,
     initialReminderHour: Int,
     initialReminderMinute: Int,
@@ -125,7 +128,7 @@ fun OnboardingScreen(
     onComplete: (
         traditions: Set<QuoteTradition>,
         durationSec: Int,
-        dailyGoalMinutes: Int,
+        dailyGoalSeconds: Int,
         reminderEnabled: Boolean,
         reminderHour: Int,
         reminderMinute: Int,
@@ -161,12 +164,13 @@ fun OnboardingScreen(
     var selectedDurationSec by rememberSaveable {
         mutableIntStateOf(if (initialDurationSec >= 0) initialDurationSec else 20 * 60)
     }
-    var dailyGoalMinutes by rememberSaveable { mutableIntStateOf(initialDailyGoalMinutes.coerceIn(1, 180)) }
+    var dailyGoalSeconds by rememberSaveable { mutableIntStateOf(initialDailyGoalSeconds.coerceIn(0, 180 * 60)) }
     var reminderEnabled by rememberSaveable { mutableStateOf(initialReminderEnabled) }
     var reminderHour by rememberSaveable { mutableIntStateOf(initialReminderHour.coerceIn(0, 23)) }
     var reminderMinute by rememberSaveable { mutableIntStateOf(initialReminderMinute.coerceIn(0, 59)) }
     var reminderSkipIfGoalMet by rememberSaveable { mutableStateOf(initialReminderSkipIfGoalMet) }
     var showReminderTimePicker by remember { mutableStateOf(false) }
+    var showCustomGoalDialog by remember { mutableStateOf(false) }
 
     var selectedWarmupSec by rememberSaveable { mutableIntStateOf(initialWarmupSec.coerceIn(0, 60)) }
     var highVisibility by rememberSaveable { mutableStateOf(initialHighVisibility) }
@@ -324,7 +328,7 @@ fun OnboardingScreen(
                                         onComplete(
                                             selectedTraditions,
                                             selectedDurationSec,
-                                            dailyGoalMinutes,
+                                            dailyGoalSeconds,
                                             reminderEnabled,
                                             reminderHour,
                                             reminderMinute,
@@ -408,7 +412,7 @@ fun OnboardingScreen(
                             )
                             1 -> OnboardingRhythmStep(
                                 selectedDurationSec = selectedDurationSec,
-                                dailyGoalMinutes = dailyGoalMinutes,
+                                dailyGoalSeconds = dailyGoalSeconds,
                                 reminderEnabled = reminderEnabled,
                                 reminderHour = reminderHour,
                                 reminderMinute = reminderMinute,
@@ -416,7 +420,8 @@ fun OnboardingScreen(
                                 is24Hour = is24Hour,
                                 cleanSans = cleanSans,
                                 onSelectDuration = { selectedDurationSec = it },
-                                onSelectDailyGoal = { dailyGoalMinutes = it },
+                                onSelectDailyGoal = { dailyGoalSeconds = it },
+                                onOpenCustomDailyGoal = { showCustomGoalDialog = true },
                                 onToggleReminder = { enabled ->
                                     if (!enabled) {
                                         reminderEnabled = false
@@ -490,6 +495,17 @@ fun OnboardingScreen(
                         Text("Cancel")
                     }
                 },
+            )
+        }
+
+        if (showCustomGoalDialog) {
+            CustomDailyGoalDialog(
+                initialSeconds = dailyGoalSeconds,
+                onConfirm = { customSec ->
+                    dailyGoalSeconds = customSec
+                    showCustomGoalDialog = false
+                },
+                onDismiss = { showCustomGoalDialog = false },
             )
         }
     }
@@ -769,7 +785,7 @@ private fun OnboardingQuotesStep(
 @Composable
 private fun OnboardingRhythmStep(
     selectedDurationSec: Int,
-    dailyGoalMinutes: Int,
+    dailyGoalSeconds: Int,
     reminderEnabled: Boolean,
     reminderHour: Int,
     reminderMinute: Int,
@@ -778,6 +794,7 @@ private fun OnboardingRhythmStep(
     cleanSans: Boolean,
     onSelectDuration: (Int) -> Unit,
     onSelectDailyGoal: (Int) -> Unit,
+    onOpenCustomDailyGoal: () -> Unit,
     onToggleReminder: (Boolean) -> Unit,
     onToggleReminderSkipIfGoalMet: (Boolean) -> Unit,
     onEditReminderTime: () -> Unit,
@@ -873,28 +890,46 @@ private fun OnboardingRhythmStep(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Minutes per day to mark your daily practice goal complete.",
+                text = "Daily streaks count days you reach this goal. Choose Any to count any logged session, or set a custom time.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(10.dp))
-            val goalOptions = listOf(1, 5, 10, 15, 20, 30, 45, 60)
+            val isCustomGoal = dailyGoalSeconds !in DAILY_GOAL_PRESET_SECONDS
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                goalOptions.forEach { min ->
+                DAILY_GOAL_PRESET_SECONDS.forEach { sec ->
                     FilterChip(
-                        selected = dailyGoalMinutes == min,
-                        onClick = { onSelectDailyGoal(min) },
-                        label = { Text(if (min == 1) "Any session" else "${min}m") },
+                        selected = dailyGoalSeconds == sec,
+                        onClick = { onSelectDailyGoal(sec) },
+                        label = { Text(StreakCalculator.formatGoalShort(sec)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.primary,
                         ),
-                        modifier = Modifier.testTag("onboarding_goal_$min"),
+                        modifier = Modifier.testTag("onboarding_goal_${sec}s"),
                     )
                 }
+                FilterChip(
+                    selected = isCustomGoal,
+                    onClick = onOpenCustomDailyGoal,
+                    label = {
+                        Text(
+                            if (isCustomGoal) {
+                                "Custom · ${StreakCalculator.formatGoalShort(dailyGoalSeconds)}"
+                            } else {
+                                "Custom"
+                            }
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    modifier = Modifier.testTag("onboarding_goal_custom"),
+                )
             }
 
             HorizontalDivider(
@@ -1121,7 +1156,7 @@ private fun OnboardingSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .toggleable(
                 value = checked,
                 role = Role.Switch,
@@ -1130,7 +1165,7 @@ private fun OnboardingSwitchRow(
             .semantics(mergeDescendants = true) {
                 stateDescription = if (checked) "On" else "Off"
             }
-            .padding(vertical = 4.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,

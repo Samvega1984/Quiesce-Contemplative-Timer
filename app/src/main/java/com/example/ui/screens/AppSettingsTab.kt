@@ -64,12 +64,15 @@ import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.MindfulnessSessionRecord
+import com.example.data.model.BellSound
 import com.example.data.model.WatchBridgeMode
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.QuoteTradition
+import com.example.data.stats.StreakCalculator
 import com.example.health.HealthConnectAvailability
 import com.example.health.HealthConnectStatus
 import com.example.ui.StillnessUiState
+import com.example.ui.components.DAILY_GOAL_PRESET_SECONDS
 import com.example.ui.components.QuiesceBrandMark
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.LocalHighVisibilityMode
@@ -83,8 +86,10 @@ internal fun LazyListScope.appSettingsItems(
     canPostPromoted: Boolean,
     onRequestAodNotifPermission: () -> Unit,
     onRequestReminderNotifPermission: () -> Unit,
+    onRequestMindfulnessBellNotifPermission: () -> Unit,
     onRequestWatchNotifPermission: (sendTestAfterGrant: Boolean) -> Unit,
     onOpenTimePicker: () -> Unit,
+    onOpenCustomGoalDialog: () -> Unit,
     onLaunchExportJson: () -> Unit,
     onLaunchExportCsv: () -> Unit,
     onLaunchImportBackup: () -> Unit,
@@ -93,6 +98,9 @@ internal fun LazyListScope.appSettingsItems(
     onSetOvertimeEnabled: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
     onSetAodTimerEnabled: (Boolean) -> Unit,
+    onSetHeadphonesOnlyAudio: (Boolean) -> Unit,
+    onSetFaceDownBlackout: (Boolean) -> Unit,
+    onSetWalkingTouchLock: (Boolean) -> Unit,
     onSetWatchBridgeMode: (WatchBridgeMode) -> Unit,
     onSetWatchCueOnStart: (Boolean) -> Unit,
     onSetWatchCueOnInterval: (Boolean) -> Unit,
@@ -111,10 +119,15 @@ internal fun LazyListScope.appSettingsItems(
     onSetHealthConnectEnabled: (Boolean) -> Unit,
     onRefreshHealthConnectStatus: () -> Unit,
     onSyncAllToHealthConnect: () -> Unit,
-    onSetDailyGoalMinutes: (Int) -> Unit,
+    onSetDailyGoalSeconds: (Int) -> Unit,
     onSetReminderEnabled: (Boolean) -> Unit,
     onSetReminderMessage: (String) -> Unit,
     onSetReminderSkipIfGoalMet: (Boolean) -> Unit,
+    onSetMindfulnessBellEnabled: (Boolean) -> Unit,
+    onSetMindfulnessBellIntervalMin: (Int) -> Unit,
+    onSetMindfulnessBellWindow: (Int, Int) -> Unit,
+    onSetMindfulnessBellSound: (BellSound) -> Unit,
+    onPreviewBell: (BellSound) -> Unit,
     onReplayOnboarding: () -> Unit,
     onNavigateBack: () -> Unit,
 ) {
@@ -185,6 +198,16 @@ internal fun LazyListScope.appSettingsItems(
             SectionDivider()
 
             SettingsSwitchRow(
+                title = "Headphones-Only Audio",
+                subtitle = "Automatically silences bells and ambient audio whenever headphones or earbuds are disconnected — ideal for shared rooms or public spaces.",
+                checked = prefs.headphonesOnlyAudio,
+                onCheckedChange = onSetHeadphonesOnlyAudio,
+                testTag = "toggle_headphones_only_audio",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
                 title = "Pause on Calls & Audio",
                 subtitle = "Automatically pauses your session if a call or audio breaks through. Works cleanly alongside Auto DND.",
                 checked = prefs.pauseOnInterruption,
@@ -210,6 +233,26 @@ internal fun LazyListScope.appSettingsItems(
                 checked = prefs.keepScreenAwake,
                 onCheckedChange = onSetKeepScreenAwake,
                 testTag = "toggle_wake_lock",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Face-Down Blackout",
+                subtitle = "Fades the screen to pure black when you place your phone face-down during a session, and restores cleanly when picked up.",
+                checked = prefs.faceDownBlackout,
+                onCheckedChange = onSetFaceDownBlackout,
+                testTag = "toggle_face_down_blackout",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Walking Touch-Lock",
+                subtitle = "Locks active controls behind a calm hold-to-unlock gesture so pocket or hand brushes never interrupt walking meditation.",
+                checked = prefs.walkingTouchLock,
+                onCheckedChange = onSetWalkingTouchLock,
+                testTag = "toggle_walking_touch_lock",
             )
 
             SectionDivider()
@@ -701,28 +744,46 @@ internal fun LazyListScope.appSettingsItems(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Tracks today's practice across your timer, widgets, and daily reminders.",
+                text = "Streaks count consecutive days you reach this goal. Choose Any to count any logged session, or set a custom time.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(10.dp))
-            val goalOptions = listOf(1, 5, 10, 15, 20, 30, 45, 60)
+            val isCustomGoal = prefs.dailyGoalSeconds !in DAILY_GOAL_PRESET_SECONDS
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                goalOptions.forEach { mins ->
+                DAILY_GOAL_PRESET_SECONDS.forEach { sec ->
                     FilterChip(
-                        selected = prefs.dailyGoalMinutes == mins,
-                        onClick = { onSetDailyGoalMinutes(mins) },
-                        label = { Text(if (mins == 1) "Any session" else "${mins}m") },
+                        selected = prefs.dailyGoalSeconds == sec,
+                        onClick = { onSetDailyGoalSeconds(sec) },
+                        label = { Text(StreakCalculator.formatGoalShort(sec)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.primary,
                         ),
-                        modifier = Modifier.testTag("daily_goal_chip_${mins}m"),
+                        modifier = Modifier.testTag("daily_goal_chip_${sec}s"),
                     )
                 }
+                FilterChip(
+                    selected = isCustomGoal,
+                    onClick = onOpenCustomGoalDialog,
+                    label = {
+                        Text(
+                            if (isCustomGoal) {
+                                "Custom · ${StreakCalculator.formatGoalShort(prefs.dailyGoalSeconds)}"
+                            } else {
+                                "Custom"
+                            }
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    modifier = Modifier.testTag("daily_goal_chip_custom"),
+                )
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
@@ -798,7 +859,7 @@ internal fun LazyListScope.appSettingsItems(
                 SettingsSwitchRow(
                     title = "Skip once daily goal is met",
                     subtitle = if (prefs.reminderSkipIfGoalMet) {
-                        "Quiet when you've already reached today's goal (${if (prefs.dailyGoalMinutes <= 1) "any session" else "${prefs.dailyGoalMinutes}m"})."
+                        "Quiet when you've already reached today's goal (${StreakCalculator.formatGoalReadable(prefs.dailyGoalSeconds)})."
                     } else {
                         "Reminds daily even after today's goal is completed."
                     },
@@ -826,6 +887,134 @@ internal fun LazyListScope.appSettingsItems(
                         .fillMaxWidth()
                         .testTag("reminder_message_input"),
                 )
+            }
+
+            SectionDivider()
+
+            val intervalReadable = when (prefs.mindfulnessBellIntervalMin) {
+                30 -> "30 minutes"
+                60 -> "hour"
+                120 -> "2 hours"
+                else -> "${prefs.mindfulnessBellIntervalMin} minutes"
+            }
+            SettingsSwitchRow(
+                title = "Bell of Mindfulness",
+                subtitle = if (prefs.mindfulnessBellEnabled) {
+                    "Quiet chime every $intervalReadable (${formatMindfulnessHour(prefs.mindfulnessBellStartHour, is24HourFormat)} – ${formatMindfulnessHour(prefs.mindfulnessBellEndHour, is24HourFormat)}). Automatically skips active sessions and Do Not Disturb."
+                } else {
+                    "Occasional gentle chime outside sessions to pause and take a single breath. Skips active sessions and Do Not Disturb."
+                },
+                checked = prefs.mindfulnessBellEnabled,
+                onCheckedChange = { enabled ->
+                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            onRequestMindfulnessBellNotifPermission()
+                            return@SettingsSwitchRow
+                        }
+                    }
+                    onSetMindfulnessBellEnabled(enabled)
+                },
+                testTag = "toggle_mindfulness_bell",
+            )
+
+            if (prefs.mindfulnessBellEnabled) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Cadence",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(30 to "Every 30m", 60 to "Every 1h", 120 to "Every 2h").forEach { (mins, label) ->
+                        FilterChip(
+                            selected = prefs.mindfulnessBellIntervalMin == mins,
+                            onClick = { onSetMindfulnessBellIntervalMin(mins) },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier.testTag("mindfulness_interval_${mins}m"),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Daytime Window",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                val windowPresets = listOf(
+                    7 to 19,
+                    8 to 20,
+                    9 to 18,
+                    9 to 21,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    windowPresets.forEach { (startH, endH) ->
+                        val label = "${formatMindfulnessHour(startH, is24HourFormat)} – ${formatMindfulnessHour(endH, is24HourFormat)}"
+                        FilterChip(
+                            selected = prefs.mindfulnessBellStartHour == startH && prefs.mindfulnessBellEndHour == endH,
+                            onClick = { onSetMindfulnessBellWindow(startH, endH) },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                            ),
+                            modifier = Modifier.testTag("mindfulness_window_${startH}_${endH}"),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Chime Sound",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        BellSound.CHIME,
+                        BellSound.TIBETAN_BOWL,
+                        BellSound.TINGSHA,
+                        BellSound.WOODBLOCK,
+                        BellSound.NONE,
+                    ).forEach { sound ->
+                        val label = if (sound == BellSound.NONE) "Silent (Notification only)" else sound.displayName
+                        FilterChip(
+                            selected = prefs.mindfulnessBellSoundEnum == sound,
+                            onClick = {
+                                onSetMindfulnessBellSound(sound)
+                                if (sound != BellSound.NONE) {
+                                    onPreviewBell(sound)
+                                }
+                            },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                            ),
+                            modifier = Modifier.testTag("mindfulness_bell_${sound.id}"),
+                        )
+                    }
+                }
             }
         }
     }
@@ -1054,3 +1243,18 @@ private fun HealthConnectSettingsCard(
         }
     }
 }
+
+private fun formatMindfulnessHour(hour24: Int, is24Hour: Boolean): String {
+    val h = hour24.coerceIn(0, 23)
+    if (is24Hour) {
+        return "%02d:00".format(h)
+    }
+    val amPm = if (h < 12) "AM" else "PM"
+    val h12 = when {
+        h == 0 -> 12
+        h > 12 -> h - 12
+        else -> h
+    }
+    return "$h12 $amPm"
+}
+

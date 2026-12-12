@@ -54,6 +54,8 @@ data class MeditationPreset(
     val endBellStrikes: Int = 3,
     @ColumnInfo(name = "bell_strike_interval_sec")
     val bellStrikeIntervalSec: Int = 0,
+    @ColumnInfo(name = "pre_end_bell_sec")
+    val preEndBellSec: Int = 0,
     @ColumnInfo(name = "ambient_sound")
     val ambientSound: String = AmbientSound.SILENCE.id,
     @ColumnInfo(name = "auto_dnd")

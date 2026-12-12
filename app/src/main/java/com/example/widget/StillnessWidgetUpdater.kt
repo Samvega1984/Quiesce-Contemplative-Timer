@@ -27,8 +27,10 @@ data class WidgetSnapshot(
     val currentStreak: Int,
     val longestStreak: Int,
     val daysLast7: Int = 0,
+    val todaySeconds: Int = 0,
     val todayMinutes: Int,
-    val dailyGoalMinutes: Int,
+    val dailyGoalSeconds: Int = 10 * 60,
+    val dailyGoalMinutes: Int = 10,
     val dailyGoalMet: Boolean,
 )
 
@@ -43,22 +45,33 @@ object StillnessWidgetUpdater {
         dailyGoalMinutes: Int,
         today: CalendarDay = CalendarDay.today(),
     ): WidgetSnapshot {
-        val stats = StreakCalculator.compute(sessions, today = today)
+        val goalSec = if (dailyGoalMinutes <= 1) 0 else dailyGoalMinutes.coerceIn(1, 180) * 60
+        return computeSnapshotForSeconds(sessions, goalSec, today)
+    }
+
+    fun computeSnapshotForSeconds(
+        sessions: List<MeditationSession>,
+        dailyGoalSeconds: Int,
+        today: CalendarDay = CalendarDay.today(),
+    ): WidgetSnapshot {
+        val clampedGoalSec = dailyGoalSeconds.coerceIn(0, 180 * 60)
+        val stats = StreakCalculator.compute(
+            sessions = sessions,
+            today = today,
+            dailyGoalSeconds = clampedGoalSec,
+        )
         val todaySeconds = stats.sessionsByDay[today].orEmpty().sumOf { it.durationSeconds }
         val todayMinutes = todaySeconds / 60
-        val goalMin = dailyGoalMinutes.coerceAtLeast(1)
-        val goalMet = if (goalMin <= 1) {
-            stats.hasMeditatedToday
-        } else {
-            todayMinutes >= goalMin
-        }
+        val goalMin = if (clampedGoalSec <= 0) 1 else ((clampedGoalSec + 59) / 60).coerceIn(1, 180)
         return WidgetSnapshot(
             currentStreak = stats.currentStreak,
             longestStreak = stats.longestStreak,
             daysLast7 = stats.daysLast7,
+            todaySeconds = todaySeconds,
             todayMinutes = todayMinutes,
+            dailyGoalSeconds = clampedGoalSec,
             dailyGoalMinutes = goalMin,
-            dailyGoalMet = goalMet,
+            dailyGoalMet = stats.hasMetDailyGoalToday,
         )
     }
 
@@ -86,7 +99,7 @@ object StillnessWidgetUpdater {
             app.reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
         }
         val today = CalendarDay.today()
-        val snapshot = computeSnapshot(sessions, prefs.dailyGoalMinutes, today = today)
+        val snapshot = computeSnapshotForSeconds(sessions, prefs.dailyGoalSeconds, today = today)
         val quoteOffset = prefs.effectiveQuoteOffset(today)
 
         compactIds.forEach { id ->
@@ -138,7 +151,7 @@ object StillnessWidgetUpdater {
             app.reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
         }
         val today = CalendarDay.today()
-        val snapshot = computeSnapshot(sessions, prefs.dailyGoalMinutes, today = today)
+        val snapshot = computeSnapshotForSeconds(sessions, prefs.dailyGoalSeconds, today = today)
         val quoteOffset = prefs.effectiveQuoteOffset(today)
         val options = manager.getAppWidgetOptions(appWidgetId)
 
@@ -376,12 +389,13 @@ object StillnessWidgetUpdater {
     }
 
     private fun buildWidgetAccessibilitySummary(snapshot: WidgetSnapshot, hideStreak: Boolean): String {
-        val goalStatus = if (snapshot.dailyGoalMet) {
-            "Daily goal met."
-        } else if (snapshot.dailyGoalMinutes <= 1) {
-            "Not yet meditated today."
-        } else {
-            "${snapshot.todayMinutes} of ${snapshot.dailyGoalMinutes} daily minutes completed."
+        val goalStatus = when {
+            snapshot.dailyGoalMet -> "Daily goal met."
+            snapshot.dailyGoalSeconds <= 0 -> "Not yet meditated today."
+            snapshot.dailyGoalSeconds < 60 ->
+                "${snapshot.todaySeconds} of ${snapshot.dailyGoalSeconds} daily seconds completed."
+            else ->
+                "${snapshot.todayMinutes} of ${StreakCalculator.formatGoalShort(snapshot.dailyGoalSeconds)} daily goal completed."
         }
         return if (hideStreak) {
             "Quiesce contemplative timer widget. Practiced ${snapshot.daysLast7} of the last 7 days. $goalStatus"
@@ -400,10 +414,13 @@ object StillnessWidgetUpdater {
     }
 
     private fun formatGoalLabel(snapshot: WidgetSnapshot): String {
-        return when {
-            snapshot.dailyGoalMet -> "Goal met"
-            snapshot.dailyGoalMinutes <= 1 -> "Not yet"
-            else -> "${snapshot.todayMinutes}/${snapshot.dailyGoalMinutes}m"
+        return if (snapshot.dailyGoalMet) {
+            "Goal met"
+        } else {
+            StreakCalculator.formatGoalProgress(
+                todaySeconds = snapshot.todaySeconds,
+                dailyGoalSeconds = snapshot.dailyGoalSeconds,
+            )
         }
     }
 

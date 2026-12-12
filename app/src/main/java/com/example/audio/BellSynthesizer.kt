@@ -33,19 +33,38 @@ object BellSynthesizer {
     )
 
     /**
+     * Full natural buffer duration in seconds for each synthesized bell, giving resonant
+     * bronze partials enough time to decay naturally before gently tapering into silence.
+     */
+    fun durationSec(sound: BellSound): Double = when (sound) {
+        BellSound.TIBETAN_BOWL -> 11.5
+        BellSound.TINGSHA -> 8.5
+        BellSound.ZEN_GONG -> 13.5
+        BellSound.WOODBLOCK -> 1.1
+        BellSound.CHIME -> 8.0
+        BellSound.NONE -> 0.0
+    }
+
+    /**
+     * Smooth tail fade duration in seconds so the quiet resonance melts into silence with
+     * zero perceptible cutoff.
+     */
+    fun tailFadeSec(sound: BellSound): Double = when (sound) {
+        BellSound.TIBETAN_BOWL -> 2.8
+        BellSound.TINGSHA -> 2.1
+        BellSound.ZEN_GONG -> 3.2
+        BellSound.WOODBLOCK -> 0.22
+        BellSound.CHIME -> 2.0
+        BellSound.NONE -> 0.0
+    }
+
+    /**
      * Returns an interleaved stereo 16-bit PCM buffer (L, R, L, R, ...).
      */
     fun synthesizeStereo(sound: BellSound): ShortArray {
         if (sound == BellSound.NONE) return ShortArray(0)
 
-        val durationSec = when (sound) {
-            BellSound.TIBETAN_BOWL -> 8.2
-            BellSound.TINGSHA -> 6.2
-            BellSound.ZEN_GONG -> 9.0
-            BellSound.WOODBLOCK -> 0.85
-            BellSound.CHIME -> 5.8
-            BellSound.NONE -> 0.0
-        }
+        val durationSec = durationSec(sound)
 
         val frameCount = (SAMPLE_RATE * durationSec).toInt()
         val left = DoubleArray(frameCount)
@@ -76,9 +95,8 @@ object BellSynthesizer {
         val onsetPolishSec = if (sound == BellSound.WOODBLOCK) 0.0025 else 0.005
         applyCosineOnsetPolish(left, right, onsetPolishSec)
 
-        // Smooth cosine end-of-buffer tail fade so playback always lands at exact zero
-        val tailFadeSec = if (sound == BellSound.WOODBLOCK) 0.14 else 0.65
-        applyCosineTailFade(left, right, tailFadeSec)
+        // Long, gradual cosine tail taper so resonant partials melt naturally into exact zero
+        applyCosineTailFade(left, right, tailFadeSec(sound))
 
         // Psychoacoustically balanced peak normalization (aligned with ambient soundscapes):
         // High-sensitivity metallic frequencies (Tingsha 2–4 kHz, Chime 0.9–2.6 kHz) sit lower

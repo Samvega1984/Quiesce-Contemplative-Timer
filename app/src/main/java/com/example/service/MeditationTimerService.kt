@@ -11,10 +11,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
@@ -23,6 +27,8 @@ import com.example.MainActivity
 import com.example.R
 import com.example.StillnessApplication
 import com.example.audio.AcousticAudioEngine
+import com.example.audio.AudioRoutingHelper
+import com.example.audio.BellSynthesizer
 import com.example.data.local.MeditationPreset
 import com.example.data.local.MeditationSession
 import com.example.data.model.AmbientSound
@@ -60,6 +66,9 @@ class MeditationTimerService : Service() {
     private var sessionInitialized: Boolean = false
     private var vibrationFallback: Boolean = true
     private var silentMode: Boolean = false
+    private var headphonesOnlyAudio: Boolean = false
+    private var headphonesConnected: Boolean = false
+    private var dailyGoalSeconds: Int = 10 * 60
     private var autoDndEnabled: Boolean = false
     private var overtimeEnabled: Boolean = false
     private var pauseOnInterruption: Boolean = true
@@ -80,6 +89,7 @@ class MeditationTimerService : Service() {
     private var wasPausedInOvertime: Boolean = false
     private var sessionStartWallMillis: Long = 0L
     private var firedIntervals = mutableSetOf<Int>()
+    private var preEndBellFired: Boolean = false
     private var activeStageBoundaries: Set<Int> = emptySet()
     private var lastStageIndex: Int = 0
     private var nextFreeSitRandomChimeSec: Int = 0
@@ -93,6 +103,17 @@ class MeditationTimerService : Service() {
     private var autoResumeOnFocusGain: Boolean = false
     private var noisyReceiverRegistered: Boolean = false
     private var screenStateReceiverRegistered: Boolean = false
+    private var audioDeviceCallbackRegistered: Boolean = false
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            serviceScope.launch { updateHeadphoneRoutingState() }
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            serviceScope.launch { updateHeadphoneRoutingState() }
+        }
+    }
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         serviceScope.launch {
@@ -105,11 +126,13 @@ class MeditationTimerService : Service() {
             if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
             serviceScope.launch {
                 val phase = TimerStateHolder.state.value.phase
-                if (!silentMode && (phase == TimerPhase.RUNNING || phase == TimerPhase.WARMUP || phase == TimerPhase.OVERTIME)) {
+                if (!isEffectivelySilent() && (phase == TimerPhase.RUNNING || phase == TimerPhase.WARMUP || phase == TimerPhase.OVERTIME)) {
                     autoResumeOnFocusGain = false
                     app.audioEngine.fadeOutBells()
                     app.audioEngine.stopAmbient()
-                    pauseSession(pausedByInterruption = true)
+                    if (!headphonesOnlyAudio) {
+                        pauseSession(pausedByInterruption = true)
+                    }
                 }
             }
         }
@@ -144,6 +167,14 @@ class MeditationTimerService : Service() {
         super.onCreate()
         app = application as StillnessApplication
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        headphonesConnected = audioManager?.let { AudioRoutingHelper.isHeadphonesConnected(it) } ?: false
+        audioDeviceCallbackRegistered = runCatching {
+            audioManager?.registerAudioDeviceCallback(
+                audioDeviceCallback,
+                Handler(Looper.getMainLooper()),
+            )
+            audioManager != null
+        }.getOrDefault(false)
         ensureNotificationChannel()
         noisyReceiverRegistered = runCatching {
             ContextCompat.registerReceiver(
@@ -171,6 +202,24 @@ class MeditationTimerService : Service() {
         observePreferencesMidSession()
     }
 
+    private fun updateHeadphoneRoutingState() {
+        val am = audioManager ?: return
+        val prevEffectiveSilent = isEffectivelySilent()
+        headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(am)
+        val nowEffectiveSilent = isEffectivelySilent()
+        if (!sessionInitialized || !TimerStateHolder.state.value.isActiveSession) return
+        val preset = activePreset ?: return
+        val currentPhase = TimerStateHolder.state.value.phase
+        if (nowEffectiveSilent != prevEffectiveSilent) {
+            if (nowEffectiveSilent) {
+                app.audioEngine.fadeOutBells()
+                app.audioEngine.stopAmbient()
+            } else if (currentPhase == TimerPhase.RUNNING && preset.ambientSoundEnum != AmbientSound.SILENCE) {
+                app.audioEngine.startAmbient(preset.ambientSoundEnum)
+            }
+        }
+    }
+
     private fun observePreferencesMidSession() {
         prefsObserverJob?.cancel()
         prefsObserverJob = serviceScope.launch {
@@ -184,11 +233,15 @@ class MeditationTimerService : Service() {
                 vibrationFallback = prefs.vibrationFallback
                 overtimeEnabled = prefs.overtimeEnabled
                 healthConnectEnabled = prefs.healthConnectEnabled
+                dailyGoalSeconds = prefs.dailyGoalSeconds
 
-                val prevSilent = silentMode
+                val prevEffectiveSilent = isEffectivelySilent()
                 silentMode = prefs.silentMode
-                if (silentMode != prevSilent) {
-                    if (silentMode) {
+                headphonesOnlyAudio = prefs.headphonesOnlyAudio
+                headphonesConnected = audioManager?.let { AudioRoutingHelper.isHeadphonesConnected(it) } ?: false
+                val nowEffectiveSilent = isEffectivelySilent()
+                if (nowEffectiveSilent != prevEffectiveSilent) {
+                    if (nowEffectiveSilent) {
                         app.audioEngine.fadeOutBells()
                         app.audioEngine.stopAmbient()
                     } else if (currentPhase == TimerPhase.RUNNING && preset.ambientSoundEnum != AmbientSound.SILENCE) {
@@ -270,6 +323,7 @@ class MeditationTimerService : Service() {
         app.audioEngine.stopAmbient()
         WatchNotificationHelper.cancelWatchCue(this)
         firedIntervals.clear()
+        preEndBellFired = false
         lastNotificationSec = -1L
         lastAodProgressBucket = -1
         notifiedCanFinish = false
@@ -313,6 +367,9 @@ class MeditationTimerService : Service() {
             wasPausedInOvertime = false
             vibrationFallback = prefs.vibrationFallback
             silentMode = prefs.silentMode
+            headphonesOnlyAudio = prefs.headphonesOnlyAudio
+            headphonesConnected = audioManager?.let { AudioRoutingHelper.isHeadphonesConnected(it) } ?: false
+            dailyGoalSeconds = prefs.dailyGoalSeconds
             autoDndEnabled = prefs.autoDndEnabled
             overtimeEnabled = prefs.overtimeEnabled
             pauseOnInterruption = prefs.pauseOnInterruption
@@ -420,6 +477,7 @@ class MeditationTimerService : Service() {
             nextFreeSitRandomChimeSec = 0
         }
         firedIntervals.clear()
+        preEndBellFired = false
         notifiedCanFinish = false
 
         val startSound = effectiveBellSound(preset.startBellEnum)
@@ -437,11 +495,11 @@ class MeditationTimerService : Service() {
         app.audioEngine.playBell(
             sound = startSound,
             strikes = preset.startBellStrikes,
-            vibrate = !startCuePosted && (silentMode || vibrationFallback || startSound == BellSound.NONE),
+            vibrate = !startCuePosted && (isEffectivelySilent() || vibrationFallback || startSound == BellSound.NONE),
             strikeIntervalSec = preset.bellStrikeIntervalSec,
             onStrike = { TimerStateHolder.recordBellPulse() },
         )
-        if (!silentMode && preset.ambientSoundEnum != AmbientSound.SILENCE) {
+        if (!isEffectivelySilent() && preset.ambientSoundEnum != AmbientSound.SILENCE) {
             app.audioEngine.startAmbient(preset.ambientSoundEnum)
         }
 
@@ -551,7 +609,7 @@ class MeditationTimerService : Service() {
                                     app.audioEngine.playBell(
                                         sound = intervalSound,
                                         strikes = 1,
-                                        vibrate = !cuePosted && (silentMode || (vibrationFallback && intervalSound == BellSound.NONE)),
+                                        vibrate = !cuePosted && (isEffectivelySilent() || (vibrationFallback && intervalSound == BellSound.NONE)),
                                         volume = 0.72f,
                                         onStrike = { TimerStateHolder.recordBellPulse() },
                                     )
@@ -575,7 +633,7 @@ class MeditationTimerService : Service() {
                                 app.audioEngine.playBell(
                                     sound = bellSound,
                                     strikes = 1,
-                                    vibrate = !cuePosted && (silentMode || (vibrationFallback && bellSound == BellSound.NONE)),
+                                    vibrate = !cuePosted && (isEffectivelySilent() || (vibrationFallback && bellSound == BellSound.NONE)),
                                     volume = 0.72f,
                                     onStrike = { TimerStateHolder.recordBellPulse() },
                                 )
@@ -635,6 +693,37 @@ class MeditationTimerService : Service() {
                         }
                     }
 
+                    // Gentle pre-ending transition bell (single soft chime N seconds before end)
+                    if (preset.preEndBellSec > 0 &&
+                        preset.durationSec > preset.preEndBellSec &&
+                        !preEndBellFired &&
+                        remaining > 0L &&
+                        remaining <= preset.preEndBellSec * 1000L
+                    ) {
+                        preEndBellFired = true
+                        firedIntervals.add(preset.durationSec - preset.preEndBellSec)
+                        val rawPreSound = when {
+                            preset.intervalBellEnum != BellSound.NONE -> preset.intervalBellEnum
+                            preset.startBellEnum != BellSound.NONE -> preset.startBellEnum
+                            else -> BellSound.CHIME
+                        }
+                        val preBellSound = effectiveBellSound(rawPreSound)
+                        val preCueMins = (preset.preEndBellSec / 60).coerceAtLeast(1)
+                        val preCuePosted = dispatchWatchCueIfEnabled(
+                            event = WatchCueEvent.INTERVAL,
+                            preset = preset,
+                            detail = "${preCueMins}m remaining",
+                            canFinishAndLog = elapsedSec >= 30,
+                        )
+                        app.audioEngine.playBell(
+                            sound = preBellSound,
+                            strikes = 1,
+                            vibrate = !preCuePosted && (isEffectivelySilent() || (vibrationFallback && preBellSound == BellSound.NONE)),
+                            volume = 0.62f,
+                            onStrike = { TimerStateHolder.recordBellPulse() },
+                        )
+                    }
+
                     // Check interval & stage transition milestones
                     val milestones = TimerStateHolder.state.value.intervalMilestonesSec
                     for (mark in milestones) {
@@ -660,7 +749,7 @@ class MeditationTimerService : Service() {
                             app.audioEngine.playBell(
                                 sound = bellSound,
                                 strikes = 1,
-                                vibrate = !cuePosted && (silentMode || (vibrationFallback && bellSound == BellSound.NONE)),
+                                vibrate = !cuePosted && (isEffectivelySilent() || (vibrationFallback && bellSound == BellSound.NONE)),
                                 volume = if (isStageBoundary) 0.78f else 0.72f,
                                 onStrike = { TimerStateHolder.recordBellPulse() },
                             )
@@ -743,7 +832,7 @@ class MeditationTimerService : Service() {
         app.audioEngine.playBell(
             sound = endSound,
             strikes = preset.endBellStrikes,
-            vibrate = !overtimeCuePosted && (silentMode || vibrationFallback || endSound == BellSound.NONE),
+            vibrate = !overtimeCuePosted && (isEffectivelySilent() || vibrationFallback || endSound == BellSound.NONE),
             strikeIntervalSec = preset.bellStrikeIntervalSec,
             onStrike = { TimerStateHolder.recordBellPulse() },
         )
@@ -843,7 +932,10 @@ class MeditationTimerService : Service() {
                 app.healthConnectManager.writeSessionIfPermitted(session.copy(id = loggedId))
             }
             val allSessions = app.repository.getAllSessionsOnce()
-            val updatedStats = StreakCalculator.compute(allSessions)
+            val updatedStats = StreakCalculator.compute(
+                sessions = allSessions,
+                dailyGoalSeconds = dailyGoalSeconds,
+            )
             StillnessWidgetUpdater.updateAllAsync(this@MeditationTimerService)
 
             TimerStateHolder.update {
@@ -955,7 +1047,7 @@ class MeditationTimerService : Service() {
                 } else {
                     phaseEndRealtime = now + pausedRemainingMillis
                 }
-                if (!silentMode && preset.ambientSoundEnum != AmbientSound.SILENCE) {
+                if (!isEffectivelySilent() && preset.ambientSoundEnum != AmbientSound.SILENCE) {
                     app.audioEngine.startAmbient(preset.ambientSoundEnum)
                 }
                 TimerStateHolder.update {
@@ -1063,14 +1155,17 @@ class MeditationTimerService : Service() {
         app.audioEngine.playBell(
             sound = sound,
             strikes = 1,
-            vibrate = silentMode || vibrationFallback || sound == BellSound.NONE,
+            vibrate = isEffectivelySilent() || vibrationFallback || sound == BellSound.NONE,
             volume = 0.85f,
             onStrike = { TimerStateHolder.recordBellPulse() },
         )
     }
 
+    private fun isEffectivelySilent(): Boolean =
+        silentMode || (headphonesOnlyAudio && !headphonesConnected)
+
     private fun effectiveBellSound(sound: BellSound): BellSound {
-        return if (silentMode) BellSound.NONE else sound
+        return if (isEffectivelySilent()) BellSound.NONE else sound
     }
 
     private fun stopEarly(logElapsed: Boolean) {
@@ -1102,6 +1197,16 @@ class MeditationTimerService : Service() {
         app.dndManager.restoreDndIfChanged()
 
         if (shouldRingEndBell && preset != null) {
+            // Immediately freeze/stop the notification countdown chronometer while the ending chimes ring out
+            updateNotification(
+                NotificationTimerSpec(
+                    title = preset.name,
+                    text = "Session ended",
+                    isPaused = true,
+                    isEnding = true,
+                    shortCriticalText = "Done",
+                )
+            )
             // Re-acquire focus & wake lock in case the session was stopped while paused,
             // so the ending chimes (e.g., bowing signal) ring out cleanly without interruption.
             requestAudioFocusIfEnabled()
@@ -1121,7 +1226,7 @@ class MeditationTimerService : Service() {
             app.audioEngine.playBell(
                 sound = endSound,
                 strikes = preset.endBellStrikes,
-                vibrate = !endCuePosted && (silentMode || vibrationFallback || endSound == BellSound.NONE),
+                vibrate = !endCuePosted && (isEffectivelySilent() || vibrationFallback || endSound == BellSound.NONE),
                 strikeIntervalSec = preset.bellStrikeIntervalSec,
                 onStrike = { TimerStateHolder.recordBellPulse() },
             )
@@ -1143,7 +1248,10 @@ class MeditationTimerService : Service() {
                     app.healthConnectManager.writeSessionIfPermitted(session.copy(id = loggedId))
                 }
                 val allSessions = app.repository.getAllSessionsOnce()
-                val updatedStats = StreakCalculator.compute(allSessions)
+                val updatedStats = StreakCalculator.compute(
+                    sessions = allSessions,
+                    dailyGoalSeconds = dailyGoalSeconds,
+                )
                 StillnessWidgetUpdater.updateAllAsync(this@MeditationTimerService)
                 TimerStateHolder.update {
                     it.copy(
@@ -1196,6 +1304,16 @@ class MeditationTimerService : Service() {
         sessionInitialized = false
         app.audioEngine.stopAmbient()
         app.audioEngine.setAmbientEndingFade(1.0f)
+        // Immediately stop the notification countdown chronometer while the ending chimes ring out
+        updateNotification(
+            NotificationTimerSpec(
+                title = preset.name,
+                text = "Session complete",
+                isPaused = true,
+                isEnding = true,
+                shortCriticalText = "Done",
+            )
+        )
         val endSound = effectiveBellSound(preset.endBellEnum)
         val completeCuePosted = dispatchWatchCueIfEnabled(
             event = WatchCueEvent.END,
@@ -1206,7 +1324,7 @@ class MeditationTimerService : Service() {
         app.audioEngine.playBell(
             sound = endSound,
             strikes = preset.endBellStrikes,
-            vibrate = !completeCuePosted && (silentMode || vibrationFallback || endSound == BellSound.NONE),
+            vibrate = !completeCuePosted && (isEffectivelySilent() || vibrationFallback || endSound == BellSound.NONE),
             strikeIntervalSec = preset.bellStrikeIntervalSec,
             onStrike = { TimerStateHolder.recordBellPulse() },
         )
@@ -1225,7 +1343,10 @@ class MeditationTimerService : Service() {
                 app.healthConnectManager.writeSessionIfPermitted(session.copy(id = loggedId))
             }
             val allSessions = app.repository.getAllSessionsOnce()
-            val updatedStats = StreakCalculator.compute(allSessions)
+            val updatedStats = StreakCalculator.compute(
+                sessions = allSessions,
+                dailyGoalSeconds = dailyGoalSeconds,
+            )
             StillnessWidgetUpdater.updateAllAsync(this@MeditationTimerService)
 
             TimerStateHolder.update {
@@ -1241,7 +1362,7 @@ class MeditationTimerService : Service() {
                 )
             }
             StillnessTileService.requestRefresh(this@MeditationTimerService)
-            // Keep foreground service, audio focus, & wake lock alive until all spaced ending strikes finish ringing
+            // Keep foreground service, audio focus, & wake lock alive until the final bell decays naturally into silence
             delay(computeEndBellRingOutDelayMs(preset))
             if (!TimerStateHolder.state.value.isActiveSession) {
                 abandonAudioFocus()
@@ -1253,14 +1374,11 @@ class MeditationTimerService : Service() {
     }
 
     private fun computeEndBellRingOutDelayMs(preset: MeditationPreset): Long {
-        val strikes = preset.endBellStrikes.coerceIn(1, 3)
-        val effectiveEnd = effectiveBellSound(preset.endBellEnum)
-        val spacingMs = AcousticAudioEngine.computeStrikeSpacingMs(
-            sound = effectiveEnd,
+        return computeEndBellRingOutDelayMs(
+            endSound = effectiveBellSound(preset.endBellEnum),
+            strikes = preset.endBellStrikes,
             strikeIntervalSec = preset.bellStrikeIntervalSec,
         )
-        val tailMs = if (effectiveEnd == BellSound.NONE) 800L else 7500L
-        return ((strikes - 1) * spacingMs) + tailMs
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -1477,6 +1595,7 @@ class MeditationTimerService : Service() {
         val text: String,
         val isPaused: Boolean,
         val isOvertime: Boolean = false,
+        val isEnding: Boolean = false,
         val canFinishAndLog: Boolean = false,
         val chronometerBaseWallMs: Long? = null,
         val chronometerCountDown: Boolean = true,
@@ -1510,6 +1629,7 @@ class MeditationTimerService : Service() {
         )
 
         val allowWatchBridge = sessionInitialized &&
+            !spec.isEnding &&
             WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)
         val channelId = if (aodTimerEnabled) CHANNEL_ID_AOD else CHANNEL_ID
         val builder = NotificationCompat.Builder(this, channelId)
@@ -1539,9 +1659,9 @@ class MeditationTimerService : Service() {
                 builder.setSound(null).setVibrate(longArrayOf()).setDefaults(0)
             }
             // Request promotion to Android 16 Live Updates (AOD, lock screen, and Wear OS Live Updates)
-            builder.setRequestPromotedOngoing(true)
+            builder.setRequestPromotedOngoing(!spec.isEnding)
             val baseWallMs = spec.chronometerBaseWallMs
-            if (!spec.isPaused && baseWallMs != null) {
+            if (!spec.isEnding && !spec.isPaused && baseWallMs != null) {
                 builder
                     .setShowWhen(true)
                     .setWhen(baseWallMs)
@@ -1551,6 +1671,7 @@ class MeditationTimerService : Service() {
                 builder
                     .setShowWhen(false)
                     .setUsesChronometer(false)
+                    .setChronometerCountDown(false)
                 spec.shortCriticalText?.let { builder.setShortCriticalText(it) }
             }
         } else {
@@ -1560,18 +1681,23 @@ class MeditationTimerService : Service() {
                 .setRequestPromotedOngoing(false)
                 .setShowWhen(false)
                 .setUsesChronometer(false)
+                .setChronometerCountDown(false)
         }
 
-        if (spec.progressMax > 0 && !spec.isPaused && !spec.isOvertime) {
+        if (spec.progressMax > 0 && !spec.isPaused && !spec.isOvertime && !spec.isEnding) {
             builder.setProgress(spec.progressMax, spec.progressCurrent.coerceIn(0, spec.progressMax), false)
         }
 
-        val actions = WatchNotificationHelper.buildSessionActions(
-            context = this,
-            isPaused = spec.isPaused,
-            isOvertime = spec.isOvertime,
-            canFinishAndLog = spec.canFinishAndLog,
-        )
+        val actions = if (spec.isEnding) {
+            emptyList()
+        } else {
+            WatchNotificationHelper.buildSessionActions(
+                context = this,
+                isPaused = spec.isPaused,
+                isOvertime = spec.isOvertime,
+                canFinishAndLog = spec.canFinishAndLog,
+            )
+        }
         actions.forEach { builder.addAction(it) }
 
         if (allowWatchBridge) {
@@ -1622,6 +1748,10 @@ class MeditationTimerService : Service() {
             runCatching { unregisterReceiver(screenStateReceiver) }
             screenStateReceiverRegistered = false
         }
+        if (audioDeviceCallbackRegistered) {
+            runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
+            audioDeviceCallbackRegistered = false
+        }
         app.audioEngine.fadeOutBells()
         app.audioEngine.stopAmbient()
         abandonAudioFocus()
@@ -1645,6 +1775,29 @@ class MeditationTimerService : Service() {
         const val CHANNEL_ID = "stillness_timer_channel"
         const val CHANNEL_ID_AOD = "stillness_timer_aod_channel"
         const val NOTIFICATION_ID = 1001
+
+        /**
+         * Computes how long the foreground service and wake lock must stay alive after triggering
+         * the ending bell so the final strike decays naturally into silence (accounting for
+         * AudioTrack pre-roll, output pipeline latency, and full synthesized bell duration).
+         */
+        internal fun computeEndBellRingOutDelayMs(
+            endSound: BellSound,
+            strikes: Int,
+            strikeIntervalSec: Int,
+        ): Long {
+            val clampedStrikes = strikes.coerceIn(1, 3)
+            val spacingMs = AcousticAudioEngine.computeStrikeSpacingMs(
+                sound = endSound,
+                strikeIntervalSec = strikeIntervalSec,
+            )
+            val tailMs = if (endSound == BellSound.NONE) {
+                800L
+            } else {
+                (BellSynthesizer.durationSec(endSound) * 1000.0).toLong() + 1_200L
+            }
+            return ((clampedStrikes - 1) * spacingMs) + tailMs
+        }
 
         /**
          * Plays the ending chimes whenever an active meditation session (timed or open) is stopped

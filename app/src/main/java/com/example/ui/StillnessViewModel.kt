@@ -61,6 +61,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     private val audioEngine = app.audioEngine
     private val dndManager = app.dndManager
     private val reminderScheduler = app.reminderScheduler
+    private val mindfulnessBellScheduler = app.mindfulnessBellScheduler
     private val backupManager = app.backupManager
     private val healthConnectManager = app.healthConnectManager
 
@@ -89,11 +90,10 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         val activePreset = presets.firstOrNull { it.id == prefs.activePresetId }
             ?: presets.firstOrNull()
             ?: MeditationPreset(id = 1L, name = "Morning Practice", durationSec = 20 * 60)
-        val stats = StreakCalculator.compute(sessions, today = today)
-        val widgetSnap = StillnessWidgetUpdater.computeSnapshot(
+        val stats = StreakCalculator.compute(
             sessions = sessions,
-            dailyGoalMinutes = prefs.dailyGoalMinutes,
             today = today,
+            dailyGoalSeconds = prefs.dailyGoalSeconds,
         )
         DerivedCoreData(
             presets = presets,
@@ -102,7 +102,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             preferences = prefs,
             stats = stats,
             today = today,
-            dailyGoalMet = widgetSnap.dailyGoalMet,
+            dailyGoalMet = stats.hasMetDailyGoalToday,
         )
     }
 
@@ -213,6 +213,13 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             if (prefs.reminderEnabled) {
                 reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
             }
+            if (prefs.mindfulnessBellEnabled) {
+                mindfulnessBellScheduler.ensureScheduledIfMissing(
+                    intervalMin = prefs.mindfulnessBellIntervalMin,
+                    startHour = prefs.mindfulnessBellStartHour,
+                    endHour = prefs.mindfulnessBellEndHour,
+                )
+            }
         }
     }
 
@@ -282,6 +289,14 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         TimerStateHolder.dismissCompletion(activePreset)
+    }
+
+    fun sitAgainFromCompletion(
+        optionalNote: String,
+        tags: List<String> = emptyList(),
+    ) {
+        dismissCompletion(optionalNote, tags)
+        startTimer()
     }
 
     // --- Presets & Quick Duration ---
@@ -524,7 +539,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     fun completeOnboarding(
         traditions: Set<QuoteTradition>,
         durationSec: Int,
-        dailyGoalMinutes: Int,
+        dailyGoalSeconds: Int,
         reminderEnabled: Boolean,
         reminderHour: Int,
         reminderMinute: Int,
@@ -539,7 +554,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             val currentPrefs = prefsRepo.getPreferencesOnce()
             prefsRepo.applyInitialSetup(
                 quoteTraditions = traditions,
-                dailyGoalMinutes = dailyGoalMinutes,
+                dailyGoalSeconds = dailyGoalSeconds,
                 reminderEnabled = reminderEnabled,
                 reminderHour = reminderHour,
                 reminderMinute = reminderMinute,
@@ -672,10 +687,85 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setDailyGoalSeconds(seconds: Int) {
+        viewModelScope.launch {
+            prefsRepo.setDailyGoalSeconds(seconds)
+            StillnessWidgetUpdater.updateAllAsync(app)
+        }
+    }
+
     fun setDailyGoalMinutes(minutes: Int) {
         viewModelScope.launch {
             prefsRepo.setDailyGoalMinutes(minutes)
             StillnessWidgetUpdater.updateAllAsync(app)
+        }
+    }
+
+    fun setHeadphonesOnlyAudio(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setHeadphonesOnlyAudio(enabled)
+        }
+    }
+
+    fun setFaceDownBlackout(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setFaceDownBlackout(enabled)
+        }
+    }
+
+    fun setWalkingTouchLock(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setWalkingTouchLock(enabled)
+        }
+    }
+
+    fun setMindfulnessBellEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setMindfulnessBellEnabled(enabled)
+            val prefs = prefsRepo.getPreferencesOnce()
+            if (enabled) {
+                mindfulnessBellScheduler.scheduleNext(
+                    intervalMin = prefs.mindfulnessBellIntervalMin,
+                    startHour = prefs.mindfulnessBellStartHour,
+                    endHour = prefs.mindfulnessBellEndHour,
+                )
+            } else {
+                mindfulnessBellScheduler.cancel()
+            }
+        }
+    }
+
+    fun setMindfulnessBellIntervalMin(intervalMin: Int) {
+        viewModelScope.launch {
+            prefsRepo.setMindfulnessBellIntervalMin(intervalMin)
+            val prefs = prefsRepo.getPreferencesOnce()
+            if (prefs.mindfulnessBellEnabled) {
+                mindfulnessBellScheduler.scheduleNext(
+                    intervalMin = prefs.mindfulnessBellIntervalMin,
+                    startHour = prefs.mindfulnessBellStartHour,
+                    endHour = prefs.mindfulnessBellEndHour,
+                )
+            }
+        }
+    }
+
+    fun setMindfulnessBellWindow(startHour: Int, endHour: Int) {
+        viewModelScope.launch {
+            prefsRepo.setMindfulnessBellWindow(startHour, endHour)
+            val prefs = prefsRepo.getPreferencesOnce()
+            if (prefs.mindfulnessBellEnabled) {
+                mindfulnessBellScheduler.scheduleNext(
+                    intervalMin = prefs.mindfulnessBellIntervalMin,
+                    startHour = prefs.mindfulnessBellStartHour,
+                    endHour = prefs.mindfulnessBellEndHour,
+                )
+            }
+        }
+    }
+
+    fun setMindfulnessBellSound(sound: BellSound) {
+        viewModelScope.launch {
+            prefsRepo.setMindfulnessBellSound(sound)
         }
     }
 
@@ -761,12 +851,12 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun updateSession(
         session: MeditationSession,
-        durationMinutes: Int,
+        durationMinutes: Int?,
         presetName: String,
         notes: String,
         tags: List<String> = session.tagList,
     ) {
-        val safeSec = durationMinutes.coerceIn(1, 360) * 60
+        val safeSec = durationMinutes?.let { it.coerceIn(1, 360) * 60 } ?: session.durationSeconds
         val cleanLabel = presetName.trim().ifBlank { session.presetName }
         viewModelScope.launch {
             val updated = session.copy(
@@ -876,6 +966,15 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
                             )
                         } else {
                             reminderScheduler.cancel()
+                        }
+                        if (updatedPrefs.mindfulnessBellEnabled) {
+                            mindfulnessBellScheduler.scheduleNext(
+                                intervalMin = updatedPrefs.mindfulnessBellIntervalMin,
+                                startHour = updatedPrefs.mindfulnessBellStartHour,
+                                endHour = updatedPrefs.mindfulnessBellEndHour,
+                            )
+                        } else {
+                            mindfulnessBellScheduler.cancel()
                         }
                         shouldRefreshWidgets = true
                     }

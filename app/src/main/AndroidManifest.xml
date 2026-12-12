@@ -64,6 +64,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".reminder.MindfulnessBellReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".reminder.ReminderTimeChangeReceiver"
             android:exported="false">
             <intent-filter>

@@ -7,6 +7,7 @@ import com.example.data.backup.BackupManager
 import com.example.data.local.StillnessDatabase
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.health.HealthConnectManager
+import com.example.reminder.MindfulnessBellScheduler
 import com.example.reminder.ReminderScheduler
 import com.example.service.DndManager
 import com.example.widget.StillnessWidgetUpdater
@@ -31,6 +32,8 @@ class StillnessApplication : Application() {
         private set
     lateinit var reminderScheduler: ReminderScheduler
         private set
+    lateinit var mindfulnessBellScheduler: MindfulnessBellScheduler
+        private set
     lateinit var backupManager: BackupManager
         private set
     lateinit var healthConnectManager: HealthConnectManager
@@ -48,6 +51,7 @@ class StillnessApplication : Application() {
         dndManager = DndManager(this)
         dndManager.recoverStaleDndIfNeeded()
         reminderScheduler = ReminderScheduler(this)
+        mindfulnessBellScheduler = MindfulnessBellScheduler(this)
         backupManager = BackupManager(this)
         healthConnectManager = HealthConnectManager(this)
 
@@ -58,6 +62,13 @@ class StillnessApplication : Application() {
             audioEngine.setAmbientVolume(prefs.ambientVolume)
             if (prefs.reminderEnabled) {
                 reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
+            }
+            if (prefs.mindfulnessBellEnabled) {
+                mindfulnessBellScheduler.ensureScheduledIfMissing(
+                    intervalMin = prefs.mindfulnessBellIntervalMin,
+                    startHour = prefs.mindfulnessBellStartHour,
+                    endHour = prefs.mindfulnessBellEndHour,
+                )
             }
             StillnessWidgetUpdater.updateAllBlocking(this@StillnessApplication)
         }

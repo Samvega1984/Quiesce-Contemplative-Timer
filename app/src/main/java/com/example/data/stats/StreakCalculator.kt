@@ -80,6 +80,7 @@ data class MeditationStats(
     val totalSeconds: Long = 0L,
     val averageSessionSeconds: Int = 0,
     val hasMeditatedToday: Boolean = false,
+    val hasMetDailyGoalToday: Boolean = false,
     val daysLast7: Int = 0,
     val daysLast30: Int = 0,
     val daysThisMonth: Int = 0,
@@ -93,30 +94,90 @@ data class MeditationStats(
 
 object StreakCalculator {
 
+    /**
+     * Returns whether a calendar day's total logged duration meets the daily goal.
+     * A [dailyGoalSeconds] of 0 means any logged session counts toward the daily goal & streak.
+     */
+    fun isDayMeetingGoal(dayTotalSeconds: Int, dailyGoalSeconds: Int): Boolean {
+        return if (dailyGoalSeconds <= 0) {
+            dayTotalSeconds > 0
+        } else {
+            dayTotalSeconds >= dailyGoalSeconds
+        }
+    }
+
+    /**
+     * Compact label for a daily goal in seconds (e.g., "Any", "30s", "1m", "10m").
+     */
+    fun formatGoalShort(dailyGoalSeconds: Int): String {
+        if (dailyGoalSeconds <= 0) return "Any"
+        if (dailyGoalSeconds < 60) return "${dailyGoalSeconds}s"
+        val mins = dailyGoalSeconds / 60
+        val remSec = dailyGoalSeconds % 60
+        return if (remSec == 0) "${mins}m" else "${mins}m ${remSec}s"
+    }
+
+    /**
+     * Readable label for settings & reminders (e.g., "any logged time", "45 seconds", "10m", "1m 30s").
+     */
+    fun formatGoalReadable(dailyGoalSeconds: Int): String {
+        if (dailyGoalSeconds <= 0) return "any logged time"
+        if (dailyGoalSeconds == 1) return "1 second"
+        if (dailyGoalSeconds < 60) return "$dailyGoalSeconds seconds"
+        val mins = dailyGoalSeconds / 60
+        val remSec = dailyGoalSeconds % 60
+        return if (remSec == 0) "${mins}m" else "${mins}m ${remSec}s"
+    }
+
+    /**
+     * Compact progress label toward a daily goal (e.g., "5/10m", "45/1m 30s", "20/45s").
+     */
+    fun formatGoalProgress(todaySeconds: Int, dailyGoalSeconds: Int): String {
+        val safeToday = todaySeconds.coerceAtLeast(0)
+        if (dailyGoalSeconds <= 0) return "Not yet"
+        if (dailyGoalSeconds < 60) return "$safeToday/${dailyGoalSeconds}s"
+        if (dailyGoalSeconds % 60 == 0) {
+            return "${safeToday / 60}/${dailyGoalSeconds / 60}m"
+        }
+        val todayLabel = if (safeToday == 0) "0s" else formatGoalShort(safeToday)
+        return "$todayLabel/${formatGoalShort(dailyGoalSeconds)}"
+    }
+
     fun compute(
         sessions: List<MeditationSession>,
         today: CalendarDay = CalendarDay.today(),
+        dailyGoalSeconds: Int = 0,
     ): MeditationStats {
         if (sessions.isEmpty()) {
             return MeditationStats(daysElapsedThisMonth = today.dayOfMonth.coerceAtLeast(1))
         }
 
         val sessionsByDay = sessions.groupBy { CalendarDay.fromEpochMillis(it.startTimestamp) }
-        val minutesByDay = sessionsByDay.mapValues { (_, list) ->
-            list.sumOf { it.durationSeconds } / 60f
+        val secondsByDay = sessionsByDay.mapValues { (_, list) ->
+            list.sumOf { it.durationSeconds }
         }
+        val minutesByDay = secondsByDay.mapValues { (_, secs) -> secs / 60f }
         val distinctDays = sessionsByDay.keys.sorted()
+
+        // Streak counts consecutive days where the user met their daily goal
+        // (when dailyGoalSeconds == 0, any logged session counts).
+        val qualifyingDays = secondsByDay
+            .filterValues { totalSec -> isDayMeetingGoal(totalSec, dailyGoalSeconds) }
+            .keys
+            .sorted()
 
         val totalSessions = sessions.size
         val totalSeconds = sessions.sumOf { it.durationSeconds.toLong() }
         val avgSeconds = (totalSeconds / totalSessions).toInt()
         val hasMeditatedToday = sessionsByDay.containsKey(today)
+        val qualifyingDaySet = qualifyingDays.toHashSet()
+        val hasMetDailyGoalToday = qualifyingDaySet.contains(today)
 
-        // Longest streak across all distinct local calendar dates
+        // Longest streak across all goal-met local calendar dates
         var longest = 0
         var run = 0
         var previous: CalendarDay? = null
-        for (day in distinctDays) {
+        for (day in qualifyingDays) {
             val prev = previous
             if (prev != null && prev.plusDays(1) == day) {
                 run++
@@ -128,17 +189,16 @@ object StreakCalculator {
         }
 
         // Current streak anchored at today OR yesterday so a streak is not broken mid-day
-        val daySet = distinctDays.toHashSet()
         val anchor: CalendarDay? = when {
-            daySet.contains(today) -> today
-            daySet.contains(today.minusDays(1)) -> today.minusDays(1)
+            qualifyingDaySet.contains(today) -> today
+            qualifyingDaySet.contains(today.minusDays(1)) -> today.minusDays(1)
             else -> null
         }
 
         var current = 0
         if (anchor != null) {
             var cursor: CalendarDay = anchor
-            while (daySet.contains(cursor)) {
+            while (qualifyingDaySet.contains(cursor)) {
                 current++
                 cursor = cursor.minusDays(1)
             }
@@ -167,6 +227,7 @@ object StreakCalculator {
             totalSeconds = totalSeconds,
             averageSessionSeconds = avgSeconds,
             hasMeditatedToday = hasMeditatedToday,
+            hasMetDailyGoalToday = hasMetDailyGoalToday,
             daysLast7 = daysLast7,
             daysLast30 = daysLast30,
             daysThisMonth = daysThisMonth,

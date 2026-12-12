@@ -28,6 +28,10 @@
     <string name="notif_channel_watch_cue_desc">Gentle, silent haptic cues bridged to your paired smartwatch at session milestones</string>
     <string name="notif_channel_reminder_name">Daily Practice Reminder</string>
     <string name="notif_channel_reminder_desc">Single daily reminder for your contemplative practice</string>
+    <string name="notif_channel_mindfulness_bell_name">Bell of Mindfulness</string>
+    <string name="notif_channel_mindfulness_bell_desc">Quiet daytime mindfulness bells outside meditation sessions</string>
+    <string name="mindfulness_bell_title">Bell of Mindfulness</string>
+    <string name="mindfulness_bell_body">Pause for three conscious breaths</string>
     <string name="default_reminder_message">Time to practice</string>
     <string name="widget_compact_label">Quiesce · Streak (1×1)</string>
     <string name="widget_compact_description">1×1 square showing current streak, longest streak, and daily goal status. Expands to show a contemplative quote when resized larger.</string>
@@ -49,4 +53,7 @@
     <string name="reorder_profiles_hint">Hold and drag a profile to reorder.</string>
     <string name="cd_move_profile_up">Move %1$s up</string>
     <string name="cd_move_profile_down">Move %1$s down</string>
+    <string name="cd_unlock_controls">Hold to unlock session controls</string>
+    <string name="cd_lock_controls">Lock session controls</string>
+    <string name="cd_sit_again">Start another session with the same profile</string>
 </resources>

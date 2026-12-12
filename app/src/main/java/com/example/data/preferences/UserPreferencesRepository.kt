@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.backup.RestoredPreferences
+import com.example.data.model.BellSound
 import com.example.data.model.WatchBridgeMode
 import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.CalendarDay
@@ -36,6 +37,9 @@ data class UserPreferences(
     val hasCompletedOnboarding: Boolean = false,
     val vibrationFallback: Boolean = true,
     val silentMode: Boolean = false,
+    val headphonesOnlyAudio: Boolean = false,
+    val faceDownBlackout: Boolean = false,
+    val walkingTouchLock: Boolean = false,
     val pureBlackBackground: Boolean = true,
     val highVisibilityMode: Boolean = false,
     val visualBellCue: Boolean = false,
@@ -45,12 +49,21 @@ data class UserPreferences(
     val breathExhaleSec: Int = 6,
     val volumeKeyControls: Boolean = false,
     val healthConnectEnabled: Boolean = false,
-    val dailyGoalMinutes: Int = 10,
+    /**
+     * Daily practice goal in seconds used for daily streaks, widgets, and reminders.
+     * `0` means any logged session counts; `30` means 30 seconds; `60..10800` means 1..180 minutes.
+     */
+    val dailyGoalSeconds: Int = 10 * 60,
     val reminderEnabled: Boolean = false,
     val reminderHour: Int = 8,
     val reminderMinute: Int = 0,
     val reminderMessage: String = "Time to practice",
     val reminderSkipIfGoalMet: Boolean = true,
+    val mindfulnessBellEnabled: Boolean = false,
+    val mindfulnessBellIntervalMin: Int = 60,
+    val mindfulnessBellStartHour: Int = 9,
+    val mindfulnessBellEndHour: Int = 18,
+    val mindfulnessBellSound: String = BellSound.CHIME.id,
     val quoteOffset: Int = 0,
     val quoteOffsetDayKey: Int = 0,
     val watchBridgeMode: WatchBridgeMode = WatchBridgeMode.STANDARD,
@@ -58,6 +71,15 @@ data class UserPreferences(
     val watchCueOnInterval: Boolean = true,
     val watchCueOnEnd: Boolean = true,
 ) {
+    /**
+     * Legacy minute representation derived from [dailyGoalSeconds] for backward-compatible exports.
+     */
+    val dailyGoalMinutes: Int
+        get() = if (dailyGoalSeconds <= 0) 1 else ((dailyGoalSeconds + 59) / 60).coerceIn(1, 180)
+
+    val mindfulnessBellSoundEnum: BellSound
+        get() = BellSound.fromId(mindfulnessBellSound)
+
     val quoteTradition: QuoteTradition
         get() = when {
             quoteTraditions.isEmpty() -> QuoteTradition.NONE
@@ -88,6 +110,9 @@ class UserPreferencesRepository(private val context: Context) {
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
         val VIBRATION_FALLBACK = booleanPreferencesKey("vibration_fallback")
         val SILENT_MODE = booleanPreferencesKey("silent_mode")
+        val HEADPHONES_ONLY_AUDIO = booleanPreferencesKey("headphones_only_audio")
+        val FACE_DOWN_BLACKOUT = booleanPreferencesKey("face_down_blackout")
+        val WALKING_TOUCH_LOCK = booleanPreferencesKey("walking_touch_lock")
         val PURE_BLACK_BACKGROUND = booleanPreferencesKey("pure_black_background")
         val HIGH_VISIBILITY_MODE = booleanPreferencesKey("high_visibility_mode")
         val VISUAL_BELL_CUE = booleanPreferencesKey("visual_bell_cue")
@@ -98,11 +123,17 @@ class UserPreferencesRepository(private val context: Context) {
         val VOLUME_KEY_CONTROLS = booleanPreferencesKey("volume_key_controls")
         val HEALTH_CONNECT_ENABLED = booleanPreferencesKey("health_connect_enabled")
         val DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
+        val DAILY_GOAL_SECONDS = intPreferencesKey("daily_goal_seconds")
         val REMINDER_ENABLED = booleanPreferencesKey("reminder_enabled")
         val REMINDER_HOUR = intPreferencesKey("reminder_hour")
         val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
         val REMINDER_MESSAGE = stringPreferencesKey("reminder_message")
         val REMINDER_SKIP_IF_GOAL_MET = booleanPreferencesKey("reminder_skip_if_goal_met")
+        val MINDFULNESS_BELL_ENABLED = booleanPreferencesKey("mindfulness_bell_enabled")
+        val MINDFULNESS_BELL_INTERVAL_MIN = intPreferencesKey("mindfulness_bell_interval_min")
+        val MINDFULNESS_BELL_START_HOUR = intPreferencesKey("mindfulness_bell_start_hour")
+        val MINDFULNESS_BELL_END_HOUR = intPreferencesKey("mindfulness_bell_end_hour")
+        val MINDFULNESS_BELL_SOUND = stringPreferencesKey("mindfulness_bell_sound")
         val QUOTE_OFFSET = intPreferencesKey("quote_offset")
         val QUOTE_OFFSET_DAY_KEY = intPreferencesKey("quote_offset_day_key")
         val WATCH_BRIDGE_MODE = stringPreferencesKey("watch_bridge_mode")
@@ -125,6 +156,19 @@ class UserPreferencesRepository(private val context: Context) {
             legacyShowQuote == true -> QuoteTradition.selectableTraditions.toSet()
             else -> emptySet()
         }
+        val resolvedDailyGoalSec: Int = when (val storedSec = prefs[Keys.DAILY_GOAL_SECONDS]) {
+            null -> {
+                val legacyMin = prefs[Keys.DAILY_GOAL_MINUTES]
+                when {
+                    legacyMin == null -> 10 * 60
+                    legacyMin <= 1 -> 0 // Legacy "1m" chip represented "Any session"
+                    else -> (legacyMin.coerceIn(1, 180)) * 60
+                }
+            }
+            else -> storedSec.coerceIn(0, 180 * 60)
+        }
+        val startHour = (prefs[Keys.MINDFULNESS_BELL_START_HOUR] ?: 9).coerceIn(0, 22)
+        val endHour = (prefs[Keys.MINDFULNESS_BELL_END_HOUR] ?: 18).coerceIn(startHour + 1, 23)
         UserPreferences(
             activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: 1L,
             bellVolume = (prefs[Keys.BELL_VOLUME] ?: 0.70f).coerceIn(0f, 1f),
@@ -139,6 +183,9 @@ class UserPreferencesRepository(private val context: Context) {
             hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
             vibrationFallback = prefs[Keys.VIBRATION_FALLBACK] ?: true,
             silentMode = prefs[Keys.SILENT_MODE] ?: false,
+            headphonesOnlyAudio = prefs[Keys.HEADPHONES_ONLY_AUDIO] ?: false,
+            faceDownBlackout = prefs[Keys.FACE_DOWN_BLACKOUT] ?: false,
+            walkingTouchLock = prefs[Keys.WALKING_TOUCH_LOCK] ?: false,
             pureBlackBackground = prefs[Keys.PURE_BLACK_BACKGROUND] ?: true,
             highVisibilityMode = prefs[Keys.HIGH_VISIBILITY_MODE] ?: false,
             visualBellCue = prefs[Keys.VISUAL_BELL_CUE] ?: false,
@@ -148,12 +195,17 @@ class UserPreferencesRepository(private val context: Context) {
             breathExhaleSec = (prefs[Keys.BREATH_EXHALE_SEC] ?: 6).coerceIn(3, 10),
             volumeKeyControls = prefs[Keys.VOLUME_KEY_CONTROLS] ?: false,
             healthConnectEnabled = prefs[Keys.HEALTH_CONNECT_ENABLED] ?: false,
-            dailyGoalMinutes = (prefs[Keys.DAILY_GOAL_MINUTES] ?: 10).coerceIn(1, 180),
+            dailyGoalSeconds = resolvedDailyGoalSec,
             reminderEnabled = prefs[Keys.REMINDER_ENABLED] ?: false,
             reminderHour = prefs[Keys.REMINDER_HOUR] ?: 8,
             reminderMinute = prefs[Keys.REMINDER_MINUTE] ?: 0,
             reminderMessage = prefs[Keys.REMINDER_MESSAGE] ?: "Time to practice",
             reminderSkipIfGoalMet = prefs[Keys.REMINDER_SKIP_IF_GOAL_MET] ?: true,
+            mindfulnessBellEnabled = prefs[Keys.MINDFULNESS_BELL_ENABLED] ?: false,
+            mindfulnessBellIntervalMin = (prefs[Keys.MINDFULNESS_BELL_INTERVAL_MIN] ?: 60).coerceIn(15, 240),
+            mindfulnessBellStartHour = startHour,
+            mindfulnessBellEndHour = endHour,
+            mindfulnessBellSound = prefs[Keys.MINDFULNESS_BELL_SOUND] ?: BellSound.CHIME.id,
             quoteOffset = prefs[Keys.QUOTE_OFFSET] ?: 0,
             quoteOffsetDayKey = prefs[Keys.QUOTE_OFFSET_DAY_KEY] ?: 0,
             watchBridgeMode = WatchBridgeMode.fromId(prefs[Keys.WATCH_BRIDGE_MODE]),
@@ -249,7 +301,7 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun applyInitialSetup(
         quoteTraditions: Set<QuoteTradition>,
-        dailyGoalMinutes: Int,
+        dailyGoalSeconds: Int,
         reminderEnabled: Boolean,
         reminderHour: Int,
         reminderMinute: Int,
@@ -259,6 +311,7 @@ class UserPreferencesRepository(private val context: Context) {
         visualBellCue: Boolean,
     ) {
         val normalized = QuoteTradition.normalizeSelection(quoteTraditions)
+        val clampedGoalSec = dailyGoalSeconds.coerceIn(0, 180 * 60)
         context.stillnessDataStore.edit { prefs ->
             prefs[Keys.QUOTE_TRADITIONS_CSV] = QuoteTradition.encodeSelection(normalized)
             prefs[Keys.SHOW_DAILY_QUOTE] = normalized.isNotEmpty()
@@ -269,7 +322,8 @@ class UserPreferencesRepository(private val context: Context) {
             }
             prefs[Keys.QUOTE_OFFSET] = 0
             prefs[Keys.QUOTE_OFFSET_DAY_KEY] = 0
-            prefs[Keys.DAILY_GOAL_MINUTES] = dailyGoalMinutes.coerceIn(1, 180)
+            prefs[Keys.DAILY_GOAL_SECONDS] = clampedGoalSec
+            prefs[Keys.DAILY_GOAL_MINUTES] = if (clampedGoalSec <= 0) 1 else ((clampedGoalSec + 59) / 60).coerceIn(1, 180)
             prefs[Keys.REMINDER_ENABLED] = reminderEnabled
             prefs[Keys.REMINDER_HOUR] = reminderHour.coerceIn(0, 23)
             prefs[Keys.REMINDER_MINUTE] = reminderMinute.coerceIn(0, 59)
@@ -287,6 +341,18 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setSilentMode(enabled: Boolean) {
         context.stillnessDataStore.edit { it[Keys.SILENT_MODE] = enabled }
+    }
+
+    suspend fun setHeadphonesOnlyAudio(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.HEADPHONES_ONLY_AUDIO] = enabled }
+    }
+
+    suspend fun setFaceDownBlackout(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.FACE_DOWN_BLACKOUT] = enabled }
+    }
+
+    suspend fun setWalkingTouchLock(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.WALKING_TOUCH_LOCK] = enabled }
     }
 
     suspend fun setPureBlackBackground(pureBlack: Boolean) {
@@ -324,8 +390,17 @@ class UserPreferencesRepository(private val context: Context) {
         context.stillnessDataStore.edit { it[Keys.HEALTH_CONNECT_ENABLED] = enabled }
     }
 
+    suspend fun setDailyGoalSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 180 * 60)
+        context.stillnessDataStore.edit {
+            it[Keys.DAILY_GOAL_SECONDS] = clamped
+            it[Keys.DAILY_GOAL_MINUTES] = if (clamped <= 0) 1 else ((clamped + 59) / 60).coerceIn(1, 180)
+        }
+    }
+
     suspend fun setDailyGoalMinutes(minutes: Int) {
-        context.stillnessDataStore.edit { it[Keys.DAILY_GOAL_MINUTES] = minutes.coerceIn(1, 180) }
+        val seconds = if (minutes <= 0) 0 else minutes.coerceIn(1, 180) * 60
+        setDailyGoalSeconds(seconds)
     }
 
     suspend fun setReminderEnabled(enabled: Boolean) {
@@ -345,6 +420,29 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setReminderSkipIfGoalMet(skipIfGoalMet: Boolean) {
         context.stillnessDataStore.edit { it[Keys.REMINDER_SKIP_IF_GOAL_MET] = skipIfGoalMet }
+    }
+
+    suspend fun setMindfulnessBellEnabled(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.MINDFULNESS_BELL_ENABLED] = enabled }
+    }
+
+    suspend fun setMindfulnessBellIntervalMin(intervalMin: Int) {
+        context.stillnessDataStore.edit {
+            it[Keys.MINDFULNESS_BELL_INTERVAL_MIN] = intervalMin.coerceIn(15, 240)
+        }
+    }
+
+    suspend fun setMindfulnessBellWindow(startHour: Int, endHour: Int) {
+        val safeStart = startHour.coerceIn(0, 22)
+        val safeEnd = endHour.coerceIn(safeStart + 1, 23)
+        context.stillnessDataStore.edit {
+            it[Keys.MINDFULNESS_BELL_START_HOUR] = safeStart
+            it[Keys.MINDFULNESS_BELL_END_HOUR] = safeEnd
+        }
+    }
+
+    suspend fun setMindfulnessBellSound(sound: BellSound) {
+        context.stillnessDataStore.edit { it[Keys.MINDFULNESS_BELL_SOUND] = sound.id }
     }
 
     suspend fun setWatchBridgeMode(mode: WatchBridgeMode) {
@@ -377,7 +475,19 @@ class UserPreferencesRepository(private val context: Context) {
                 prefs[Keys.QUOTE_OFFSET] = 0
                 prefs[Keys.QUOTE_OFFSET_DAY_KEY] = 0
             }
-            restored.dailyGoalMinutes?.let { prefs[Keys.DAILY_GOAL_MINUTES] = it.coerceIn(1, 180) }
+            when {
+                restored.dailyGoalSeconds != null -> {
+                    val clamped = restored.dailyGoalSeconds.coerceIn(0, 180 * 60)
+                    prefs[Keys.DAILY_GOAL_SECONDS] = clamped
+                    prefs[Keys.DAILY_GOAL_MINUTES] =
+                        if (clamped <= 0) 1 else ((clamped + 59) / 60).coerceIn(1, 180)
+                }
+                restored.dailyGoalMinutes != null -> {
+                    val clampedMin = restored.dailyGoalMinutes.coerceIn(1, 180)
+                    prefs[Keys.DAILY_GOAL_MINUTES] = clampedMin
+                    prefs[Keys.DAILY_GOAL_SECONDS] = if (clampedMin <= 1) 0 else clampedMin * 60
+                }
+            }
             restored.bellVolume?.let { prefs[Keys.BELL_VOLUME] = it.coerceIn(0f, 1f) }
             restored.ambientVolume?.let { prefs[Keys.AMBIENT_VOLUME] = it.coerceIn(0f, 1f) }
             restored.autoDndEnabled?.let { prefs[Keys.AUTO_DND_ENABLED] = it }
@@ -387,6 +497,9 @@ class UserPreferencesRepository(private val context: Context) {
             restored.aodTimerEnabled?.let { prefs[Keys.AOD_TIMER_ENABLED] = it }
             restored.vibrationFallback?.let { prefs[Keys.VIBRATION_FALLBACK] = it }
             restored.silentMode?.let { prefs[Keys.SILENT_MODE] = it }
+            restored.headphonesOnlyAudio?.let { prefs[Keys.HEADPHONES_ONLY_AUDIO] = it }
+            restored.faceDownBlackout?.let { prefs[Keys.FACE_DOWN_BLACKOUT] = it }
+            restored.walkingTouchLock?.let { prefs[Keys.WALKING_TOUCH_LOCK] = it }
             restored.pureBlackBackground?.let { prefs[Keys.PURE_BLACK_BACKGROUND] = it }
             restored.highVisibilityMode?.let { prefs[Keys.HIGH_VISIBILITY_MODE] = it }
             restored.visualBellCue?.let { prefs[Keys.VISUAL_BELL_CUE] = it }
@@ -401,6 +514,20 @@ class UserPreferencesRepository(private val context: Context) {
             restored.reminderMinute?.let { prefs[Keys.REMINDER_MINUTE] = it.coerceIn(0, 59) }
             restored.reminderMessage?.let { prefs[Keys.REMINDER_MESSAGE] = it }
             restored.reminderSkipIfGoalMet?.let { prefs[Keys.REMINDER_SKIP_IF_GOAL_MET] = it }
+            restored.mindfulnessBellEnabled?.let { prefs[Keys.MINDFULNESS_BELL_ENABLED] = it }
+            restored.mindfulnessBellIntervalMin?.let {
+                prefs[Keys.MINDFULNESS_BELL_INTERVAL_MIN] = it.coerceIn(15, 240)
+            }
+            val startH = restored.mindfulnessBellStartHour?.coerceIn(0, 22)
+            val endH = restored.mindfulnessBellEndHour?.coerceIn(1, 23)
+            if (startH != null) prefs[Keys.MINDFULNESS_BELL_START_HOUR] = startH
+            if (endH != null) {
+                val effectiveStart = startH ?: prefs[Keys.MINDFULNESS_BELL_START_HOUR] ?: 9
+                prefs[Keys.MINDFULNESS_BELL_END_HOUR] = endH.coerceIn(effectiveStart + 1, 23)
+            }
+            restored.mindfulnessBellSoundId?.let {
+                prefs[Keys.MINDFULNESS_BELL_SOUND] = BellSound.fromId(it).id
+            }
             restored.watchBridgeModeId?.let { prefs[Keys.WATCH_BRIDGE_MODE] = WatchBridgeMode.fromId(it).id }
             restored.watchCueOnStart?.let { prefs[Keys.WATCH_CUE_ON_START] = it }
             restored.watchCueOnInterval?.let { prefs[Keys.WATCH_CUE_ON_INTERVAL] = it }

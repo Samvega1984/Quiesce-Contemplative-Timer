@@ -61,6 +61,7 @@ fun MinimalDailyBarChart(
 ) {
     val maxMinutes = (points.maxOfOrNull { it.minutes } ?: 0f)
     val scaleMax = if (maxMinutes <= 0f) 20f else (ceil(maxMinutes / 10f) * 10f).coerceAtLeast(10f)
+    val hasAnyPractice = points.any { it.minutes > 0f }
     val totalWindowMinutes = points.sumOf { it.minutes.toDouble() }.toInt()
 
     val barColor = MaterialTheme.colorScheme.primary
@@ -88,7 +89,11 @@ fun MinimalDailyBarChart(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${totalWindowMinutes}m in last $rangeDays days",
+                        text = if (hasAnyPractice && totalWindowMinutes == 0) {
+                            "< 1m in last $rangeDays days"
+                        } else {
+                            "${totalWindowMinutes}m in last $rangeDays days"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -112,7 +117,7 @@ fun MinimalDailyBarChart(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (totalWindowMinutes == 0) {
+            if (!hasAnyPractice) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -132,7 +137,7 @@ fun MinimalDailyBarChart(
                     horizontalArrangement = Arrangement.End,
                 ) {
                     Text(
-                        text = "Peak: ${maxMinutes.toInt()}m",
+                        text = if (maxMinutes < 1f) "Peak: < 1m" else "Peak: ${maxMinutes.toInt()}m",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -143,10 +148,15 @@ fun MinimalDailyBarChart(
                 val peakPoint = points.maxByOrNull { it.minutes }
                 val chartAccessibilitySummary = buildString {
                     append("Daily meditation bar chart for the last $rangeDays days. ")
-                    append("Total $totalWindowMinutes minutes across $activeDaysCount active days. ")
+                    if (totalWindowMinutes == 0) {
+                        append("Less than 1 minute across $activeDaysCount active days. ")
+                    } else {
+                        append("Total $totalWindowMinutes minutes across $activeDaysCount active days. ")
+                    }
                     if (peakPoint != null && peakPoint.minutes > 0f) {
                         val d = peakPoint.day
-                        append("Peak day: ${peakPoint.minutes.toInt()} minutes on ${monthFullName(d.month)} ${d.dayOfMonth}.")
+                        val peakLabel = if (peakPoint.minutes < 1f) "under 1 minute" else "${peakPoint.minutes.toInt()} minutes"
+                        append("Peak day: $peakLabel on ${monthFullName(d.month)} ${d.dayOfMonth}.")
                     }
                 }
 
@@ -241,6 +251,7 @@ fun HabitCalendarGrid(
     displayMonth: Int,
     selectedDay: CalendarDay,
     completedDays: Set<CalendarDay>,
+    partialDays: Set<CalendarDay> = emptySet(),
     daysWithNotes: Set<CalendarDay> = emptySet(),
     today: CalendarDay,
     onSelectDay: (CalendarDay) -> Unit,
@@ -336,6 +347,7 @@ fun HabitCalendarGrid(
                         if (dayNum in 1..daysCount) {
                             val cellDay = CalendarDay(displayYear, displayMonth, dayNum)
                             val isCompleted = completedDays.contains(cellDay)
+                            val isPartial = !isCompleted && partialDays.contains(cellDay)
                             val isSelected = selectedDay == cellDay
                             val isToday = today == cellDay
                             val hasNote = daysWithNotes.contains(cellDay)
@@ -343,7 +355,10 @@ fun HabitCalendarGrid(
                             val dayAccessibilityLabel = buildString {
                                 append("${monthFullName(displayMonth)} $dayNum, $displayYear")
                                 if (isToday) append(", Today")
-                                if (isCompleted) append(", Completed meditation")
+                                when {
+                                    isCompleted -> append(", Daily goal met")
+                                    isPartial -> append(", Practiced, below daily goal")
+                                }
                                 if (hasNote) append(", Has reflection note")
                             }
 
@@ -358,25 +373,31 @@ fun HabitCalendarGrid(
                                             isCompleted -> MaterialTheme.colorScheme.primary.copy(
                                                 alpha = if (isSelected) 1f else 0.88f
                                             )
+                                            isPartial -> MaterialTheme.colorScheme.primaryContainer.copy(
+                                                alpha = if (isSelected) 0.95f else 0.72f
+                                            )
                                             isSelected -> MaterialTheme.colorScheme.surfaceVariant
                                             else -> androidx.compose.ui.graphics.Color.Transparent
                                         }
                                     )
                                     .then(
-                                        if (isSelected) {
-                                            Modifier.border(
+                                        when {
+                                            isSelected -> Modifier.border(
                                                 width = 1.5.dp,
                                                 color = MaterialTheme.colorScheme.onBackground,
                                                 shape = RoundedCornerShape(12.dp),
                                             )
-                                        } else if (isToday && !isCompleted) {
-                                            Modifier.border(
+                                            isPartial -> Modifier.border(
+                                                width = 1.dp,
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                                shape = RoundedCornerShape(12.dp),
+                                            )
+                                            isToday && !isCompleted -> Modifier.border(
                                                 width = 1.dp,
                                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                                                 shape = RoundedCornerShape(12.dp),
                                             )
-                                        } else {
-                                            Modifier
+                                            else -> Modifier
                                         }
                                     )
                                     .clickable(
@@ -401,6 +422,7 @@ fun HabitCalendarGrid(
                                         softWrap = false,
                                         color = when {
                                             isCompleted -> MaterialTheme.colorScheme.onPrimary
+                                            isPartial -> MaterialTheme.colorScheme.primary
                                             isToday -> MaterialTheme.colorScheme.primary
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },

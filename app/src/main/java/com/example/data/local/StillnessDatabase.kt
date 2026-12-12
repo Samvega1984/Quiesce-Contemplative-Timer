@@ -12,7 +12,7 @@ import com.example.data.model.IntervalMode
 
 @Database(
     entities = [MeditationSession::class, MeditationPreset::class],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class StillnessDatabase : RoomDatabase() {
@@ -91,6 +91,14 @@ abstract class StillnessDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE presets ADD COLUMN pre_end_bell_sec INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         fun getInstance(context: Context): StillnessDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -99,7 +107,13 @@ abstract class StillnessDatabase : RoomDatabase() {
                     "stillness.db",
                 )
                     .setJournalMode(JournalMode.TRUNCATE)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

@@ -4,12 +4,22 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -18,6 +28,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -47,6 +59,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -78,7 +91,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -86,6 +101,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -100,6 +116,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.audio.AudioRoutingHelper
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
 import com.example.data.model.IntervalMode
@@ -111,7 +128,9 @@ import com.example.ui.StillnessUiState
 import com.example.ui.components.ReorderableProfileDropdownList
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.LocalHighVisibilityMode
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,6 +147,7 @@ fun TimerScreen(
     onStopEarly: (Boolean) -> Unit,
     onFinishOvertime: () -> Unit,
     onDismissCompletion: (String, List<String>) -> Unit,
+    onSitAgain: (String, List<String>) -> Unit,
     onSetAutoDnd: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
     onSetHighVisibilityMode: (Boolean) -> Unit,
@@ -157,6 +177,9 @@ fun TimerScreen(
     var isDeviceMediaMuted by remember {
         mutableStateOf((audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) == 0)
     }
+    var areHeadphonesConnected by remember {
+        mutableStateOf(audioManager?.let { AudioRoutingHelper.isHeadphonesConnected(it) } ?: false)
+    }
 
     DisposableEffect(lifecycleOwner, audioManager) {
         val observer = LifecycleEventObserver { _, event ->
@@ -164,10 +187,38 @@ fun TimerScreen(
                 onRefreshDndPermission()
                 reduceMotion = StillnessAccessibility.isReduceMotionEnabled(context)
                 isDeviceMediaMuted = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) == 0
+                areHeadphonesConnected = audioManager?.let { AudioRoutingHelper.isHeadphonesConnected(it) } ?: false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(audioManager, uiState.preferences.headphonesOnlyAudio) {
+        val am = audioManager
+        if (am == null || !uiState.preferences.headphonesOnlyAudio) {
+            onDispose { }
+        } else {
+            areHeadphonesConnected = AudioRoutingHelper.isHeadphonesConnected(am)
+            val deviceCallback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    areHeadphonesConnected = AudioRoutingHelper.isHeadphonesConnected(am)
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    areHeadphonesConnected = AudioRoutingHelper.isHeadphonesConnected(am)
+                }
+            }
+            val registered = runCatching {
+                am.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+                true
+            }.getOrDefault(false)
+            onDispose {
+                if (registered) {
+                    runCatching { am.unregisterAudioDeviceCallback(deviceCallback) }
+                }
+            }
+        }
     }
 
     DisposableEffect(context, audioManager) {
@@ -200,11 +251,71 @@ fun TimerScreen(
     var pendingEnableDndAfterSettings by remember { mutableStateOf(false) }
     var showPresetMenu by remember { mutableStateOf(false) }
     var hideClockDigits by remember { mutableStateOf(false) }
+    var isControlsLocked by remember { mutableStateOf(false) }
+    var isFaceDownBlackout by remember { mutableStateOf(false) }
     val quoteTraditions = uiState.preferences.quoteTraditions
     val activeQuotes = remember(quoteTraditions) { ContemplativeQuotes.quotesFor(quoteTraditions) }
     val quoteOffset = uiState.preferences.effectiveQuoteOffset(uiState.today)
     val quoteIndex = remember(uiState.today, quoteTraditions, quoteOffset) {
         ContemplativeQuotes.indexForDay(quoteTraditions, uiState.today, offset = quoteOffset)
+    }
+
+    // Face-Down Blackout: gently turns screen pure black while resting face-down during active sits
+    val monitorFaceDown = uiState.preferences.faceDownBlackout && isRunning
+    DisposableEffect(context, monitorFaceDown) {
+        if (!monitorFaceDown) {
+            isFaceDownBlackout = false
+            onDispose { }
+        } else {
+            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            val proxSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+            var latestProximityNear: Boolean? = null
+            var latestAccelZ = 9.8f
+
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent?) {
+                    val ev = event ?: return
+                    when (ev.sensor.type) {
+                        Sensor.TYPE_PROXIMITY -> {
+                            val dist = ev.values.firstOrNull() ?: return
+                            val maxRange = ev.sensor.maximumRange
+                            latestProximityNear = dist < maxRange.coerceAtMost(5f)
+                            isFaceDownBlackout = updateFaceDownState(
+                                currentlyFaceDown = isFaceDownBlackout,
+                                accelZ = latestAccelZ,
+                                proximityNear = latestProximityNear,
+                            )
+                        }
+                        Sensor.TYPE_ACCELEROMETER -> {
+                            if (ev.values.size >= 3) {
+                                latestAccelZ = ev.values[2]
+                                isFaceDownBlackout = updateFaceDownState(
+                                    currentlyFaceDown = isFaceDownBlackout,
+                                    accelZ = latestAccelZ,
+                                    proximityNear = latestProximityNear,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+
+            if (sensorManager != null && accelSensor != null) {
+                sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_NORMAL)
+                if (proxSensor != null) {
+                    sensorManager.registerListener(listener, proxSensor, SensorManager.SENSOR_DELAY_NORMAL)
+                }
+            }
+            onDispose {
+                if (sensorManager != null) {
+                    runCatching { sensorManager.unregisterListener(listener) }
+                }
+                isFaceDownBlackout = false
+            }
+        }
     }
 
     LaunchedEffect(uiState.hasDndPermission, pendingEnableDndAfterSettings) {
@@ -221,8 +332,10 @@ fun TimerScreen(
             (p.intervalModeEnum != IntervalMode.OFF && p.intervalBellEnum != BellSound.NONE)
     }
     val isAppBellMuted = uiState.preferences.bellVolume <= 0.01f
+    val mutedByHeadphonesSafety = uiState.preferences.headphonesOnlyAudio && !areHeadphonesConnected
     val showMutedHeadsUp = !isActive &&
         !uiState.preferences.silentMode &&
+        !mutedByHeadphonesSafety &&
         presetHasAudibleBell &&
         (isDeviceMediaMuted || isAppBellMuted)
 
@@ -248,7 +361,9 @@ fun TimerScreen(
 
     val hasModalOpen = showQuickOptionsSheet ||
         showDurationSheet ||
-        showDndRationaleDialog
+        showDndRationaleDialog ||
+        isControlsLocked ||
+        isFaceDownBlackout
     LaunchedEffect(hasModalOpen) {
         onModalOpenChanged(hasModalOpen)
     }
@@ -256,11 +371,19 @@ fun TimerScreen(
         onDispose { onModalOpenChanged(false) }
     }
 
-    LaunchedEffect(isActive, timer.phase) {
-        if (!isActive) hideClockDigits = false
-        if (isActive) {
+    // Prevent accidental back-edge swipes from leaving the screen while touch-locked or face-down
+    BackHandler(enabled = isControlsLocked || isFaceDownBlackout) {
+        // Intentionally absorbed while locked or face-down
+    }
+
+    LaunchedEffect(isActive, uiState.preferences.walkingTouchLock) {
+        if (!isActive) {
+            hideClockDigits = false
+            isControlsLocked = false
+        } else {
             showQuickOptionsSheet = false
             pendingEnableDndAfterSettings = false
+            isControlsLocked = uiState.preferences.walkingTouchLock
         }
     }
 
@@ -273,8 +396,7 @@ fun TimerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            .background(MaterialTheme.colorScheme.background),
     ) {
 
         Column(
@@ -282,6 +404,7 @@ fun TimerScreen(
                 .widthIn(max = 560.dp)
                 .fillMaxSize()
                 .align(Alignment.Center)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -295,6 +418,7 @@ fun TimerScreen(
             ) {
                 IconButton(
                     onClick = onNavigateHistory,
+                    enabled = !isControlsLocked,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("nav_history_button"),
@@ -415,6 +539,7 @@ fun TimerScreen(
 
                 IconButton(
                     onClick = onNavigateSettings,
+                    enabled = !isControlsLocked,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("nav_settings_button"),
@@ -617,9 +742,10 @@ fun TimerScreen(
                     breathPacerEnabled = uiState.preferences.breathPacerEnabled,
                     breathInhaleSec = uiState.preferences.breathInhaleSec,
                     breathExhaleSec = uiState.preferences.breathExhaleSec,
-                    doubleTapPauseEnabled = uiState.preferences.volumeKeyControls,
+                    doubleTapPauseEnabled = uiState.preferences.volumeKeyControls && !isControlsLocked,
                     silentMode = uiState.preferences.silentMode,
                     onTapClock = {
+                        if (isControlsLocked) return@TimerDialDisplay
                         when (timer.phase) {
                             TimerPhase.IDLE -> {
                                 if (uiState.activePreset.hasStages) {
@@ -633,6 +759,7 @@ fun TimerScreen(
                         }
                     },
                     onDoubleTapTogglePause = {
+                        if (isControlsLocked) return@TimerDialDisplay
                         if (timer.phase == TimerPhase.PAUSED) {
                             StillnessAccessibility.hapticResume(context)
                             onResumeTimer()
@@ -722,6 +849,15 @@ fun TimerScreen(
                                 }
                             }
                         }
+                    } else if (isControlsLocked) {
+                        TouchLockUnlockPill(
+                            isDimmedAlwaysOn = uiState.preferences.keepScreenAwake,
+                            reduceMotion = reduceMotion,
+                            onUnlocked = {
+                                StillnessAccessibility.hapticResume(context)
+                                isControlsLocked = false
+                            },
+                        )
                     } else if (timer.phase == TimerPhase.OVERTIME) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Button(
@@ -752,27 +888,62 @@ fun TimerScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
+                            if (uiState.preferences.walkingTouchLock) {
+                                TextButton(
+                                    onClick = { isControlsLocked = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("touch_lock_relock_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = stringResource(R.string.cd_lock_controls),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Lock controls", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     } else {
-                        ActiveSessionControls(
-                            isPaused = timer.phase == TimerPhase.PAUSED,
-                            isFreeSit = timer.isFreeSit,
-                            isDimmedAlwaysOn = uiState.preferences.keepScreenAwake,
-                            reduceMotion = reduceMotion,
-                            onTogglePause = {
-                                if (timer.phase == TimerPhase.PAUSED) {
-                                    StillnessAccessibility.hapticResume(context)
-                                    onResumeTimer()
-                                } else {
-                                    StillnessAccessibility.hapticPause(context)
-                                    onPauseTimer()
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            ActiveSessionControls(
+                                isPaused = timer.phase == TimerPhase.PAUSED,
+                                isFreeSit = timer.isFreeSit,
+                                isDimmedAlwaysOn = uiState.preferences.keepScreenAwake,
+                                reduceMotion = reduceMotion,
+                                onTogglePause = {
+                                    if (timer.phase == TimerPhase.PAUSED) {
+                                        StillnessAccessibility.hapticResume(context)
+                                        onResumeTimer()
+                                    } else {
+                                        StillnessAccessibility.hapticPause(context)
+                                        onPauseTimer()
+                                    }
+                                },
+                                onStopSession = {
+                                    StillnessAccessibility.hapticFinish(context)
+                                    onStopEarly(true)
+                                },
+                            )
+                            if (uiState.preferences.walkingTouchLock) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                TextButton(
+                                    onClick = { isControlsLocked = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("touch_lock_relock_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = stringResource(R.string.cd_lock_controls),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Lock controls", style = MaterialTheme.typography.labelMedium)
                                 }
-                            },
-                            onStopSession = {
-                                StillnessAccessibility.hapticFinish(context)
-                                onStopEarly(true)
-                            },
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -792,11 +963,12 @@ fun TimerScreen(
                 hideStreak = uiState.preferences.hideStreak,
                 presetName = timer.presetName,
                 onDismiss = onDismissCompletion,
+                onSitAgain = onSitAgain,
             )
         }
 
         // Soft warm screen-edge glow on every bell strike (rendered above active & completion layers)
-        if (visualBellPulseAlpha.value > 0.01f) {
+        if (visualBellPulseAlpha.value > 0.01f && !isFaceDownBlackout) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -804,6 +976,25 @@ fun TimerScreen(
                         width = 5.dp,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = visualBellPulseAlpha.value * 0.85f),
                     ),
+            )
+        }
+
+        // Face-Down Blackout OLED veil (absorbs touches while phone rests face-down)
+        AnimatedVisibility(
+            visible = isFaceDownBlackout,
+            enter = fadeIn(tween(if (reduceMotion) 0 else 320)),
+            exit = fadeOut(tween(if (reduceMotion) 0 else 220)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .testTag("face_down_blackout_overlay"),
             )
         }
     }
@@ -1101,3 +1292,132 @@ private fun HomeContemplativeQuote(
         }
     }
 }
+
+/**
+ * Pure face-down detection hysteresis helper.
+ * Enters blackout when accelerometer Z <= -8.0 m/s^2 (face-down) and proximity is not FAR;
+ * exits smoothly when tilted back up past -6.5 m/s^2 or when proximity reports FAR.
+ */
+internal fun updateFaceDownState(
+    currentlyFaceDown: Boolean,
+    accelZ: Float,
+    proximityNear: Boolean?,
+): Boolean {
+    if (accelZ.isNaN()) return currentlyFaceDown
+    if (proximityNear == false) return false
+    return if (currentlyFaceDown) {
+        accelZ < -6.5f
+    } else {
+        accelZ < -8.0f
+    }
+}
+
+@Composable
+private fun TouchLockUnlockPill(
+    isDimmedAlwaysOn: Boolean,
+    reduceMotion: Boolean,
+    onUnlocked: () -> Unit,
+) {
+    val highVis = LocalHighVisibilityMode.current
+    val unlockCd = stringResource(R.string.cd_unlock_controls)
+    val holdProgress = remember { Animatable(0f) }
+    val pillAlpha by animateFloatAsState(
+        targetValue = when {
+            highVis -> 1f
+            isDimmedAlwaysOn -> 0.56f
+            else -> 0.74f
+        },
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 450),
+        label = "touch_lock_alpha",
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.alpha(pillAlpha),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(32.dp),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (highVis) 1f else 0.88f),
+            border = BorderStroke(
+                width = if (highVis) 1.5.dp else 1.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.7f else 0.35f),
+            ),
+            modifier = Modifier
+                .defaultMinSize(minWidth = 224.dp, minHeight = 60.dp)
+                .clip(RoundedCornerShape(32.dp))
+                .semantics {
+                    contentDescription = unlockCd
+                    onLongClick(label = "Unlock controls") {
+                        onUnlocked()
+                        true
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onPress = {
+                            coroutineScope {
+                                val fillJob = launch {
+                                    holdProgress.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(
+                                            durationMillis = 850,
+                                            easing = LinearEasing,
+                                        ),
+                                    )
+                                    onUnlocked()
+                                }
+                                tryAwaitRelease()
+                                if (fillJob.isActive) {
+                                    fillJob.cancel()
+                                    launch {
+                                        holdProgress.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = tween(durationMillis = if (reduceMotion) 0 else 180),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+                .testTag("touch_lock_hold_unlock"),
+        ) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 224.dp, minHeight = 60.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (holdProgress.value > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                MaterialTheme.colorScheme.primary.copy(
+                                    alpha = 0.24f * holdProgress.value,
+                                ),
+                            ),
+                    )
+                }
+                Row(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Hold to unlock",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    )
+                }
+            }
+        }
+    }
+}
+

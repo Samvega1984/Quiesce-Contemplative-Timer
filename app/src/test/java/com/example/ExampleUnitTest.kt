@@ -1,7 +1,9 @@
 package com.example
 
+import android.media.AudioDeviceInfo
 import com.example.audio.AcousticAudioEngine
 import com.example.audio.AmbientSoundSynthesizer
+import com.example.audio.AudioRoutingHelper
 import com.example.audio.BellSynthesizer
 import com.example.data.MeditationRepository
 import com.example.data.applyPresetOrder
@@ -24,6 +26,7 @@ import android.app.NotificationManager
 import com.example.data.backup.BackupManager
 import com.example.data.stats.CalendarDay
 import com.example.data.stats.StreakCalculator
+import com.example.reminder.MindfulnessBellScheduler
 import com.example.reminder.ReminderScheduler
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -33,10 +36,14 @@ import com.example.service.WatchCueEvent
 import com.example.service.WatchNotificationHelper
 import com.example.service.TimerPhase
 import com.example.service.TimerStateHolder
+import com.example.ui.components.DAILY_GOAL_PRESET_SECONDS
 import com.example.ui.components.findDragSwapTargetIndex
+import com.example.ui.components.parseCustomDailyGoalSeconds
+import com.example.ui.screens.updateFaceDownState
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Calendar
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -941,6 +948,266 @@ class ExampleUnitTest {
     assertEquals("Quiesce", endCopy.title)
     assertFalse(endCopy.includeSessionControls)
   }
+
+  @Test
+  fun endBellRingOutDelay_coversFullNaturalResonantDecayWithoutCutoff() {
+    assertEquals(800L, MeditationTimerService.computeEndBellRingOutDelayMs(BellSound.NONE, 1, 0))
+
+    val bells = listOf(
+      BellSound.TIBETAN_BOWL,
+      BellSound.ZEN_GONG,
+      BellSound.TINGSHA,
+      BellSound.CHIME,
+      BellSound.WOODBLOCK,
+    )
+    for (bell in bells) {
+      val pcm = BellSynthesizer.synthesizeStereo(bell)
+      val durationMs = (BellSynthesizer.durationSec(bell) * 1000.0).toLong()
+      val expectedFrames = (BellSynthesizer.durationSec(bell) * BellSynthesizer.SAMPLE_RATE).toInt()
+      assertEquals("PCM frame count mismatch for $bell", expectedFrames * 2, pcm.size)
+
+      // Final 50ms must taper smoothly into near-silence (no abrupt truncation click)
+      val tailSamples = (0.05 * BellSynthesizer.SAMPLE_RATE * 2).toInt().coerceAtMost(pcm.size)
+      var tailPeak = 0
+      for (i in (pcm.size - tailSamples) until pcm.size) {
+        tailPeak = maxOf(tailPeak, abs(pcm[i].toInt()))
+      }
+      assertTrue("Tail of $bell did not taper quietly into silence (peak=$tailPeak)", tailPeak <= 12)
+
+      // Service keep-alive delay must always outlast all strikes + full final strike decay
+      for (strikes in 1..3) {
+        val spacingMs = AcousticAudioEngine.computeStrikeSpacingMs(bell, 0)
+        val requiredMinMs = (strikes - 1) * spacingMs + durationMs
+        val computedMs = MeditationTimerService.computeEndBellRingOutDelayMs(bell, strikes, 0)
+        assertTrue(
+          "Ring-out delay too short for $bell x$strikes: computed=$computedMs < required=$requiredMinMs",
+          computedMs >= requiredMinMs + 500L,
+        )
+      }
+    }
+  }
+
+  @Test
+  fun streakCalculator_enforcesDailyGoalWithAnyAndSubMinuteSupport() {
+    val today = CalendarDay(2026, 12, 12)
+    val yesterday = today.minusDays(1)
+    val twoDaysAgo = today.minusDays(2)
+
+    fun sitOn(day: CalendarDay, sec: Int, id: Long, hourOffset: Int = 8) = MeditationSession(
+      id = id,
+      startTimestamp = day.toCalendar().timeInMillis + hourOffset * 3600_000L,
+      durationSeconds = sec,
+      presetName = "Practice",
+    )
+
+    // 1. 30-second sit with a 10-minute (600s) goal must NOT start a streak
+    val shortSitOnly = listOf(sitOn(today, 30, 1L))
+    val statsShort = StreakCalculator.compute(shortSitOnly, today = today, dailyGoalSeconds = 600)
+    assertEquals(0, statsShort.currentStreak)
+    assertEquals(0, statsShort.longestStreak)
+    assertFalse(statsShort.hasMetDailyGoalToday)
+    assertEquals(1, statsShort.totalSessions)
+    assertEquals(30, statsShort.totalSeconds)
+
+    // 2. Yesterday met 10m goal, today only 30s -> streak preserves yesterday (1), goal not yet met today
+    val yesterdayMetTodayShort = listOf(
+      sitOn(yesterday, 600, 1L),
+      sitOn(today, 30, 2L),
+    )
+    val statsMidDay = StreakCalculator.compute(yesterdayMetTodayShort, today = today, dailyGoalSeconds = 600)
+    assertEquals(1, statsMidDay.currentStreak)
+    assertFalse(statsMidDay.hasMetDailyGoalToday)
+
+    // 3. Multiple sessions on the same day sum toward the daily goal (30s + 570s = 600s)
+    val summedToday = listOf(
+      sitOn(twoDaysAgo, 600, 1L),
+      sitOn(yesterday, 600, 2L),
+      sitOn(today, 30, 3L, hourOffset = 7),
+      sitOn(today, 570, 4L, hourOffset = 19),
+    )
+    val statsSummed = StreakCalculator.compute(summedToday, today = today, dailyGoalSeconds = 600)
+    assertEquals(3, statsSummed.currentStreak)
+    assertEquals(3, statsSummed.longestStreak)
+    assertTrue(statsSummed.hasMetDailyGoalToday)
+
+    // 4. 30-second daily goal: 25s doesn't count, 30s does
+    assertEquals(0, StreakCalculator.compute(listOf(sitOn(today, 25, 1L)), today, dailyGoalSeconds = 30).currentStreak)
+    val stats30s = StreakCalculator.compute(listOf(sitOn(today, 30, 1L)), today, dailyGoalSeconds = 30)
+    assertEquals(1, stats30s.currentStreak)
+    assertTrue(stats30s.hasMetDailyGoalToday)
+
+    // 5. "Any logged time" goal (0s): even a 15-second sit counts
+    val statsAny = StreakCalculator.compute(listOf(sitOn(today, 15, 1L)), today, dailyGoalSeconds = 0)
+    assertEquals(1, statsAny.currentStreak)
+    assertTrue(statsAny.hasMetDailyGoalToday)
+
+    // Formatting labels
+    assertEquals("Any", StreakCalculator.formatGoalShort(0))
+    assertEquals("30s", StreakCalculator.formatGoalShort(30))
+    assertEquals("1m", StreakCalculator.formatGoalShort(60))
+    assertEquals("10m", StreakCalculator.formatGoalShort(600))
+    assertEquals("any logged time", StreakCalculator.formatGoalReadable(0))
+    assertEquals("30 seconds", StreakCalculator.formatGoalReadable(30))
+  }
+
+  @Test
+  fun mindfulnessBellScheduler_schedulesCleanlyInsideAndAcrossDaytimeWindow() {
+    val tz = TimeZone.getTimeZone("UTC")
+    fun millisAt(day: Int, hour: Int, min: Int, sec: Int = 0): Long {
+      return Calendar.getInstance(tz).apply {
+        set(2026, Calendar.DECEMBER, day, hour, min, sec)
+        set(Calendar.MILLISECOND, 0)
+      }.timeInMillis
+    }
+
+    // 1. Mid-window (10:15, 60m interval, 9-18) -> 11:00 same day
+    val next1 = Calendar.getInstance(tz).apply {
+      timeInMillis = MindfulnessBellScheduler.computeNextBellTriggerMillis(
+        nowMillis = millisAt(12, 10, 15),
+        intervalMin = 60,
+        startHour = 9,
+        endHour = 18,
+        timeZone = tz,
+      )
+    }
+    assertEquals(12, next1.get(Calendar.DAY_OF_MONTH))
+    assertEquals(11, next1.get(Calendar.HOUR_OF_DAY))
+    assertEquals(0, next1.get(Calendar.MINUTE))
+
+    // 2. 30m cadence at 10:15 -> 10:30 same day
+    val next30 = Calendar.getInstance(tz).apply {
+      timeInMillis = MindfulnessBellScheduler.computeNextBellTriggerMillis(
+        nowMillis = millisAt(12, 10, 15),
+        intervalMin = 30,
+        startHour = 9,
+        endHour = 18,
+        timeZone = tz,
+      )
+    }
+    assertEquals(12, next30.get(Calendar.DAY_OF_MONTH))
+    assertEquals(10, next30.get(Calendar.HOUR_OF_DAY))
+    assertEquals(30, next30.get(Calendar.MINUTE))
+
+    // 3. Early morning before window (07:30, 9-18) -> 09:00 same day
+    val nextEarly = Calendar.getInstance(tz).apply {
+      timeInMillis = MindfulnessBellScheduler.computeNextBellTriggerMillis(
+        nowMillis = millisAt(12, 7, 30),
+        intervalMin = 60,
+        startHour = 9,
+        endHour = 18,
+        timeZone = tz,
+      )
+    }
+    assertEquals(12, nextEarly.get(Calendar.DAY_OF_MONTH))
+    assertEquals(9, nextEarly.get(Calendar.HOUR_OF_DAY))
+    assertEquals(0, nextEarly.get(Calendar.MINUTE))
+
+    // 4. After window end (18:10, 9-18) -> 09:00 next day (Dec 13)
+    val nextMorning = Calendar.getInstance(tz).apply {
+      timeInMillis = MindfulnessBellScheduler.computeNextBellTriggerMillis(
+        nowMillis = millisAt(12, 18, 10),
+        intervalMin = 60,
+        startHour = 9,
+        endHour = 18,
+        timeZone = tz,
+      )
+    }
+    assertEquals(13, nextMorning.get(Calendar.DAY_OF_MONTH))
+    assertEquals(9, nextMorning.get(Calendar.HOUR_OF_DAY))
+    assertEquals(0, nextMorning.get(Calendar.MINUTE))
+
+    // 5. Just before an exact slot (09:59:30, 60m) -> skips 10:00 (inside 2m lead) to 11:00
+    val nextLead = Calendar.getInstance(tz).apply {
+      timeInMillis = MindfulnessBellScheduler.computeNextBellTriggerMillis(
+        nowMillis = millisAt(12, 9, 59, 30),
+        intervalMin = 60,
+        startHour = 9,
+        endHour = 18,
+        timeZone = tz,
+      )
+    }
+    assertEquals(12, nextLead.get(Calendar.DAY_OF_MONTH))
+    assertEquals(11, nextLead.get(Calendar.HOUR_OF_DAY))
+  }
+
+  @Test
+  fun headphonesOnlyRoutingAndFaceDownHysteresis_behaveSafely() {
+    // Personal headphone outputs
+    assertTrue(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_WIRED_HEADPHONES))
+    assertTrue(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_WIRED_HEADSET))
+    assertTrue(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+    assertTrue(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_USB_HEADSET))
+    assertTrue(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_HEARING_AID))
+
+    // Shared / built-in outputs must NOT pass as private headphones
+    assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+    assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
+    assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_HDMI))
+
+    // Face-down blackout hysteresis
+    assertFalse(updateFaceDownState(currentlyFaceDown = false, accelZ = 9.8f, proximityNear = false))
+    assertTrue(updateFaceDownState(currentlyFaceDown = false, accelZ = -9.4f, proximityNear = true))
+    assertTrue(updateFaceDownState(currentlyFaceDown = false, accelZ = -9.4f, proximityNear = null))
+    // Hysteresis zone (-7.2) holds previous state without flickering
+    assertFalse(updateFaceDownState(currentlyFaceDown = false, accelZ = -7.2f, proximityNear = true))
+    assertTrue(updateFaceDownState(currentlyFaceDown = true, accelZ = -7.2f, proximityNear = true))
+    // Tilting back up or proximity FAR exits blackout immediately
+    assertFalse(updateFaceDownState(currentlyFaceDown = true, accelZ = -5.0f, proximityNear = true))
+    assertFalse(updateFaceDownState(currentlyFaceDown = true, accelZ = -9.5f, proximityNear = false))
+
+    // Calm defaults (all new optional features off by default)
+    val defaults = UserPreferences()
+    assertEquals(600, defaults.dailyGoalSeconds)
+    assertFalse(defaults.headphonesOnlyAudio)
+    assertFalse(defaults.faceDownBlackout)
+    assertFalse(defaults.walkingTouchLock)
+    assertFalse(defaults.mindfulnessBellEnabled)
+    assertEquals(0, MeditationPreset(name = "Morning", durationSec = 1200).preEndBellSec)
+
+    // Backup payload detection for new preference fields
+    assertTrue(RestoredPreferences(dailyGoalSeconds = 30).hasAnyValues)
+    assertTrue(RestoredPreferences(headphonesOnlyAudio = true).hasAnyValues)
+    assertTrue(RestoredPreferences(faceDownBlackout = true).hasAnyValues)
+    assertTrue(RestoredPreferences(walkingTouchLock = true).hasAnyValues)
+    assertTrue(RestoredPreferences(mindfulnessBellEnabled = true).hasAnyValues)
+  }
+
+  @Test
+  fun customDailyGoalPresetsAndParser_validateAndFormatCleanly() {
+    // 30s preset removed (redundant with "Any"); "Any" (0) and 1m..60m remain
+    assertFalse(DAILY_GOAL_PRESET_SECONDS.contains(30))
+    assertEquals(0, DAILY_GOAL_PRESET_SECONDS.first())
+    assertTrue(DAILY_GOAL_PRESET_SECONDS.contains(60))
+    assertTrue(DAILY_GOAL_PRESET_SECONDS.contains(60 * 60))
+
+    // Valid custom daily goal entries
+    assertEquals(720, parseCustomDailyGoalSeconds("12", ""))
+    assertEquals(45, parseCustomDailyGoalSeconds("", "45"))
+    assertEquals(90, parseCustomDailyGoalSeconds("1", "30"))
+    assertEquals(1, parseCustomDailyGoalSeconds("0", "1"))
+    assertEquals(180 * 60, parseCustomDailyGoalSeconds("180", "0"))
+    assertEquals(180 * 60, parseCustomDailyGoalSeconds("180", ""))
+
+    // Invalid or out-of-range custom entries
+    assertNull(parseCustomDailyGoalSeconds("", ""))
+    assertNull(parseCustomDailyGoalSeconds("0", "0"))
+    assertNull(parseCustomDailyGoalSeconds("1", "60"))
+    assertNull(parseCustomDailyGoalSeconds("180", "1"))
+    assertNull(parseCustomDailyGoalSeconds("181", "0"))
+    assertNull(parseCustomDailyGoalSeconds("-1", "10"))
+    assertNull(parseCustomDailyGoalSeconds("abc", "10"))
+
+    // Singular second & custom goal progress formatting
+    assertEquals("1 second", StreakCalculator.formatGoalReadable(1))
+    assertEquals("45 seconds", StreakCalculator.formatGoalReadable(45))
+    assertEquals("1m 30s", StreakCalculator.formatGoalReadable(90))
+    assertEquals("Not yet", StreakCalculator.formatGoalProgress(0, 0))
+    assertEquals("20/45s", StreakCalculator.formatGoalProgress(20, 45))
+    assertEquals("5/10m", StreakCalculator.formatGoalProgress(5 * 60, 10 * 60))
+    assertEquals("45s/1m 30s", StreakCalculator.formatGoalProgress(45, 90))
+    assertEquals("0s/1m 30s", StreakCalculator.formatGoalProgress(0, 90))
+  }
 }
+
 
 

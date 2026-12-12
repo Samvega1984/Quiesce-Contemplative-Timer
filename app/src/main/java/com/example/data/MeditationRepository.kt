@@ -39,12 +39,25 @@ class MeditationRepository(
         return sessionDao.getSessionsInRange(start, end).sumOf { it.durationSeconds }
     }
 
+    suspend fun isDailyGoalMetTodaySeconds(dailyGoalSeconds: Int): Boolean {
+        val todaySec = getTodayDurationSeconds()
+        return isDailyGoalMetForSeconds(todaySec, dailyGoalSeconds)
+    }
+
     suspend fun isDailyGoalMetToday(dailyGoalMinutes: Int): Boolean {
         val todaySec = getTodayDurationSeconds()
         return isDailyGoalMetForDuration(todaySec, dailyGoalMinutes)
     }
 
     companion object {
+        fun isDailyGoalMetForSeconds(todayDurationSeconds: Int, dailyGoalSeconds: Int): Boolean {
+            return if (dailyGoalSeconds <= 0) {
+                todayDurationSeconds > 0
+            } else {
+                todayDurationSeconds >= dailyGoalSeconds
+            }
+        }
+
         fun isDailyGoalMetForDuration(todayDurationSeconds: Int, dailyGoalMinutes: Int): Boolean {
             val goalMin = dailyGoalMinutes.coerceAtLeast(1)
             return if (goalMin <= 1) {

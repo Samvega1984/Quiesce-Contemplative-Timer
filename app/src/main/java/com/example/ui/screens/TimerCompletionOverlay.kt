@@ -35,11 +35,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -70,6 +72,7 @@ internal fun CompletionOverlay(
     hideStreak: Boolean,
     presetName: String,
     onDismiss: (String, List<String>) -> Unit,
+    onSitAgain: (String, List<String>) -> Unit,
 ) {
     var note by rememberSaveable { mutableStateOf("") }
     var encodedTags by rememberSaveable { mutableStateOf("") }
@@ -134,7 +137,7 @@ internal fun CompletionOverlay(
                 color = MaterialTheme.colorScheme.primary,
             )
 
-            if (!hideStreak) {
+            if (!hideStreak && streakCount > 0) {
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Surface(
@@ -265,6 +268,32 @@ internal fun CompletionOverlay(
             ) {
                 Text(
                     text = if (hasNoteOrTags) "Save & Done" else "Done",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = { onSitAgain(note, selectedTags.toList()) },
+                shape = RoundedCornerShape(28.dp),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.75f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 52.dp)
+                    .testTag("completion_sit_again_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Replay,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (hasNoteOrTags) "Save & Sit Again" else "Sit Again",
                     style = MaterialTheme.typography.labelLarge,
                 )
             }

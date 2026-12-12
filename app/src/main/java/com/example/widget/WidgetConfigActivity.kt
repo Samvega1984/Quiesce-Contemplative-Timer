@@ -67,8 +67,12 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.StillnessApplication
+import com.example.data.local.MeditationSession
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.QuoteTradition
+import com.example.data.stats.StreakCalculator
+import com.example.ui.components.CustomDailyGoalDialog
+import com.example.ui.components.DAILY_GOAL_PRESET_SECONDS
 import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.DeepCharcoal
 import com.example.ui.theme.PureBlack
@@ -115,34 +119,28 @@ class WidgetConfigActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             var surfaceStyle by remember { mutableStateOf(initialConfig.surfaceStyle) }
             var displayMode by remember { mutableStateOf(initialConfig.displayMode) }
-            var dailyGoalMinutes by remember { mutableIntStateOf(10) }
+            var dailyGoalSeconds by remember { mutableIntStateOf(10 * 60) }
             var highVisibilityMode by remember { mutableStateOf(false) }
             var pureBlackBackground by remember { mutableStateOf(true) }
             var hideStreak by remember { mutableStateOf(false) }
             var quoteTraditions by remember { mutableStateOf<Set<QuoteTradition>>(emptySet()) }
             var quoteOffset by remember { mutableIntStateOf(0) }
-            var previewSnapshot by remember {
-                mutableStateOf(
-                    WidgetSnapshot(
-                        currentStreak = 0,
-                        longestStreak = 0,
-                        todayMinutes = 0,
-                        dailyGoalMinutes = 10,
-                        dailyGoalMet = false,
-                    )
-                )
-            }
+            var allSessions by remember { mutableStateOf<List<MeditationSession>>(emptyList()) }
 
             LaunchedEffect(Unit) {
                 val prefs = app.preferencesRepository.getPreferencesOnce()
                 val sessions = app.repository.getAllSessionsOnce()
-                dailyGoalMinutes = prefs.dailyGoalMinutes
+                allSessions = sessions
+                dailyGoalSeconds = prefs.dailyGoalSeconds
                 highVisibilityMode = prefs.highVisibilityMode
                 pureBlackBackground = prefs.pureBlackBackground
                 hideStreak = prefs.hideStreak
                 quoteTraditions = prefs.quoteTraditions
                 quoteOffset = prefs.effectiveQuoteOffset()
-                previewSnapshot = StillnessWidgetUpdater.computeSnapshot(sessions, prefs.dailyGoalMinutes)
+            }
+
+            val previewSnapshot = remember(allSessions, dailyGoalSeconds) {
+                StillnessWidgetUpdater.computeSnapshotForSeconds(allSessions, dailyGoalSeconds)
             }
 
             StillnessTheme(
@@ -152,21 +150,14 @@ class WidgetConfigActivity : ComponentActivity() {
                 WidgetConfigScreen(
                     surfaceStyle = surfaceStyle,
                     displayMode = displayMode,
-                    dailyGoalMinutes = dailyGoalMinutes,
+                    dailyGoalSeconds = dailyGoalSeconds,
                     quoteTraditions = quoteTraditions,
                     quoteOffset = quoteOffset,
                     hideStreak = hideStreak,
-                    snapshot = previewSnapshot.copy(
-                        dailyGoalMinutes = dailyGoalMinutes,
-                        dailyGoalMet = if (dailyGoalMinutes <= 1) {
-                            previewSnapshot.todayMinutes > 0 || previewSnapshot.dailyGoalMet
-                        } else {
-                            previewSnapshot.todayMinutes >= dailyGoalMinutes
-                        },
-                    ),
+                    snapshot = previewSnapshot,
                     onSelectSurface = { surfaceStyle = it },
                     onSelectMode = { displayMode = it },
-                    onSelectGoal = { dailyGoalMinutes = it },
+                    onSelectGoal = { dailyGoalSeconds = it },
                     onCancel = { finish() },
                     onSave = {
                         scope.launch {
@@ -178,7 +169,7 @@ class WidgetConfigActivity : ComponentActivity() {
                                     displayMode = displayMode,
                                 ),
                             )
-                            app.preferencesRepository.setDailyGoalMinutes(dailyGoalMinutes)
+                            app.preferencesRepository.setDailyGoalSeconds(dailyGoalSeconds)
                             StillnessWidgetUpdater.updateSingleBlocking(
                                 context = this@WidgetConfigActivity,
                                 appWidgetId = appWidgetId,
@@ -205,7 +196,7 @@ class WidgetConfigActivity : ComponentActivity() {
 private fun WidgetConfigScreen(
     surfaceStyle: WidgetSurfaceStyle,
     displayMode: WidgetDisplayMode,
-    dailyGoalMinutes: Int,
+    dailyGoalSeconds: Int,
     quoteTraditions: Set<QuoteTradition>,
     quoteOffset: Int,
     hideStreak: Boolean,
@@ -219,6 +210,7 @@ private fun WidgetConfigScreen(
     val sampleQuote = remember(quoteTraditions, quoteOffset) {
         ContemplativeQuotes.quoteForDay(quoteTraditions, offset = quoteOffset)
     }
+    var showCustomGoalDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -316,27 +308,46 @@ private fun WidgetConfigScreen(
                 // Daily Goal
                 ConfigSection(title = "DAILY PRACTICE GOAL") {
                     Text(
-                        text = "Determines when the widget marks your daily goal as met.",
+                        text = "Streaks and the widget checkmark count days you reach this daily goal.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(10.dp))
+                    val isCustomGoal = dailyGoalSeconds !in DAILY_GOAL_PRESET_SECONDS
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf(1, 5, 10, 15, 20, 30, 45, 60).forEach { mins ->
+                        DAILY_GOAL_PRESET_SECONDS.forEach { goalSec ->
                             FilterChip(
-                                selected = dailyGoalMinutes == mins,
-                                onClick = { onSelectGoal(mins) },
-                                label = { Text(if (mins == 1) "Any session" else "${mins}m") },
+                                selected = dailyGoalSeconds == goalSec,
+                                onClick = { onSelectGoal(goalSec) },
+                                label = { Text(StreakCalculator.formatGoalShort(goalSec)) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.secondary,
                                 ),
-                                modifier = Modifier.testTag("widget_goal_${mins}m"),
+                                modifier = Modifier.testTag("widget_goal_${goalSec}s"),
                             )
                         }
+                        FilterChip(
+                            selected = isCustomGoal,
+                            onClick = { showCustomGoalDialog = true },
+                            label = {
+                                Text(
+                                    if (isCustomGoal) {
+                                        "Custom · ${StreakCalculator.formatGoalShort(dailyGoalSeconds)}"
+                                    } else {
+                                        "Custom"
+                                    }
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                            ),
+                            modifier = Modifier.testTag("widget_goal_custom"),
+                        )
                     }
                 }
 
@@ -356,6 +367,17 @@ private fun WidgetConfigScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }
+    }
+
+    if (showCustomGoalDialog) {
+        CustomDailyGoalDialog(
+            initialSeconds = dailyGoalSeconds,
+            onConfirm = { customSec ->
+                onSelectGoal(customSec)
+                showCustomGoalDialog = false
+            },
+            onDismiss = { showCustomGoalDialog = false },
+        )
     }
 }
 
@@ -480,9 +502,13 @@ private fun WidgetPreviewCard(
                             )
                         }
                         Text(
-                            text = if (snapshot.dailyGoalMet) "✓ Goal met"
-                            else if (snapshot.dailyGoalMinutes <= 1) "Not yet"
-                            else "${snapshot.todayMinutes}/${snapshot.dailyGoalMinutes}m",
+                            text = when {
+                                snapshot.dailyGoalMet -> "✓ Goal met"
+                                else -> StreakCalculator.formatGoalProgress(
+                                    todaySeconds = snapshot.todaySeconds,
+                                    dailyGoalSeconds = snapshot.dailyGoalSeconds,
+                                )
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (snapshot.dailyGoalMet) {
                                 MaterialTheme.colorScheme.secondary

@@ -67,6 +67,7 @@ import com.example.data.model.BellSound
 import com.example.data.model.WatchBridgeMode
 import com.example.data.quotes.QuoteTradition
 import com.example.ui.StillnessUiState
+import com.example.ui.components.CustomDailyGoalDialog
 
 private enum class SettingsTab { SESSION, APP }
 
@@ -94,6 +95,9 @@ fun SettingsScreen(
     onSetOvertimeEnabled: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
     onSetAodTimerEnabled: (Boolean) -> Unit,
+    onSetHeadphonesOnlyAudio: (Boolean) -> Unit,
+    onSetFaceDownBlackout: (Boolean) -> Unit,
+    onSetWalkingTouchLock: (Boolean) -> Unit,
     onSetWatchBridgeMode: (WatchBridgeMode) -> Unit,
     onSetWatchCueOnStart: (Boolean) -> Unit,
     onSetWatchCueOnInterval: (Boolean) -> Unit,
@@ -112,11 +116,15 @@ fun SettingsScreen(
     onSetHealthConnectEnabled: (Boolean) -> Unit,
     onRefreshHealthConnectStatus: () -> Unit,
     onSyncAllToHealthConnect: () -> Unit,
-    onSetDailyGoalMinutes: (Int) -> Unit,
+    onSetDailyGoalSeconds: (Int) -> Unit,
     onSetReminderEnabled: (Boolean) -> Unit,
     onSetReminderTime: (Int, Int) -> Unit,
     onSetReminderMessage: (String) -> Unit,
     onSetReminderSkipIfGoalMet: (Boolean) -> Unit,
+    onSetMindfulnessBellEnabled: (Boolean) -> Unit,
+    onSetMindfulnessBellIntervalMin: (Int) -> Unit,
+    onSetMindfulnessBellWindow: (Int, Int) -> Unit,
+    onSetMindfulnessBellSound: (BellSound) -> Unit,
     onExportJson: (Uri) -> Unit,
     onExportCsv: (Uri) -> Unit,
     onImportBackup: (Uri) -> Unit,
@@ -135,6 +143,7 @@ fun SettingsScreen(
     var showNewPresetDialog by remember { mutableStateOf(false) }
     var showRenamePresetDialog by remember { mutableStateOf(false) }
     var showTimePickerDialog by remember { mutableStateOf(false) }
+    var showCustomGoalDialog by remember { mutableStateOf(false) }
     var canPostPromoted by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= 36) {
@@ -191,6 +200,14 @@ fun SettingsScreen(
     ) { granted ->
         if (granted) {
             onSetAodTimerEnabled(true)
+        }
+    }
+
+    val mindfulnessBellNotifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            onSetMindfulnessBellEnabled(true)
         }
     }
 
@@ -337,6 +354,11 @@ fun SettingsScreen(
                                     notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             },
+                            onRequestMindfulnessBellNotifPermission = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    mindfulnessBellNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
                             onRequestWatchNotifPermission = { sendTestAfterGrant ->
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     pendingTestWatchCueAfterPermission = sendTestAfterGrant
@@ -344,6 +366,7 @@ fun SettingsScreen(
                                 }
                             },
                             onOpenTimePicker = { showTimePickerDialog = true },
+                            onOpenCustomGoalDialog = { showCustomGoalDialog = true },
                             onLaunchExportJson = { exportJsonLauncher.launch("quiesce_backup.json") },
                             onLaunchExportCsv = { exportCsvLauncher.launch("quiesce_history.csv") },
                             onLaunchImportBackup = {
@@ -362,6 +385,9 @@ fun SettingsScreen(
                             onSetOvertimeEnabled = onSetOvertimeEnabled,
                             onSetKeepScreenAwake = onSetKeepScreenAwake,
                             onSetAodTimerEnabled = onSetAodTimerEnabled,
+                            onSetHeadphonesOnlyAudio = onSetHeadphonesOnlyAudio,
+                            onSetFaceDownBlackout = onSetFaceDownBlackout,
+                            onSetWalkingTouchLock = onSetWalkingTouchLock,
                             onSetWatchBridgeMode = onSetWatchBridgeMode,
                             onSetWatchCueOnStart = onSetWatchCueOnStart,
                             onSetWatchCueOnInterval = onSetWatchCueOnInterval,
@@ -380,10 +406,15 @@ fun SettingsScreen(
                             onSetHealthConnectEnabled = onSetHealthConnectEnabled,
                             onRefreshHealthConnectStatus = onRefreshHealthConnectStatus,
                             onSyncAllToHealthConnect = onSyncAllToHealthConnect,
-                            onSetDailyGoalMinutes = onSetDailyGoalMinutes,
+                            onSetDailyGoalSeconds = onSetDailyGoalSeconds,
                             onSetReminderEnabled = onSetReminderEnabled,
                             onSetReminderMessage = onSetReminderMessage,
                             onSetReminderSkipIfGoalMet = onSetReminderSkipIfGoalMet,
+                            onSetMindfulnessBellEnabled = onSetMindfulnessBellEnabled,
+                            onSetMindfulnessBellIntervalMin = onSetMindfulnessBellIntervalMin,
+                            onSetMindfulnessBellWindow = onSetMindfulnessBellWindow,
+                            onSetMindfulnessBellSound = onSetMindfulnessBellSound,
+                            onPreviewBell = onPreviewBell,
                             onReplayOnboarding = onReplayOnboarding,
                             onNavigateBack = onNavigateBack,
                         )
@@ -502,6 +533,17 @@ fun SettingsScreen(
                     Text("Cancel")
                 }
             },
+        )
+    }
+
+    if (showCustomGoalDialog) {
+        CustomDailyGoalDialog(
+            initialSeconds = prefs.dailyGoalSeconds,
+            onConfirm = { customSec ->
+                onSetDailyGoalSeconds(customSec)
+                showCustomGoalDialog = false
+            },
+            onDismiss = { showCustomGoalDialog = false },
         )
     }
 }

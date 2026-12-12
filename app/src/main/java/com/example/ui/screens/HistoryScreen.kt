@@ -110,7 +110,7 @@ fun HistoryScreen(
     uiState: StillnessUiState,
     onNavigateBack: () -> Unit,
     onLogManualSession: (CalendarDay, Int, String, String, List<String>) -> Unit,
-    onUpdateSession: (MeditationSession, Int, String, String, List<String>) -> Unit,
+    onUpdateSession: (MeditationSession, Int?, String, String, List<String>) -> Unit,
     onDeleteSession: (Long) -> Unit,
     onUndoDeleteSession: () -> Unit,
     onClearStatusMessage: () -> Unit,
@@ -170,6 +170,20 @@ fun HistoryScreen(
         stats.sessionsByDay
             .filterValues { list -> list.any { it.notes.isNotBlank() } }
             .keys
+    }
+    val dailyGoalSeconds = uiState.preferences.dailyGoalSeconds
+    val (goalMetDays, partialPracticeDays) = remember(stats.sessionsByDay, dailyGoalSeconds) {
+        val met = mutableSetOf<CalendarDay>()
+        val partial = mutableSetOf<CalendarDay>()
+        stats.sessionsByDay.forEach { (day, daySessions) ->
+            val totalSec = daySessions.sumOf { it.durationSeconds }
+            if (StreakCalculator.isDayMeetingGoal(totalSec, dailyGoalSeconds)) {
+                met.add(day)
+            } else if (totalSec > 0) {
+                partial.add(day)
+            }
+        }
+        met to partial
     }
     val notedSessions = remember(uiState.sessions) {
         uiState.sessions
@@ -362,11 +376,21 @@ fun HistoryScreen(
                                 highlight = false,
                                 modifier = Modifier.weight(1f),
                             )
+                            val avgDisplayValue = if (stats.averageSessionSeconds in 1..59) {
+                                "${stats.averageSessionSeconds}s"
+                            } else {
+                                "${(stats.averageSessionSeconds / 60.0).roundToInt()}"
+                            }
+                            val avgDisplayUnit = if (stats.averageSessionSeconds in 1..59) {
+                                "avg session"
+                            } else {
+                                "min avg"
+                            }
                             MetricTile(
                                 icon = Icons.Rounded.Schedule,
                                 label = "AVG SESSION",
-                                value = "${(stats.averageSessionSeconds / 60.0).roundToInt()}",
-                                unit = "min avg",
+                                value = avgDisplayValue,
+                                unit = avgDisplayUnit,
                                 highlight = false,
                                 modifier = Modifier.weight(1f),
                             )
@@ -416,7 +440,8 @@ fun HistoryScreen(
                         displayYear = displayYear,
                         displayMonth = displayMonth,
                         selectedDay = selectedDay,
-                        completedDays = stats.sessionsByDay.keys,
+                        completedDays = goalMetDays,
+                        partialDays = partialPracticeDays,
                         daysWithNotes = daysWithNotes,
                         today = today,
                         onSelectDay = {
@@ -840,7 +865,7 @@ private fun SessionLogCard(
 private fun SessionDetailSheet(
     session: MeditationSession,
     is24Hour: Boolean,
-    onSave: (Int, String, String, List<String>) -> Unit,
+    onSave: (Int?, String, String, List<String>) -> Unit,
     onDelete: () -> Unit,
 ) {
     val dateText = remember(session.startTimestamp, is24Hour) {
@@ -1031,7 +1056,10 @@ private fun SessionDetailSheet(
                     Text("Cancel")
                 }
                 Button(
-                    onClick = { onSave(durationDraft, labelDraft, noteDraft, tagsDraft.toList()) },
+                    onClick = {
+                        val updatedMinutes = if (durationDraft != initialMinutes) durationDraft else null
+                        onSave(updatedMinutes, labelDraft, noteDraft, tagsDraft.toList())
+                    },
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -1313,6 +1341,7 @@ private fun ManualEntrySheet(
 }
 
 private fun formatHoursMinutes(totalSeconds: Long): String {
+    if (totalSeconds in 1L..59L) return "${totalSeconds}s"
     val totalMinutes = (totalSeconds / 60.0).roundToInt()
     val hours = totalMinutes / 60
     val mins = totalMinutes % 60

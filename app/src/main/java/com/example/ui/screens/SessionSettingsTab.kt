@@ -520,6 +520,45 @@ internal fun LazyListScope.sessionSettingsItems(
                 )
             }
 
+            if (!preset.isFreeSit) {
+                SectionDivider()
+
+                Text(
+                    text = "Pre-Ending Transition Bell",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Optional single soft chime before the ending bell to gently prepare you to close your session.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                val preEndOptionsSec = listOf(0, 60, 120, 180, 300)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    preEndOptionsSec.forEach { sec ->
+                        val enabled = sec == 0 || preset.effectiveDurationSec > sec
+                        val label = if (sec == 0) "Off" else "${sec / 60}m before"
+                        FilterChip(
+                            selected = preset.preEndBellSec == sec,
+                            enabled = enabled,
+                            onClick = {
+                                onUpdatePreset(preset.copy(preEndBellSec = sec))
+                            },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                            ),
+                            modifier = Modifier.testTag("pre_end_bell_${sec}s"),
+                        )
+                    }
+                }
+            }
+
             SectionDivider()
 
             Text(
@@ -774,7 +813,7 @@ internal fun LazyListScope.sessionSettingsItems(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(modifier = Modifier.padding(10.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -784,6 +823,7 @@ internal fun LazyListScope.sessionSettingsItems(
                             role = Role.Button,
                             onClickLabel = if (stagesExpanded) "Collapse multi-stage sequence" else "Expand multi-stage sequence",
                         ) { stagesExpanded = !stagesExpanded }
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
                         .testTag("multi_stage_disclosure_header"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -818,8 +858,8 @@ internal fun LazyListScope.sessionSettingsItems(
                 }
 
                 AnimatedVisibility(visible = stagesExpanded) {
-                    Column {
-                        Spacer(modifier = Modifier.height(12.dp))
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        Spacer(modifier = Modifier.height(8.dp))
                         MultiStageEditorContent(
                             preset = preset,
                             onUpdatePreset = onUpdatePreset,
