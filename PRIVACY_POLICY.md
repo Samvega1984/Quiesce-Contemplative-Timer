@@ -1,6 +1,6 @@
 # Privacy Policy — Quiesce — Contemplative Timer
 
-**Effective Date:** December 8, 2026  
+**Effective Date:** December 22, 2026  
 **App Name:** Quiesce — Contemplative Timer  
 **Package Name:** `com.aistudio.stillness.kvrxmp`  
 **Contact:** [Stewart.James.A@gmail.com](mailto:Stewart.James.A@gmail.com)
@@ -55,7 +55,8 @@ Quiesce includes an **optional** Health Connect Sync feature that is **off by de
 Quiesce requests only the permissions required for its features:
 
 - **Foreground Service (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`) & Wake Lock (`WAKE_LOCK`):** Keeps the timer accurate and plays bells and ambient audio smoothly while your screen is dimmed or locked.
-- **Notifications (`POST_NOTIFICATIONS`, `POST_PROMOTED_NOTIFICATIONS`):** Displays optional ongoing timer countdown notifications and optional daily practice reminders that you configure.
+- **Notifications (`POST_NOTIFICATIONS`, `POST_PROMOTED_NOTIFICATIONS`):** Displays optional ongoing timer countdown notifications, optional daily practice reminders, and optional daytime Bell of Mindfulness alerts that you configure.
+- **Restart Scheduling (`RECEIVE_BOOT_COMPLETED`):** Automatically reschedules your optional daily reminder and Bell of Mindfulness after a device restart.
 - **Vibration (`VIBRATE`):** Provides optional gentle haptic cues for bell strikes.
 - **Do Not Disturb Access (`ACCESS_NOTIFICATION_POLICY`):** Optional, user-enabled feature that silences distractions during a session and automatically restores your previous Do Not Disturb state when the session ends.
 - **Health Connect Mindfulness (`health.WRITE_MINDFULNESS`):** Optional, write-only sync of completed meditation sessions to Android Health Connect.

@@ -125,7 +125,7 @@
       <p class="eyebrow">Quiesce — Contemplative Timer</p>
       <h1>Privacy Policy</h1>
       <p class="meta">
-        Effective Date: December 8, 2026 &middot; Package: <code>com.aistudio.stillness.kvrxmp</code>
+        Effective Date: December 22, 2026 &middot; Package: <code>com.aistudio.stillness.kvrxmp</code>
       </p>
     </header>
 
@@ -168,7 +168,8 @@
     <p>Quiesce requests only the permissions required for its features:</p>
     <ul>
       <li><strong>Foreground Service &amp; Wake Lock</strong> (<code>FOREGROUND_SERVICE</code>, <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code>, <code>WAKE_LOCK</code>): Keeps the timer accurate and plays bells and ambient audio smoothly while your screen is dimmed or locked.</li>
-      <li><strong>Notifications</strong> (<code>POST_NOTIFICATIONS</code>, <code>POST_PROMOTED_NOTIFICATIONS</code>): Displays optional ongoing timer countdown notifications and optional daily practice reminders that you configure.</li>
+      <li><strong>Notifications</strong> (<code>POST_NOTIFICATIONS</code>, <code>POST_PROMOTED_NOTIFICATIONS</code>): Displays optional ongoing timer countdown notifications, optional daily practice reminders, and optional daytime Bell of Mindfulness alerts that you configure.</li>
+      <li><strong>Restart Scheduling</strong> (<code>RECEIVE_BOOT_COMPLETED</code>): Automatically reschedules your optional daily reminder and Bell of Mindfulness after a device restart.</li>
       <li><strong>Vibration</strong> (<code>VIBRATE</code>): Provides optional gentle haptic cues for bell strikes.</li>
       <li><strong>Do Not Disturb Access</strong> (<code>ACCESS_NOTIFICATION_POLICY</code>): Optional, user-enabled feature that silences distractions during a session and automatically restores your previous Do Not Disturb state when the session ends.</li>
       <li><strong>Health Connect Mindfulness</strong> (<code>health.WRITE_MINDFULNESS</code>): Optional, write-only sync of completed meditation sessions to Android Health Connect.</li>
