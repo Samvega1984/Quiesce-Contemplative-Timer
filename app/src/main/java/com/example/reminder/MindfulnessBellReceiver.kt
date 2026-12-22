@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
@@ -60,6 +61,13 @@ class MindfulnessBellReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
+                // Respect active phone / VoIP calls or incoming ringtone
+                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                val inPhoneOrVoipCall = isCallAudioActive(audioManager?.mode)
+                if (inPhoneOrVoipCall) {
+                    return@launch
+                }
+
                 val bellSound = BellSound.fromId(prefs.mindfulnessBellSound)
                 val mutedByHeadphonesSafety = prefs.headphonesOnlyAudio &&
                     !AudioRoutingHelper.isHeadphonesConnected(context)
@@ -83,15 +91,29 @@ class MindfulnessBellReceiver : BroadcastReceiver() {
                     // Hold broadcast result briefly so AudioTrack can ring smoothly within goAsync budget
                     val desiredWaitMs = (BellSynthesizer.durationSec(bellSound) * 1000.0).toLong() + 400L
                     val elapsedSinceReceive = (SystemClock.elapsedRealtime() - receiveStartMs).coerceAtLeast(0L)
-                    val remainingBudgetMs = (8_200L - elapsedSinceReceive).coerceAtLeast(0L)
+                    val remainingBudgetMs = (7_800L - elapsedSinceReceive).coerceAtLeast(0L)
                     val waitMs = minOf(desiredWaitMs, remainingBudgetMs)
                     if (waitMs > 0L) {
                         delay(waitMs)
+                    }
+                    // Gently taper long bells (e.g., Zen Gong) before receiver finishes to avoid abrupt cutoffs
+                    if (desiredWaitMs > remainingBudgetMs) {
+                        app.audioEngine.fadeOutBells()
+                        delay(380L)
                     }
                 }
             } finally {
                 pendingResult.finish()
             }
+        }
+    }
+
+    internal companion object {
+        fun isCallAudioActive(audioMode: Int?): Boolean = when (audioMode) {
+            AudioManager.MODE_RINGTONE,
+            AudioManager.MODE_IN_CALL,
+            AudioManager.MODE_IN_COMMUNICATION -> true
+            else -> false
         }
     }
 

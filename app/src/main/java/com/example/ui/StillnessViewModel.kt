@@ -325,19 +325,48 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         val clamped = if (durationSec <= 0) 0 else durationSec.coerceIn(60, 180 * 60)
         val current = uiState.value.activePreset
         viewModelScope.launch {
-            val updated = current.copy(durationSec = clamped, stagesJson = "")
+            val updated = current.copy(durationSec = clamped, stagesJson = "").sanitized()
             repository.savePreset(updated)
             TimerStateHolder.syncIdlePreset(updated)
         }
     }
 
     fun updatePreset(preset: MeditationPreset) {
+        val sanitized = preset.sanitized()
         viewModelScope.launch {
-            repository.savePreset(preset)
-            if (preset.id == uiState.value.activePreset.id) {
-                TimerStateHolder.syncIdlePreset(preset)
+            repository.savePreset(sanitized)
+            if (sanitized.id == uiState.value.activePreset.id) {
+                TimerStateHolder.syncIdlePreset(sanitized)
             }
         }
+    }
+
+    fun toggleActivePresetAutoDnd() {
+        val state = uiState.value
+        val preset = state.activePreset
+        val appDefault = state.preferences.autoDndEnabled
+        val nextEffective = !preset.effectiveAutoDnd(appDefault)
+        val overrideValue: Boolean? = if (nextEffective == appDefault) null else nextEffective
+        updatePreset(preset.copy(autoDnd = overrideValue))
+    }
+
+    fun toggleActivePresetOvertime() {
+        val state = uiState.value
+        val preset = state.activePreset
+        if (preset.isFreeSit) return
+        val appDefault = state.preferences.overtimeEnabled
+        val nextEffective = !preset.effectiveOvertime(appDefault)
+        val overrideValue: Boolean? = if (nextEffective == appDefault) null else nextEffective
+        updatePreset(preset.copy(overtimeEnabled = overrideValue))
+    }
+
+    fun toggleActivePresetKeepScreenAwake() {
+        val state = uiState.value
+        val preset = state.activePreset
+        val appDefault = state.preferences.keepScreenAwake
+        val nextEffective = !preset.effectiveKeepScreenAwake(appDefault)
+        val overrideValue: Boolean? = if (nextEffective == appDefault) null else nextEffective
+        updatePreset(preset.copy(keepScreenAwake = overrideValue))
     }
 
     fun renamePreset(preset: MeditationPreset, newName: String) {
@@ -393,10 +422,12 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     // --- Audio Preview & Preferences ---
 
     fun previewBell(sound: BellSound) {
+        if (TimerStateHolder.state.value.isActiveSession) return
         audioEngine.previewBell(sound, uiState.value.preferences.vibrationFallback)
     }
 
     fun previewBellStrikes(sound: BellSound, strikes: Int, strikeIntervalSec: Int) {
+        if (TimerStateHolder.state.value.isActiveSession) return
         audioEngine.previewBellStrikes(
             sound = sound,
             strikes = strikes,
@@ -406,15 +437,18 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun stopBellPreview() {
+        if (TimerStateHolder.state.value.isActiveSession) return
         audioEngine.fadeOutBells()
     }
 
     fun previewAmbient(sound: AmbientSound) {
+        if (TimerStateHolder.state.value.isActiveSession) return
         audioEngine.setAmbientVolume(uiState.value.preferences.ambientVolume)
         audioEngine.previewAmbient(sound)
     }
 
     fun stopPreviewAmbient() {
+        if (TimerStateHolder.state.value.isActiveSession) return
         audioEngine.stopPreviewAmbient()
     }
 
@@ -717,12 +751,23 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun syncAllToHealthConnect() {
         viewModelScope.launch {
+            val hcStatus = healthConnectManager.getStatus()
+            healthConnectStatusState.value = hcStatus
+            if (!hcStatus.canWrite) {
+                statusMessage.value = "Grant Health Connect write permission to sync sessions"
+                return@launch
+            }
             val sessions = repository.getAllSessionsOnce()
-            val count = healthConnectManager.syncSessionsIfPermitted(sessions)
+            val eligible = sessions.filter { it.durationSeconds >= 30 }
+            if (eligible.isEmpty()) {
+                statusMessage.value = "No sessions of 30 seconds or longer to sync yet"
+                return@launch
+            }
+            val count = healthConnectManager.syncSessionsIfPermitted(eligible)
             statusMessage.value = if (count > 0) {
                 "Synced $count sessions to Health Connect"
             } else {
-                "No sessions synced — verify Health Connect permission"
+                "Unable to sync sessions — check Health Connect availability"
             }
             refreshHealthConnectStatusInternal()
         }

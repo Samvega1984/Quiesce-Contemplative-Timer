@@ -1,6 +1,7 @@
 package com.example
 
 import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import com.example.audio.AcousticAudioEngine
 import com.example.audio.AmbientSoundSynthesizer
 import com.example.audio.AudioRoutingHelper
@@ -26,6 +27,7 @@ import android.app.NotificationManager
 import com.example.data.backup.BackupManager
 import com.example.data.stats.CalendarDay
 import com.example.data.stats.StreakCalculator
+import com.example.reminder.MindfulnessBellReceiver
 import com.example.reminder.MindfulnessBellScheduler
 import com.example.reminder.ReminderScheduler
 import androidx.compose.ui.geometry.Offset
@@ -1168,10 +1170,11 @@ class ExampleUnitTest {
     assertTrue(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_USB_HEADSET))
     assertTrue(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_HEARING_AID))
 
-    // Shared / built-in outputs must NOT pass as private headphones
+    // Shared / built-in / generic USB DAC outputs must NOT pass as private headphones
     assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
     assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
     assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_HDMI))
+    assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_USB_DEVICE))
 
     // Face-down blackout hysteresis
     assertFalse(updateFaceDownState(currentlyFaceDown = false, accelZ = 9.8f, proximityNear = false))
@@ -1235,6 +1238,80 @@ class ExampleUnitTest {
     assertEquals("5/10m", StreakCalculator.formatGoalProgress(5 * 60, 10 * 60))
     assertEquals("45s/1m 30s", StreakCalculator.formatGoalProgress(45, 90))
     assertEquals("0s/1m 30s", StreakCalculator.formatGoalProgress(0, 90))
+  }
+
+  @Test
+  fun reminderAndMindfulnessBell_doNotCollideAndRespectActiveCalls() {
+    assertNotEquals(
+      ReminderScheduler.NOTIFICATION_ID,
+      MindfulnessBellScheduler.NOTIFICATION_ID,
+    )
+    assertTrue(MindfulnessBellReceiver.isCallAudioActive(AudioManager.MODE_RINGTONE))
+    assertTrue(MindfulnessBellReceiver.isCallAudioActive(AudioManager.MODE_IN_CALL))
+    assertTrue(MindfulnessBellReceiver.isCallAudioActive(AudioManager.MODE_IN_COMMUNICATION))
+    assertFalse(MindfulnessBellReceiver.isCallAudioActive(AudioManager.MODE_NORMAL))
+    assertFalse(MindfulnessBellReceiver.isCallAudioActive(null))
+  }
+
+  @Test
+  fun presetSanitizationPreEndProximityAndQuietDiscard_behaveCleanly() {
+    // Switching to Open Session or shortening below preEndBellSec clears stale preEndBellSec
+    val openWithStale = MeditationPreset(name = "Open", durationSec = 0, preEndBellSec = 120).sanitized()
+    assertEquals(0, openWithStale.preEndBellSec)
+
+    val shortWithStale = MeditationPreset(name = "Short", durationSec = 120, preEndBellSec = 120).sanitized()
+    assertEquals(0, shortWithStale.preEndBellSec)
+
+    val validTimed = MeditationPreset(name = "Timed", durationSec = 600, preEndBellSec = 120).sanitized()
+    assertEquals(120, validTimed.preEndBellSec)
+
+    // Pre-ending bell proximity suppresses non-stage interval bells within 10s
+    assertTrue(
+      MeditationTimerService.shouldSuppressMilestoneForPreEndBell(
+        milestoneSec = 480,
+        durationSec = 600,
+        preEndBellSec = 120,
+      ),
+    )
+    assertTrue(
+      MeditationTimerService.shouldSuppressMilestoneForPreEndBell(
+        milestoneSec = 472,
+        durationSec = 600,
+        preEndBellSec = 120,
+      ),
+    )
+    assertFalse(
+      MeditationTimerService.shouldSuppressMilestoneForPreEndBell(
+        milestoneSec = 450,
+        durationSec = 600,
+        preEndBellSec = 120,
+      ),
+    )
+    assertFalse(
+      MeditationTimerService.shouldSuppressMilestoneForPreEndBell(
+        milestoneSec = 480,
+        durationSec = 600,
+        preEndBellSec = 0,
+      ),
+    )
+
+    // Explicit quiet discard (logElapsed = false) never rings ending chimes
+    assertFalse(
+      MeditationTimerService.shouldPlayEndingBellOnEarlyStop(
+        phase = TimerPhase.RUNNING,
+        wasPausedInWarmup = false,
+        wasPausedInOvertime = false,
+        logElapsed = false,
+      ),
+    )
+    assertFalse(
+      MeditationTimerService.shouldPlayEndingBellOnEarlyStop(
+        phase = TimerPhase.PAUSED,
+        wasPausedInWarmup = false,
+        wasPausedInOvertime = false,
+        logElapsed = false,
+      ),
+    )
   }
 }
 

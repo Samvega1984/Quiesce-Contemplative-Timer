@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
                 volumeControlsActive = onTimerRoute &&
                     !modalOpen &&
                     uiState.preferences.volumeKeyControls &&
-                    (uiState.timer.phase == TimerPhase.RUNNING || uiState.timer.phase == TimerPhase.PAUSED)
+                    uiState.timer.isActiveSession
             }
 
             DisposableEffect(lifecycleOwner) {
@@ -128,7 +128,10 @@ class MainActivity : ComponentActivity() {
             // Keep screen awake during active sessions. When High Visibility Mode is enabled,
             // keep the screen awake at normal readable brightness rather than dimming to 4%.
             // Unregister ambient light sensor & brightness observers whenever backgrounded.
-            val keepScreenOn = uiState.preferences.keepScreenAwake && (
+            val effectiveKeepScreenAwake = uiState.activePreset.effectiveKeepScreenAwake(
+                uiState.preferences.keepScreenAwake
+            )
+            val keepScreenOn = effectiveKeepScreenAwake && (
                 uiState.timer.phase == TimerPhase.RUNNING ||
                     uiState.timer.phase == TimerPhase.WARMUP ||
                     uiState.timer.phase == TimerPhase.OVERTIME
@@ -290,20 +293,22 @@ class MainActivity : ComponentActivity() {
             (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
         ) {
             val phase = currentTimerPhase
-            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && phase != TimerPhase.RUNNING) {
-                return super.onKeyDown(keyCode, event)
-            }
             if (event?.repeatCount == 0) {
                 when (keyCode) {
                     KeyEvent.KEYCODE_VOLUME_UP -> {
-                        StillnessAccessibility.hapticResume(this)
-                        MeditationTimerService.strikeBell(this)
+                        if (phase == TimerPhase.RUNNING || phase == TimerPhase.OVERTIME) {
+                            StillnessAccessibility.hapticResume(this)
+                            MeditationTimerService.strikeBell(this)
+                        }
                     }
                     KeyEvent.KEYCODE_VOLUME_DOWN -> {
                         if (phase == TimerPhase.PAUSED) {
                             StillnessAccessibility.hapticResume(this)
                             MeditationTimerService.resume(this)
-                        } else {
+                        } else if (phase == TimerPhase.RUNNING ||
+                            phase == TimerPhase.WARMUP ||
+                            phase == TimerPhase.OVERTIME
+                        ) {
                             StillnessAccessibility.hapticPause(this)
                             MeditationTimerService.pause(this)
                         }
@@ -319,10 +324,6 @@ class MainActivity : ComponentActivity() {
         if (volumeControlsActive &&
             (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
         ) {
-            val phase = currentTimerPhase
-            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && phase != TimerPhase.RUNNING) {
-                return super.onKeyUp(keyCode, event)
-            }
             return true
         }
         return super.onKeyUp(keyCode, event)
@@ -361,6 +362,7 @@ private fun StillnessAppNav(
     val context = LocalContext.current
     var askedAodNotifPermission by remember { mutableStateOf(false) }
     var pendingStartAfterNotifPrompt by remember { mutableStateOf(false) }
+    var settingsScrollTarget by remember { mutableStateOf<String?>(null) }
 
     val aodNotifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -382,6 +384,11 @@ private fun StillnessAppNav(
                     navController.navigate(ROUTE_HISTORY) { launchSingleTop = true }
                 },
                 onNavigateSettings = {
+                    settingsScrollTarget = null
+                    navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
+                },
+                onNavigateSettingsToStages = {
+                    settingsScrollTarget = "multi_stage"
                     navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
                 },
                 onSelectPreset = viewModel::selectPreset,
@@ -413,11 +420,16 @@ private fun StillnessAppNav(
                 onFinishOvertime = viewModel::finishOvertime,
                 onDismissCompletion = viewModel::dismissCompletion,
                 onSitAgain = viewModel::sitAgainFromCompletion,
-                onSetAutoDnd = viewModel::setAutoDnd,
-                onSetKeepScreenAwake = viewModel::setKeepScreenAwake,
+                onTogglePresetAutoDnd = viewModel::toggleActivePresetAutoDnd,
+                onEnablePresetAutoDnd = {
+                    if (!uiState.activePreset.effectiveAutoDnd(uiState.preferences.autoDndEnabled)) {
+                        viewModel.toggleActivePresetAutoDnd()
+                    }
+                },
+                onTogglePresetKeepScreenAwake = viewModel::toggleActivePresetKeepScreenAwake,
                 onSetHighVisibilityMode = viewModel::setHighVisibilityMode,
                 onSetSilentMode = viewModel::setSilentMode,
-                onSetOvertimeEnabled = viewModel::setOvertimeEnabled,
+                onTogglePresetOvertime = viewModel::toggleActivePresetOvertime,
                 onSetBreathPacerEnabled = viewModel::setBreathPacerEnabled,
                 onRefreshDndPermission = viewModel::refreshDndPermission,
                 onNextQuote = viewModel::nextQuote,
@@ -428,6 +440,8 @@ private fun StillnessAppNav(
         composable(ROUTE_SETTINGS) {
             SettingsScreen(
                 uiState = uiState,
+                initialScrollTarget = settingsScrollTarget,
+                onScrollTargetConsumed = { settingsScrollTarget = null },
                 onNavigateBack = { navController.popBackStack() },
                 onSelectPreset = viewModel::selectPreset,
                 onUpdatePreset = viewModel::updatePreset,

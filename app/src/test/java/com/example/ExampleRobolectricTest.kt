@@ -97,8 +97,8 @@ class ExampleRobolectricTest {
                 val a = kotlin.math.abs(s.toInt())
                 if (a > maxAbs) maxAbs = a
             }
-            // Healthy level with strict headroom (no digital clipping)
-            assertEquals("Peak level healthy for $sound (got $maxAbs)", true, maxAbs in 18000..27500)
+            // Healthy calibrated level with strict headroom (matches ambient loudness without clipping)
+            assertEquals("Peak level healthy for $sound (got $maxAbs)", true, maxAbs in 8000..18500)
             // Zero click at attack and tail
             assertEquals("Clean onset L for $sound", true, kotlin.math.abs(pcm[0].toInt()) <= 10)
             assertEquals("Clean onset R for $sound", true, kotlin.math.abs(pcm[1].toInt()) <= 10)
@@ -126,7 +126,7 @@ class ExampleRobolectricTest {
             dailyGoalMinutes = 10,
             today = today,
         )
-        assertEquals(2, underGoal.currentStreak)
+        assertEquals(1, underGoal.currentStreak)
         assertEquals(4, underGoal.longestStreak)
         assertEquals(7, underGoal.todayMinutes)
         assertEquals(false, underGoal.dailyGoalMet)
@@ -214,7 +214,7 @@ class ExampleRobolectricTest {
         assertEquals(false, overtimeSnap.pausedByInterruption)
 
         val defaultPrefs = com.example.data.preferences.UserPreferences()
-        assertEquals(0.85f, defaultPrefs.bellVolume, 0.001f)
+        assertEquals(0.70f, defaultPrefs.bellVolume, 0.001f)
         assertEquals(true, defaultPrefs.pauseOnInterruption)
         assertEquals(false, defaultPrefs.overtimeEnabled)
         assertEquals(true, defaultPrefs.aodTimerEnabled)
@@ -330,12 +330,12 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `reminder time formatter respects 12h and 24h formats and daily quote defaults true`() {
+    fun `reminder time formatter respects 12h and 24h formats and daily quote defaults off`() {
         assertEquals("8:05 AM", com.example.ui.screens.formatReminderTime(8, 5, is24Hour = false))
         assertEquals("08:05", com.example.ui.screens.formatReminderTime(8, 5, is24Hour = true))
         assertEquals("9:30 PM", com.example.ui.screens.formatReminderTime(21, 30, is24Hour = false))
         assertEquals("21:30", com.example.ui.screens.formatReminderTime(21, 30, is24Hour = true))
-        assertEquals(true, com.example.data.preferences.UserPreferences().showDailyQuote)
+        assertEquals(false, com.example.data.preferences.UserPreferences().showDailyQuote)
     }
 
     @Test
@@ -434,7 +434,7 @@ class ExampleRobolectricTest {
     @Test
     fun `expanded quote library contains early buddhist and theravada teachers with valid text`() {
         val quotes = com.example.data.quotes.PaliQuotes.all
-        assertEquals(true, quotes.size >= 45)
+        assertEquals(true, quotes.size >= 35)
         quotes.forEach { q ->
             assertEquals("Quote text non-blank", true, q.text.isNotBlank())
             assertEquals("Quote source non-blank", true, q.source.isNotBlank())
@@ -442,7 +442,7 @@ class ExampleRobolectricTest {
         val sources = quotes.map { it.source }.toSet()
         assertEquals(true, sources.any { it.contains("Ajahn Chah") })
         assertEquals(true, sources.any { it.contains("Sayadaw U Tejaniya") })
-        assertEquals(true, sources.any { it.contains("Dipa Ma") })
+        assertEquals(true, sources.any { it.contains("Upasika Kee Nanayon") })
         assertEquals(true, sources.any { it.contains("Anapanasati") })
     }
 

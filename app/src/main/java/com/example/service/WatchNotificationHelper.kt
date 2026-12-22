@@ -201,43 +201,47 @@ object WatchNotificationHelper {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
-        // Remove the legacy IMPORTANCE_DEFAULT cue channel so upgraders cleanly get the
-        // IMPORTANCE_HIGH vibrating channel without duplicate entries in Android Settings.
-        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_WATCH_CUE) }
-
-        val controlsChannel = NotificationChannel(
-            CHANNEL_ID_WATCH_CONTROLS,
-            context.getString(R.string.notif_channel_watch_controls_name),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = context.getString(R.string.notif_channel_watch_controls_desc)
-            setShowBadge(false)
-            setSound(null, null)
-            enableVibration(false)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            if (nm.isNotificationPolicyAccessGranted) {
-                setBypassDnd(true)
-            }
+        // Remove the legacy IMPORTANCE_DEFAULT cue channel only if it still exists on upgrade.
+        if (nm.getNotificationChannel(LEGACY_CHANNEL_ID_WATCH_CUE) != null) {
+            runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_WATCH_CUE) }
         }
 
-        val cueChannel = NotificationChannel(
-            CHANNEL_ID_WATCH_CUE,
-            context.getString(R.string.notif_channel_watch_cue_name),
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = context.getString(R.string.notif_channel_watch_cue_desc)
-            setShowBadge(false)
-            setSound(null, null)
-            enableVibration(true)
-            vibrationPattern = GENTLE_WRIST_VIBRATION
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            if (nm.isNotificationPolicyAccessGranted) {
-                setBypassDnd(true)
+        if (nm.getNotificationChannel(CHANNEL_ID_WATCH_CONTROLS) == null) {
+            val controlsChannel = NotificationChannel(
+                CHANNEL_ID_WATCH_CONTROLS,
+                context.getString(R.string.notif_channel_watch_controls_name),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = context.getString(R.string.notif_channel_watch_controls_desc)
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                if (nm.isNotificationPolicyAccessGranted) {
+                    setBypassDnd(true)
+                }
             }
+            nm.createNotificationChannel(controlsChannel)
         }
 
-        nm.createNotificationChannel(controlsChannel)
-        nm.createNotificationChannel(cueChannel)
+        if (nm.getNotificationChannel(CHANNEL_ID_WATCH_CUE) == null) {
+            val cueChannel = NotificationChannel(
+                CHANNEL_ID_WATCH_CUE,
+                context.getString(R.string.notif_channel_watch_cue_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = context.getString(R.string.notif_channel_watch_cue_desc)
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(true)
+                vibrationPattern = GENTLE_WRIST_VIBRATION
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                if (nm.isNotificationPolicyAccessGranted) {
+                    setBypassDnd(true)
+                }
+            }
+            nm.createNotificationChannel(cueChannel)
+        }
     }
 
     fun inspectDiagnostics(context: Context): WatchNotificationDiagnostics {

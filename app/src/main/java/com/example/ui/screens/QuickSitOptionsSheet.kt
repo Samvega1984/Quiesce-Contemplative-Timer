@@ -50,11 +50,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.MeditationPreset
 import com.example.data.preferences.UserPreferences
 import com.example.ui.theme.LocalHighVisibilityMode
 
 @Composable
 internal fun QuickOptionsStatusPill(
+    activePreset: MeditationPreset,
     preferences: UserPreferences,
     hasDndPermission: Boolean,
     isFreeSit: Boolean,
@@ -62,9 +64,9 @@ internal fun QuickOptionsStatusPill(
     modifier: Modifier = Modifier,
 ) {
     val highVis = LocalHighVisibilityMode.current
-    val dndActive = preferences.autoDndEnabled && hasDndPermission
-    val overtimeActive = preferences.overtimeEnabled && !isFreeSit
-    val awakeActive = preferences.keepScreenAwake
+    val dndActive = activePreset.effectiveAutoDnd(preferences.autoDndEnabled) && hasDndPermission
+    val overtimeActive = activePreset.effectiveOvertime(preferences.overtimeEnabled) && !isFreeSit
+    val awakeActive = activePreset.effectiveKeepScreenAwake(preferences.keepScreenAwake)
     val highVisActive = preferences.highVisibilityMode
     val silentActive = preferences.silentMode
     val headphonesOnlyActive = preferences.headphonesOnlyAudio
@@ -142,6 +144,7 @@ internal fun QuickOptionsStatusPill(
 
 @Composable
 internal fun QuickSitOptionsSheet(
+    activePreset: MeditationPreset,
     preferences: UserPreferences,
     hasDndPermission: Boolean,
     isFreeSit: Boolean,
@@ -154,7 +157,10 @@ internal fun QuickSitOptionsSheet(
     onOpenAllSettings: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
-    val dndActive = preferences.autoDndEnabled && hasDndPermission
+    val effectiveDnd = activePreset.effectiveAutoDnd(preferences.autoDndEnabled)
+    val dndActive = effectiveDnd && hasDndPermission
+    val effectiveAwake = activePreset.effectiveKeepScreenAwake(preferences.keepScreenAwake)
+    val effectiveOvertime = activePreset.effectiveOvertime(preferences.overtimeEnabled)
 
     Column(
         modifier = Modifier
@@ -172,7 +178,7 @@ internal fun QuickSitOptionsSheet(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Quickly adjust settings for your current environment.",
+            text = "Session behavior toggles apply to \"${activePreset.name}\".",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -189,8 +195,10 @@ internal fun QuickSitOptionsSheet(
                 icon = Icons.Rounded.DoNotDisturbOn,
                 title = "Auto DND",
                 status = when {
-                    dndActive -> "Silences alerts"
                     !hasDndPermission -> "Allow access"
+                    dndActive && activePreset.autoDnd != null -> "On · Profile"
+                    dndActive -> "Silences alerts"
+                    activePreset.autoDnd != null -> "Off · Profile"
                     else -> "Off"
                 },
                 active = dndActive,
@@ -204,8 +212,13 @@ internal fun QuickSitOptionsSheet(
             QuickOptionTile(
                 icon = Icons.Rounded.BrightnessLow,
                 title = "Keep Awake",
-                status = if (preferences.keepScreenAwake) "Dimly lit" else "Screen sleeps",
-                active = preferences.keepScreenAwake,
+                status = when {
+                    effectiveAwake && activePreset.keepScreenAwake != null -> "Dim · Profile"
+                    effectiveAwake -> "Dimly lit"
+                    activePreset.keepScreenAwake != null -> "Sleep · Profile"
+                    else -> "Screen sleeps"
+                },
+                active = effectiveAwake,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onToggleKeepAwake()
@@ -259,11 +272,14 @@ internal fun QuickSitOptionsSheet(
                 icon = Icons.Rounded.MoreTime,
                 title = "Overtime",
                 status = when {
-                    isFreeSit -> "Timed sessions"
-                    preferences.overtimeEnabled -> "Continue past bell"
+                    isFreeSit -> "Timed sessions only"
+                    effectiveOvertime && activePreset.overtimeEnabled != null -> "On · Profile"
+                    effectiveOvertime -> "Continue past bell"
+                    activePreset.overtimeEnabled != null -> "Off · Profile"
                     else -> "Ends at bell"
                 },
-                active = preferences.overtimeEnabled && !isFreeSit,
+                active = effectiveOvertime && !isFreeSit,
+                enabled = !isFreeSit,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onToggleOvertime()
@@ -322,27 +338,28 @@ private fun QuickOptionTile(
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val highVis = LocalHighVisibilityMode.current
-    val containerColor = if (active) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (highVis) 0.92f else 0.55f)
+    val containerColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+        active -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (highVis) 0.92f else 0.55f)
     }
-    val borderColor = if (active) {
-        MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.85f else 0.55f)
-    } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.75f else 0.45f)
+    val borderColor = when {
+        !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+        active -> MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.85f else 0.55f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.75f else 0.45f)
     }
-    val iconAndTitleColor = if (active) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurface
+    val iconAndTitleColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+        active -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
     }
-    val statusColor = if (active) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    val statusColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+        active -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Surface(
@@ -354,11 +371,16 @@ private fun QuickOptionTile(
             .clip(RoundedCornerShape(18.dp))
             .toggleable(
                 value = active,
+                enabled = enabled,
                 role = Role.Switch,
                 onValueChange = { onClick() },
             )
             .semantics(mergeDescendants = true) {
-                stateDescription = if (active) "On, $status" else "Off, $status"
+                stateDescription = when {
+                    !enabled -> "Unavailable, $status"
+                    active -> "On, $status"
+                    else -> "Off, $status"
+                }
             }
             .testTag(testTag),
     ) {

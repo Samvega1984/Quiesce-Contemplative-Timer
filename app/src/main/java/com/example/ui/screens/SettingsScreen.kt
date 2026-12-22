@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -85,6 +86,8 @@ internal enum class WatchPermissionAction {
 @Composable
 fun SettingsScreen(
     uiState: StillnessUiState,
+    initialScrollTarget: String? = null,
+    onScrollTargetConsumed: () -> Unit = {},
     onNavigateBack: () -> Unit,
     onSelectPreset: (Long) -> Unit,
     onUpdatePreset: (MeditationPreset) -> Unit,
@@ -152,7 +155,19 @@ fun SettingsScreen(
     val prefs = uiState.preferences
 
     var selectedTab by remember { mutableStateOf(SettingsTab.SESSION) }
+    var expandMultiStageOnOpen by remember { mutableStateOf(initialScrollTarget == "multi_stage") }
+    val listState = rememberLazyListState()
     var showNewPresetDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialScrollTarget) {
+        if (initialScrollTarget == "multi_stage") {
+            selectedTab = SettingsTab.SESSION
+            expandMultiStageOnOpen = true
+            val targetIndex = if (uiState.timer.isActiveSession) 6 else 5
+            listState.animateScrollToItem(targetIndex)
+            onScrollTargetConsumed()
+        }
+    }
     var showRenamePresetDialog by remember { mutableStateOf(false) }
     var showTimePickerDialog by remember { mutableStateOf(false) }
     var showCustomGoalDialog by remember { mutableStateOf(false) }
@@ -348,6 +363,7 @@ fun SettingsScreen(
                 }
 
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -355,6 +371,7 @@ fun SettingsScreen(
                     if (selectedTab == SettingsTab.SESSION) {
                         sessionSettingsItems(
                             uiState = uiState,
+                            initialExpandMultiStage = expandMultiStageOnOpen,
                             onSelectPreset = onSelectPreset,
                             onUpdatePreset = onUpdatePreset,
                             onReorderPresets = onReorderPresets,

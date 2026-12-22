@@ -85,4 +85,13 @@ data class MeditationPreset(
 
     val hasBehaviorOverrides: Boolean
         get() = autoDnd != null || overtimeEnabled != null || keepScreenAwake != null
+
+    /**
+     * Clears [preEndBellSec] if this profile is an Open Session or its effective duration
+     * is shorter than or equal to [preEndBellSec].
+     */
+    fun sanitized(): MeditationPreset {
+        val validPreEnd = if (isFreeSit || effectiveDurationSec <= preEndBellSec) 0 else preEndBellSec
+        return if (validPreEnd == preEndBellSec) this else copy(preEndBellSec = validPreEnd)
+    }
 }

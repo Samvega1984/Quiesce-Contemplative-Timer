@@ -74,6 +74,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -138,6 +139,7 @@ fun TimerScreen(
     uiState: StillnessUiState,
     onNavigateHistory: () -> Unit,
     onNavigateSettings: () -> Unit,
+    onNavigateSettingsToStages: () -> Unit = onNavigateSettings,
     onSelectPreset: (Long) -> Unit,
     onReorderPresets: (List<Long>) -> Unit,
     onUpdateDuration: (Int) -> Unit,
@@ -148,11 +150,12 @@ fun TimerScreen(
     onFinishOvertime: () -> Unit,
     onDismissCompletion: (String, List<String>) -> Unit,
     onSitAgain: (String, List<String>) -> Unit,
-    onSetAutoDnd: (Boolean) -> Unit,
-    onSetKeepScreenAwake: (Boolean) -> Unit,
+    onTogglePresetAutoDnd: () -> Unit,
+    onEnablePresetAutoDnd: () -> Unit,
+    onTogglePresetKeepScreenAwake: () -> Unit,
     onSetHighVisibilityMode: (Boolean) -> Unit,
     onSetSilentMode: (Boolean) -> Unit,
-    onSetOvertimeEnabled: (Boolean) -> Unit,
+    onTogglePresetOvertime: () -> Unit,
     onSetBreathPacerEnabled: (Boolean) -> Unit,
     onRefreshDndPermission: () -> Unit,
     onNextQuote: () -> Unit,
@@ -248,6 +251,7 @@ fun TimerScreen(
     var showDurationSheet by remember { mutableStateOf(false) }
     var showQuickOptionsSheet by remember { mutableStateOf(false) }
     var showDndRationaleDialog by remember { mutableStateOf(false) }
+    var showEarlyStopDialog by remember { mutableStateOf(false) }
     var pendingEnableDndAfterSettings by remember { mutableStateOf(false) }
     var showPresetMenu by remember { mutableStateOf(false) }
     var hideClockDigits by remember { mutableStateOf(false) }
@@ -321,7 +325,7 @@ fun TimerScreen(
     LaunchedEffect(uiState.hasDndPermission, pendingEnableDndAfterSettings) {
         if (pendingEnableDndAfterSettings && uiState.hasDndPermission) {
             pendingEnableDndAfterSettings = false
-            onSetAutoDnd(true)
+            onEnablePresetAutoDnd()
         }
     }
 
@@ -362,6 +366,7 @@ fun TimerScreen(
     val hasModalOpen = showQuickOptionsSheet ||
         showDurationSheet ||
         showDndRationaleDialog ||
+        showEarlyStopDialog ||
         isControlsLocked ||
         isFaceDownBlackout
     LaunchedEffect(hasModalOpen) {
@@ -380,6 +385,7 @@ fun TimerScreen(
         if (!isActive) {
             hideClockDigits = false
             isControlsLocked = false
+            showEarlyStopDialog = false
         } else {
             showQuickOptionsSheet = false
             pendingEnableDndAfterSettings = false
@@ -387,8 +393,10 @@ fun TimerScreen(
         }
     }
 
+    val effectiveKeepAwake = uiState.activePreset.effectiveKeepScreenAwake(uiState.preferences.keepScreenAwake)
+
     val chromeAlpha by animateFloatAsState(
-        targetValue = if (isRunning) (if (highVis) 0.88f else 0.42f) else 1f,
+        targetValue = if (isRunning) (if (highVis) 0.90f else 0.58f) else 1f,
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 600),
         label = "chrome_alpha",
     )
@@ -418,7 +426,7 @@ fun TimerScreen(
             ) {
                 IconButton(
                     onClick = onNavigateHistory,
-                    enabled = !isControlsLocked,
+                    enabled = !isActive && !isControlsLocked,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("nav_history_button"),
@@ -539,7 +547,7 @@ fun TimerScreen(
 
                 IconButton(
                     onClick = onNavigateSettings,
-                    enabled = !isControlsLocked,
+                    enabled = !isActive && !isControlsLocked,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("nav_settings_button"),
@@ -556,7 +564,7 @@ fun TimerScreen(
 
             // Preset selector pill
             Box(
-                modifier = Modifier.alpha(if (isActive) 0.4f else 1f),
+                modifier = Modifier.alpha(if (isActive) 0.68f else 1f),
                 contentAlignment = Alignment.Center,
             ) {
                 Surface(
@@ -655,6 +663,7 @@ fun TimerScreen(
                 exit = fadeOut(tween(if (reduceMotion) 0 else 200)),
             ) {
                 QuickOptionsStatusPill(
+                    activePreset = uiState.activePreset,
                     preferences = uiState.preferences,
                     hasDndPermission = uiState.hasDndPermission,
                     isFreeSit = uiState.activePreset.isFreeSit,
@@ -749,7 +758,7 @@ fun TimerScreen(
                         when (timer.phase) {
                             TimerPhase.IDLE -> {
                                 if (uiState.activePreset.hasStages) {
-                                    onNavigateSettings()
+                                    onNavigateSettingsToStages()
                                 } else {
                                     showDurationSheet = true
                                 }
@@ -851,7 +860,7 @@ fun TimerScreen(
                         }
                     } else if (isControlsLocked) {
                         TouchLockUnlockPill(
-                            isDimmedAlwaysOn = uiState.preferences.keepScreenAwake,
+                            isDimmedAlwaysOn = effectiveKeepAwake,
                             reduceMotion = reduceMotion,
                             onUnlocked = {
                                 StillnessAccessibility.hapticResume(context)
@@ -910,7 +919,7 @@ fun TimerScreen(
                             ActiveSessionControls(
                                 isPaused = timer.phase == TimerPhase.PAUSED,
                                 isFreeSit = timer.isFreeSit,
-                                isDimmedAlwaysOn = uiState.preferences.keepScreenAwake,
+                                isDimmedAlwaysOn = effectiveKeepAwake,
                                 reduceMotion = reduceMotion,
                                 onTogglePause = {
                                     if (timer.phase == TimerPhase.PAUSED) {
@@ -922,8 +931,7 @@ fun TimerScreen(
                                     }
                                 },
                                 onStopSession = {
-                                    StillnessAccessibility.hapticFinish(context)
-                                    onStopEarly(true)
+                                    showEarlyStopDialog = true
                                 },
                             )
                             if (uiState.preferences.walkingTouchLock) {
@@ -1026,6 +1034,7 @@ fun TimerScreen(
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             QuickSitOptionsSheet(
+                activePreset = uiState.activePreset,
                 preferences = uiState.preferences,
                 hasDndPermission = uiState.hasDndPermission,
                 isFreeSit = uiState.activePreset.isFreeSit,
@@ -1033,11 +1042,11 @@ fun TimerScreen(
                     if (!uiState.hasDndPermission) {
                         showDndRationaleDialog = true
                     } else {
-                        onSetAutoDnd(!uiState.preferences.autoDndEnabled)
+                        onTogglePresetAutoDnd()
                     }
                 },
                 onToggleKeepAwake = {
-                    onSetKeepScreenAwake(!uiState.preferences.keepScreenAwake)
+                    onTogglePresetKeepScreenAwake()
                 },
                 onToggleHighVisibility = {
                     onSetHighVisibilityMode(!uiState.preferences.highVisibilityMode)
@@ -1046,7 +1055,7 @@ fun TimerScreen(
                     onSetSilentMode(!uiState.preferences.silentMode)
                 },
                 onToggleOvertime = {
-                    onSetOvertimeEnabled(!uiState.preferences.overtimeEnabled)
+                    onTogglePresetOvertime()
                 },
                 onToggleBreathPacer = {
                     onSetBreathPacerEnabled(!uiState.preferences.breathPacerEnabled)
@@ -1057,6 +1066,84 @@ fun TimerScreen(
                 },
             )
         }
+    }
+
+    if (showEarlyStopDialog && isActive) {
+        val inWarmup = timer.phase == TimerPhase.WARMUP
+        val canLog = !inWarmup && timer.elapsedMeditationSec >= 30
+        val titleText = when {
+            inWarmup -> "Cancel warm-up?"
+            timer.isFreeSit -> "End open session?"
+            else -> "End session early?"
+        }
+        val bodyText = when {
+            inWarmup -> "Meditation hasn't started yet. You can discard quietly or return to settle in."
+            canLog -> "You've practiced ${formatSessionDurationReadable(timer.elapsedMeditationSec)}. Finish & Log rings the ending bell and saves this sit; Discard ends silently."
+            else -> "Elapsed time (${timer.elapsedMeditationSec}s) is under 30 seconds and won't be logged to history."
+        }
+        AlertDialog(
+            onDismissRequest = { showEarlyStopDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            title = {
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = bodyText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    if (canLog) {
+                        Button(
+                            onClick = {
+                                showEarlyStopDialog = false
+                                StillnessAccessibility.hapticFinish(context)
+                                onStopEarly(true)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("early_stop_finish_button"),
+                        ) {
+                            Text("Finish & Log")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showEarlyStopDialog = false
+                            StillnessAccessibility.hapticPause(context)
+                            onStopEarly(false)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("early_stop_discard_button"),
+                    ) {
+                        Text(
+                            text = "Discard Quietly",
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    TextButton(
+                        onClick = { showEarlyStopDialog = false },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("early_stop_resume_button"),
+                    ) {
+                        Text("Resume")
+                    }
+                }
+            },
+            confirmButton = {},
+        )
     }
 
     if (showDndRationaleDialog) {
@@ -1130,8 +1217,8 @@ private fun ActiveSessionControls(
     val controlsAlpha by animateFloatAsState(
         targetValue = when {
             isPaused || highVis -> 1f
-            isDimmedAlwaysOn -> 0.56f
-            else -> 0.72f
+            isDimmedAlwaysOn -> 0.72f
+            else -> 0.84f
         },
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 500),
         label = "active_controls_alpha",
@@ -1276,7 +1363,7 @@ private fun HomeContemplativeQuote(
                             lineHeight = 23.sp,
                         )
                     },
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = if (cleanSansQuote) 0.94f else 0.84f),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = if (cleanSansQuote) 0.96f else 0.90f),
                     textAlign = TextAlign.Center,
                     maxLines = if (cleanSansQuote) 6 else 4,
                     overflow = TextOverflow.Ellipsis,
@@ -1324,8 +1411,8 @@ private fun TouchLockUnlockPill(
     val pillAlpha by animateFloatAsState(
         targetValue = when {
             highVis -> 1f
-            isDimmedAlwaysOn -> 0.56f
-            else -> 0.74f
+            isDimmedAlwaysOn -> 0.74f
+            else -> 0.86f
         },
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 450),
         label = "touch_lock_alpha",

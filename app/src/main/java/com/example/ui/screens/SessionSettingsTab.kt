@@ -68,6 +68,7 @@ import com.example.ui.components.ReorderableProfileChipGroup
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.sessionSettingsItems(
     uiState: StillnessUiState,
+    initialExpandMultiStage: Boolean = false,
     onSelectPreset: (Long) -> Unit,
     onUpdatePreset: (MeditationPreset) -> Unit,
     onReorderPresets: (List<Long>) -> Unit,
@@ -134,7 +135,7 @@ internal fun LazyListScope.sessionSettingsItems(
                 Text(
                     text = stringResource(R.string.reorder_profiles_hint),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
@@ -802,10 +803,128 @@ internal fun LazyListScope.sessionSettingsItems(
         }
     }
 
-    // 5. Collapsible Multi-Stage Sequence (progressive disclosure for advanced users)
-    item {
-        var stagesExpanded by remember(preset.id, preset.hasStages) {
-            mutableStateOf(preset.hasStages)
+    // 5. Per-Profile Session Behavior Overrides (inherit App Default unless overridden)
+    item(key = "session_behavior_overrides") {
+        var behaviorExpanded by remember(preset.id, preset.hasBehaviorOverrides) {
+            mutableStateOf(preset.hasBehaviorOverrides)
+        }
+        val dndSummary = when (preset.autoDnd) {
+            null -> "DND: Default (${if (prefs.autoDndEnabled) "On" else "Off"})"
+            true -> "DND: On"
+            false -> "DND: Off"
+        }
+        val awakeSummary = when (preset.keepScreenAwake) {
+            null -> "Awake: Default"
+            true -> "Awake: On"
+            false -> "Awake: Off"
+        }
+        val overtimeSummary = when {
+            preset.isFreeSit -> null
+            preset.overtimeEnabled == null -> "Overtime: Default"
+            preset.overtimeEnabled -> "Overtime: On"
+            else -> "Overtime: Off"
+        }
+        val summaryLine = if (preset.hasBehaviorOverrides) {
+            listOfNotNull(dndSummary, overtimeSummary, awakeSummary).joinToString(" · ")
+        } else {
+            "Using App defaults · Tap to customize for \"${preset.name}\""
+        }
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (behaviorExpanded) "Collapse session behavior overrides" else "Expand session behavior overrides",
+                        ) { behaviorExpanded = !behaviorExpanded }
+                        .semantics {
+                            stateDescription = if (behaviorExpanded) "Expanded" else "Collapsed"
+                        }
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .testTag("session_behavior_disclosure_header"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "SESSION BEHAVIOR OVERRIDES",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = summaryLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (behaviorExpanded) {
+                            Icons.Rounded.KeyboardArrowUp
+                        } else {
+                            Icons.Rounded.KeyboardArrowDown
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                AnimatedVisibility(visible = behaviorExpanded) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "Override global App Settings specifically when practicing \"${preset.name}\".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        ProfileBehaviorOverrideRow(
+                            title = "Auto Do Not Disturb",
+                            appDefault = prefs.autoDndEnabled,
+                            overrideValue = preset.autoDnd,
+                            onSelect = { onUpdatePreset(preset.copy(autoDnd = it)) },
+                            testTagPrefix = "override_dnd",
+                        )
+
+                        if (!preset.isFreeSit) {
+                            SectionDivider()
+                            ProfileBehaviorOverrideRow(
+                                title = "Overtime Past Ending Bell",
+                                appDefault = prefs.overtimeEnabled,
+                                overrideValue = preset.overtimeEnabled,
+                                onSelect = { onUpdatePreset(preset.copy(overtimeEnabled = it)) },
+                                testTagPrefix = "override_overtime",
+                            )
+                        }
+
+                        SectionDivider()
+                        ProfileBehaviorOverrideRow(
+                            title = "Keep Screen Dimly Awake",
+                            appDefault = prefs.keepScreenAwake,
+                            overrideValue = preset.keepScreenAwake,
+                            onSelect = { onUpdatePreset(preset.copy(keepScreenAwake = it)) },
+                            testTagPrefix = "override_awake",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 6. Collapsible Multi-Stage Sequence (progressive disclosure for advanced users)
+    item(key = "multi_stage_section") {
+        var stagesExpanded by remember(preset.id, preset.hasStages, initialExpandMultiStage) {
+            mutableStateOf(preset.hasStages || initialExpandMultiStage)
         }
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -823,6 +942,9 @@ internal fun LazyListScope.sessionSettingsItems(
                             role = Role.Button,
                             onClickLabel = if (stagesExpanded) "Collapse multi-stage sequence" else "Expand multi-stage sequence",
                         ) { stagesExpanded = !stagesExpanded }
+                        .semantics {
+                            stateDescription = if (stagesExpanded) "Expanded" else "Collapsed"
+                        }
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                         .testTag("multi_stage_disclosure_header"),
                     verticalAlignment = Alignment.CenterVertically,

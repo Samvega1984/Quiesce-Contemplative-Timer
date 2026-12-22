@@ -98,6 +98,13 @@ object StillnessWidgetUpdater {
         if (prefs.reminderEnabled) {
             app.reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
         }
+        if (prefs.mindfulnessBellEnabled) {
+            app.mindfulnessBellScheduler.ensureScheduledIfMissing(
+                intervalMin = prefs.mindfulnessBellIntervalMin,
+                startHour = prefs.mindfulnessBellStartHour,
+                endHour = prefs.mindfulnessBellEndHour,
+            )
+        }
         val today = CalendarDay.today()
         val snapshot = computeSnapshotForSeconds(sessions, prefs.dailyGoalSeconds, today = today)
         val quoteOffset = prefs.effectiveQuoteOffset(today)
@@ -149,6 +156,13 @@ object StillnessWidgetUpdater {
         val prefs = app.preferencesRepository.getPreferencesOnce()
         if (prefs.reminderEnabled) {
             app.reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
+        }
+        if (prefs.mindfulnessBellEnabled) {
+            app.mindfulnessBellScheduler.ensureScheduledIfMissing(
+                intervalMin = prefs.mindfulnessBellIntervalMin,
+                startHour = prefs.mindfulnessBellStartHour,
+                endHour = prefs.mindfulnessBellEndHour,
+            )
         }
         val today = CalendarDay.today()
         val snapshot = computeSnapshotForSeconds(sessions, prefs.dailyGoalSeconds, today = today)

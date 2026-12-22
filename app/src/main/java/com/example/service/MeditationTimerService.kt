@@ -231,7 +231,7 @@ class MeditationTimerService : Service() {
                 app.audioEngine.setBellVolume(prefs.bellVolume)
                 app.audioEngine.setAmbientVolume(prefs.ambientVolume)
                 vibrationFallback = prefs.vibrationFallback
-                overtimeEnabled = prefs.overtimeEnabled
+                overtimeEnabled = preset.effectiveOvertime(prefs.overtimeEnabled)
                 healthConnectEnabled = prefs.healthConnectEnabled
                 dailyGoalSeconds = prefs.dailyGoalSeconds
 
@@ -250,7 +250,7 @@ class MeditationTimerService : Service() {
                 }
 
                 val prevDnd = autoDndEnabled
-                autoDndEnabled = prefs.autoDndEnabled
+                autoDndEnabled = preset.effectiveAutoDnd(prefs.autoDndEnabled)
                 if (autoDndEnabled != prevDnd) {
                     if (autoDndEnabled) {
                         app.dndManager.enableDndIfAllowed()
@@ -374,8 +374,8 @@ class MeditationTimerService : Service() {
             headphonesOnlyAudio = prefs.headphonesOnlyAudio
             headphonesConnected = audioManager?.let { AudioRoutingHelper.isHeadphonesConnected(it) } ?: false
             dailyGoalSeconds = prefs.dailyGoalSeconds
-            autoDndEnabled = prefs.autoDndEnabled
-            overtimeEnabled = prefs.overtimeEnabled
+            autoDndEnabled = preset.effectiveAutoDnd(prefs.autoDndEnabled)
+            overtimeEnabled = preset.effectiveOvertime(prefs.overtimeEnabled)
             pauseOnInterruption = prefs.pauseOnInterruption
             aodTimerEnabled = prefs.aodTimerEnabled
             healthConnectEnabled = prefs.healthConnectEnabled
@@ -751,6 +751,14 @@ class MeditationTimerService : Service() {
                     for (mark in milestones) {
                         if (elapsedSec >= mark && firedIntervals.add(mark)) {
                             val isStageBoundary = mark in activeStageBoundaries
+                            if (!isStageBoundary && shouldSuppressMilestoneForPreEndBell(
+                                    milestoneSec = mark,
+                                    durationSec = preset.durationSec,
+                                    preEndBellSec = preset.preEndBellSec,
+                                )
+                            ) {
+                                continue
+                            }
                             val rawSound = if (isStageBoundary && preset.intervalBellEnum == BellSound.NONE) {
                                 preset.startBellEnum
                             } else {
@@ -1225,6 +1233,7 @@ class MeditationTimerService : Service() {
             phase = current.phase,
             wasPausedInWarmup = wasPausedInWarmup,
             wasPausedInOvertime = wasPausedInOvertime,
+            logElapsed = logElapsed,
         )
 
         startSessionJob?.cancel()
@@ -1940,19 +1949,39 @@ class MeditationTimerService : Service() {
             return ((clampedStrikes - 1) * spacingMs) + tailMs
         }
 
+        internal const val PRE_END_PROXIMITY_SUPPRESS_SEC = 10
+
         /**
-         * Plays the ending chimes whenever an active meditation session (timed or open) is stopped
-         * early, except during pre-session warmup (meditation hasn't started yet) or overtime
-         * (ending chimes already sounded upon entering overtime).
+         * Suppresses non-stage interval milestones within [PRE_END_PROXIMITY_SUPPRESS_SEC] of the
+         * pre-ending transition bell so two bells never ring within seconds of each other.
+         */
+        internal fun shouldSuppressMilestoneForPreEndBell(
+            milestoneSec: Int,
+            durationSec: Int,
+            preEndBellSec: Int,
+        ): Boolean {
+            if (preEndBellSec <= 0 || durationSec <= preEndBellSec) return false
+            val preEndAtSec = durationSec - preEndBellSec
+            return kotlin.math.abs(milestoneSec - preEndAtSec) <= PRE_END_PROXIMITY_SUPPRESS_SEC
+        }
+
+        /**
+         * Plays the ending chimes whenever an active meditation session (timed or open) is finished
+         * early, except during pre-session warmup (meditation hasn't started yet), overtime
+         * (ending chimes already sounded upon entering overtime), or an explicit quiet discard.
          */
         internal fun shouldPlayEndingBellOnEarlyStop(
             phase: TimerPhase,
             wasPausedInWarmup: Boolean,
             wasPausedInOvertime: Boolean,
-        ): Boolean = when (phase) {
-            TimerPhase.RUNNING -> true
-            TimerPhase.PAUSED -> !wasPausedInWarmup && !wasPausedInOvertime
-            TimerPhase.WARMUP, TimerPhase.OVERTIME, TimerPhase.IDLE, TimerPhase.COMPLETED -> false
+            logElapsed: Boolean = true,
+        ): Boolean {
+            if (!logElapsed) return false
+            return when (phase) {
+                TimerPhase.RUNNING -> true
+                TimerPhase.PAUSED -> !wasPausedInWarmup && !wasPausedInOvertime
+                TimerPhase.WARMUP, TimerPhase.OVERTIME, TimerPhase.IDLE, TimerPhase.COMPLETED -> false
+            }
         }
 
         const val ACTION_START = "com.example.action.START_TIMER"

@@ -93,8 +93,8 @@ class MindfulnessBellScheduler(private val context: Context) {
 
     companion object {
         const val CHANNEL_ID = "stillness_mindfulness_bell_channel"
-        const val NOTIFICATION_ID = 2002
-        const val REQUEST_CODE = 2002
+        const val NOTIFICATION_ID = 2003
+        const val REQUEST_CODE = 2003
         const val ACTION_MINDFULNESS_BELL = "com.example.action.MINDFULNESS_BELL"
         private const val MIN_LEAD_MS = 30_000L
 
