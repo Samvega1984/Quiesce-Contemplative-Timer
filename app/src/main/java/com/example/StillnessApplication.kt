@@ -62,6 +62,12 @@ class StillnessApplication : Application() {
             val prefs = preferencesRepository.getPreferencesOnce()
             audioEngine.setBellVolume(prefs.bellVolume)
             audioEngine.setAmbientVolume(prefs.ambientVolume)
+            audioEngine.setAmbientSpeakerOptimization(prefs.ambientSpeakerOptimization)
+            audioEngine.setAmbientBreathModulation(
+                enabled = prefs.ambientBreathModulation,
+                inhaleSec = prefs.breathInhaleSec,
+                exhaleSec = prefs.breathExhaleSec,
+            )
             if (prefs.reminderEnabled) {
                 reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
             }

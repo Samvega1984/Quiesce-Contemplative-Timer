@@ -3,6 +3,7 @@ package com.example.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Process
@@ -17,30 +18,52 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.tanh
 
 /**
  * Artifact-free stereo acoustic playback engine built on Android AudioTrack.
  *
- * Uses a continuous real-time stereo voice mixer for bells so overlapping multi-strike
- * decays, rapid settings previews, and cancellations fade smoothly with zero clicks or pops.
+ * - Bells: continuous real-time stereo voice mixer at 44.1 kHz with smooth multi-strike overlap.
+ * - Ambient Soundscapes: dedicated audio-priority thread running at the device's native DAC
+ *   sample rate (typically 48 kHz) in 32-bit floating-point PCM ([AudioFormat.ENCODING_PCM_FLOAT]),
+ *   with seamless 40 ms equal-power crossfades when switching soundscapes and lock-free live
+ *   updates for Phone Speaker Mode, Organic Breath Swell, and dynamic Grey Noise ISO 226 EQ.
  */
 class AcousticAudioEngine(private val context: Context) {
 
-    private val sampleRate = BellSynthesizer.SAMPLE_RATE
+    private val bellSampleRate = BellSynthesizer.SAMPLE_RATE
+    private val nativeAmbientSampleRate: Int = resolveNativeSampleRate(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     private val bellAudioDispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread({
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
             runnable.run()
         }, "QuiesceBellAudio").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+
+    private val ambientAudioDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread({
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+            runnable.run()
+        }, "QuiesceAmbientAudio").apply { isDaemon = true }
     }.asCoroutineDispatcher()
 
     private val bellCache = ConcurrentHashMap<BellSound, ShortArray>()
@@ -57,10 +80,43 @@ class AcousticAudioEngine(private val context: Context) {
     @Volatile
     private var ambientEndingFadeMultiplier: Float = 1.0f
 
+    @Volatile
+    private var ambientSpeakerOptimizationEnabled: Boolean = true
+
+    @Volatile
+    private var ambientBreathModulationEnabled: Boolean = false
+
+    @Volatile
+    private var ambientBreathRateHz: Double = 0.10
+
+    @Volatile
+    private var headphonesConnected: Boolean = AudioRoutingHelper.isHeadphonesConnected(context)
+
+    @Volatile
+    private var currentDspConfig: AmbientDspConfig = buildCurrentDspConfig()
+
+    private val _previewingAmbient = MutableStateFlow<AmbientSound?>(null)
+    val previewingAmbient: StateFlow<AmbientSound?> = _previewingAmbient.asStateFlow()
+
+    private class ActiveAmbientController(
+        initialSound: AmbientSound,
+        val isPreview: Boolean,
+        previewDurationMs: Long?,
+    ) {
+        val stopSignal = AtomicBoolean(false)
+        val pendingSound = AtomicReference<AmbientSound?>(null)
+        val previewDeadlineMs = AtomicLong(
+            if (previewDurationMs != null) System.currentTimeMillis() + previewDurationMs else Long.MAX_VALUE
+        )
+        @Volatile
+        var currentSound: AmbientSound = initialSound
+    }
+
     private var ambientJob: Job? = null
-    private var ambientStopSignal: java.util.concurrent.atomic.AtomicBoolean? = null
+    private var ambientController: ActiveAmbientController? = null
     private var previewAmbientJob: Job? = null
-    private var previewAmbientStopSignal: java.util.concurrent.atomic.AtomicBoolean? = null
+    private var previewController: ActiveAmbientController? = null
+
     private var multiStrikeJob: Job? = null
     private var bellMixerJob: Job? = null
     private var mixerRunning: Boolean = false
@@ -87,12 +143,44 @@ class AcousticAudioEngine(private val context: Context) {
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
         .build()
 
+    private fun buildCurrentDspConfig(): AmbientDspConfig = AmbientDspConfig(
+        phoneSpeakerMode = ambientSpeakerOptimizationEnabled && !headphonesConnected,
+        breathModulationEnabled = ambientBreathModulationEnabled,
+        breathRateHz = ambientBreathRateHz,
+        volumeFraction = ambientVolume,
+    )
+
+    private fun refreshDspConfig() {
+        currentDspConfig = buildCurrentDspConfig()
+    }
+
+    fun isPhoneSpeakerModeActive(): Boolean = currentDspConfig.phoneSpeakerMode
+
     fun setBellVolume(volume: Float) {
         bellVolume = volume.coerceIn(0f, 1f)
     }
 
     fun setAmbientVolume(volume: Float) {
         ambientVolume = volume.coerceIn(0f, 1f)
+        refreshDspConfig()
+    }
+
+    fun setAmbientSpeakerOptimization(enabled: Boolean) {
+        ambientSpeakerOptimizationEnabled = enabled
+        headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(context)
+        refreshDspConfig()
+    }
+
+    fun setHeadphonesConnected(connected: Boolean) {
+        headphonesConnected = connected
+        refreshDspConfig()
+    }
+
+    fun setAmbientBreathModulation(enabled: Boolean, inhaleSec: Int = 4, exhaleSec: Int = 6) {
+        ambientBreathModulationEnabled = enabled
+        val cycleSec = (inhaleSec + exhaleSec).coerceIn(6, 20).toDouble()
+        ambientBreathRateHz = (1.0 / cycleSec).coerceIn(0.05, 0.15)
+        refreshDspConfig()
     }
 
     fun setAmbientDucked(ducked: Boolean) {
@@ -128,7 +216,6 @@ class AcousticAudioEngine(private val context: Context) {
     }
 
     fun previewBell(sound: BellSound, vibrate: Boolean) {
-        // Smoothly fade out any currently ringing preview bell over ~35ms (zero click!)
         activeBellVoices.forEach { voice ->
             if (voice.isPreview) voice.fadingOut = true
         }
@@ -208,6 +295,22 @@ class AcousticAudioEngine(private val context: Context) {
 
     companion object {
         const val MAX_STRIKE_INTERVAL_SEC = 30
+        private const val PREVIEW_DURATION_MS = 12_000L
+        private const val CROSSFADE_SEC = 0.040 // 40 ms equal-power crossfade on color switches
+        // Calibrated monitoring trim (+2.0 dB over -20 LUFS -> -18.0 LUFS at 100%) so equal bell/ambient
+        // slider positions place bells gently +1.5..+4.0 LU above the continuous ambient bed.
+        internal const val AMBIENT_MONITOR_MAKEUP = 1.26f
+        // Gentle -6 dB room-breathing dip while a meditation bell strikes and blooms
+        internal const val BELL_DUCK_FLOOR = 0.50f
+        private const val BELL_BLOOM_DUCK_SEC = 2.8
+
+        private fun resolveNativeSampleRate(context: Context): Int {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val raw = runCatching {
+                am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
+            }.getOrNull()
+            return raw?.takeIf { it in 44100..96000 } ?: AmbientSoundSynthesizer.DEFAULT_NATIVE_SAMPLE_RATE
+        }
 
         fun computeStrikeSpacingMs(sound: BellSound, strikeIntervalSec: Int): Long {
             if (strikeIntervalSec > 0) {
@@ -250,16 +353,15 @@ class AcousticAudioEngine(private val context: Context) {
 
     private suspend fun runStereoBellMixer() {
         val minBufBytes = AudioTrack.getMinBufferSize(
-            sampleRate,
+            bellSampleRate,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT,
         ).coerceAtLeast(8192)
-        // Generous buffer (~185ms+ stereo 16-bit) prevents first-chunk underruns during session start
         val bufferSizeBytes = (minBufBytes * 3).coerceAtLeast(32768)
 
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(sampleRate)
+            .setSampleRate(bellSampleRate)
             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
             .build()
 
@@ -276,10 +378,6 @@ class AcousticAudioEngine(private val context: Context) {
             val framesPerChunk = 1024
             val outBuffer = ShortArray(framesPerChunk * 2)
 
-            // Prime the AudioTrack ring buffer with pure silence BEFORE calling play() to avoid
-            // a cold-start buffer underrun, then stream ~70ms of silent warm-up frames while
-            // raising volume to 1.0 so the hardware DAC / speaker amp settles cleanly before
-            // frame 0 of the bell strike arrives.
             track.setVolume(0f)
             outBuffer.fill(0)
             repeat(2) {
@@ -301,9 +399,8 @@ class AcousticAudioEngine(private val context: Context) {
                 }
             }
 
-            // ~35ms smooth voice fade-out per frame when a preview is replaced
-            val fadeStepPerFrame = 1.0f / (sampleRate * 0.035f)
-            var silentChunksRemaining = 6 // ~140ms silence tail prevents hardware DAC stop pop
+            val fadeStepPerFrame = 1.0f / (bellSampleRate * 0.035f)
+            var silentChunksRemaining = 6
 
             while (scope.isActive && coroutineContextIsActive()) {
                 val hasVoices = activeBellVoices.isNotEmpty()
@@ -350,7 +447,6 @@ class AcousticAudioEngine(private val context: Context) {
                         }
                     }
 
-                    // Only engage gentle soft-knee protection if multiple overlapping strikes exceed 0.92
                     val cleanL = protectHeadroom(sumL)
                     val cleanR = protectHeadroom(sumR)
 
@@ -373,7 +469,6 @@ class AcousticAudioEngine(private val context: Context) {
                 if (written < 0) break
             }
         } catch (_: Throwable) {
-            // Gracefully handle devices/tests without active AudioTrack support
             exitedWithError = true
             activeBellVoices.clear()
         } finally {
@@ -398,70 +493,132 @@ class AcousticAudioEngine(private val context: Context) {
     private fun protectHeadroom(sample: Float): Float {
         val absVal = kotlin.math.abs(sample)
         if (absVal <= 0.90f) return sample
-        // Transparent soft knee only above -0.9 dBFS when multiple strikes overlap
         val excess = absVal - 0.90f
         val compressed = 0.90f + 0.09f * tanh((excess / 0.09f).toDouble()).toFloat()
         return if (sample >= 0f) compressed else -compressed
     }
 
+    private fun isBellActivelyBlooming(): Boolean {
+        val bloomLimitFrames = (bellSampleRate * BELL_BLOOM_DUCK_SEC).toInt()
+        for (voice in activeBellVoices) {
+            if (!voice.fadingOut &&
+                voice.volume > 0.02f &&
+                voice.frameCursor < minOf(voice.totalFrames, bloomLimitFrames)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Auditions [sound] in real time. If another preview is already active, crossfades seamlessly
+     * over 40 ms inside the live 32-bit float audio buffer without restarting AudioTrack.
+     */
     fun previewAmbient(sound: AmbientSound) {
+        headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(context)
+        refreshDspConfig()
         synchronized(previewLock) {
-            previewAmbientStopSignal?.set(true)
-            val previousJob = previewAmbientJob
             if (sound == AmbientSound.SILENCE) {
-                previewAmbientStopSignal = null
+                previewController?.stopSignal?.set(true)
+                previewController = null
                 previewAmbientJob = null
+                _previewingAmbient.value = null
                 return
             }
-            val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
-            previewAmbientStopSignal = stopSignal
-            previewAmbientJob = scope.launch {
-                if (previousJob != null) {
-                    withTimeoutOrNull(180L) { previousJob.join() }
-                    previousJob.cancel()
+
+            val existing = previewController
+            val existingJob = previewAmbientJob
+            if (existing != null && existingJob?.isActive == true && !existing.stopSignal.get()) {
+                // Extend preview window and trigger clickless 40 ms equal-power crossfade
+                existing.previewDeadlineMs.set(System.currentTimeMillis() + PREVIEW_DURATION_MS)
+                if (existing.currentSound != sound) {
+                    existing.pendingSound.set(sound)
                 }
-                if (stopSignal.get() || !isActive) return@launch
-                runAmbientStream(sound, previewDurationMs = 6000L, stopSignal = stopSignal, isPreview = true)
+                _previewingAmbient.value = sound
+                return
+            }
+
+            existing?.stopSignal?.set(true)
+            val controller = ActiveAmbientController(
+                initialSound = sound,
+                isPreview = true,
+                previewDurationMs = PREVIEW_DURATION_MS,
+            )
+            previewController = controller
+            _previewingAmbient.value = sound
+            previewAmbientJob = scope.launch(ambientAudioDispatcher) {
+                if (existingJob != null) {
+                    withTimeoutOrNull(180L) { existingJob.join() }
+                    existingJob.cancel()
+                }
+                if (controller.stopSignal.get() || !isActive) return@launch
+                try {
+                    runAmbientStream(controller)
+                } finally {
+                    synchronized(previewLock) {
+                        if (previewController === controller) {
+                            previewController = null
+                            _previewingAmbient.value = null
+                        }
+                    }
+                }
             }
         }
     }
 
     fun stopPreviewAmbient() {
         synchronized(previewLock) {
-            previewAmbientStopSignal?.set(true)
-            previewAmbientStopSignal = null
+            previewController?.stopSignal?.set(true)
+            previewController = null
             previewAmbientJob = null
+            _previewingAmbient.value = null
         }
     }
 
     fun startAmbient(sound: AmbientSound) {
+        headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(context)
+        refreshDspConfig()
         synchronized(ambientLock) {
-            // Gracefully fade out any prior ambient stream before starting the new one
-            ambientStopSignal?.set(true)
-            val previousJob = ambientJob
             ambientEndingFadeMultiplier = 1.0f
             if (sound == AmbientSound.SILENCE) {
-                ambientStopSignal = null
+                ambientController?.stopSignal?.set(true)
+                ambientController = null
                 ambientJob = null
                 return
             }
-            val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
-            ambientStopSignal = stopSignal
-            ambientJob = scope.launch {
-                if (previousJob != null) {
-                    withTimeoutOrNull(250L) { previousJob.join() }
-                    previousJob.cancel()
+
+            val existing = ambientController
+            val existingJob = ambientJob
+            if (existing != null && existingJob?.isActive == true && !existing.stopSignal.get()) {
+                if (existing.currentSound != sound) {
+                    existing.pendingSound.set(sound)
                 }
-                if (stopSignal.get() || !isActive) return@launch
-                runAmbientStream(sound, previewDurationMs = null, stopSignal = stopSignal, isPreview = false)
+                return
+            }
+
+            existing?.stopSignal?.set(true)
+            val controller = ActiveAmbientController(
+                initialSound = sound,
+                isPreview = false,
+                previewDurationMs = null,
+            )
+            ambientController = controller
+            ambientJob = scope.launch(ambientAudioDispatcher) {
+                if (existingJob != null) {
+                    withTimeoutOrNull(250L) { existingJob.join() }
+                    existingJob.cancel()
+                }
+                if (controller.stopSignal.get() || !isActive) return@launch
+                runAmbientStream(controller)
             }
         }
     }
 
     fun stopAmbient() {
         synchronized(ambientLock) {
-            ambientStopSignal?.set(true)
-            ambientStopSignal = null
+            ambientController?.stopSignal?.set(true)
+            ambientController = null
             ambientJob = null
             ambientEndingFadeMultiplier = 1.0f
         }
@@ -502,89 +659,141 @@ class AcousticAudioEngine(private val context: Context) {
         }
     }
 
-    private suspend fun runAmbientStream(
-        sound: AmbientSound,
-        previewDurationMs: Long?,
-        stopSignal: java.util.concurrent.atomic.AtomicBoolean,
-        isPreview: Boolean,
-    ) {
-        if (sound == AmbientSound.SILENCE) return
+    private suspend fun runAmbientStream(controller: ActiveAmbientController) {
+        val sr = nativeAmbientSampleRate
+        var activeStream = AmbientSoundSynthesizer.createStream(
+            sound = controller.currentSound,
+            sampleRate = sr,
+            config = currentDspConfig,
+        )
+        var crossfadingFrom: AmbientSoundSynthesizer.AmbientSoundStream? = null
+        val crossfadeTotalFrames = (sr * CROSSFADE_SEC).toInt().coerceAtLeast(256)
+        var crossfadeCursor = 0
 
-        val stream = AmbientSoundSynthesizer.createStream(sound)
+        // Prefer 32-bit floating-point AudioTrack; fall back safely to TPDF-dithered 16-bit PCM
+        val (track, isFloatTrack) = buildAmbientAudioTrack(sr) ?: return
 
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(16384)
-        val bufferSizeBytes = (minBuf * 3).coerceAtLeast(32768)
-
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(sampleRate)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-            .build()
-
-        var track: AudioTrack? = null
         try {
-            track = AudioTrack.Builder()
-                .setAudioAttributes(audioAttributes)
-                .setAudioFormat(format)
-                .setBufferSizeInBytes(bufferSizeBytes)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-
             val framesPerChunk = 1024
-            val outChunk = ShortArray(framesPerChunk * 2)
-            // Prime with silence before play() so the ambient stream starts without cold-start pop
+            val floatOut = FloatArray(framesPerChunk * 2)
+            val shortOut = ShortArray(framesPerChunk * 2)
+            val bufL = DoubleArray(framesPerChunk)
+            val bufR = DoubleArray(framesPerChunk)
+            val fadeL = DoubleArray(framesPerChunk)
+            val fadeR = DoubleArray(framesPerChunk)
+            val ditherRng = Xoshiro256PlusPlus(System.nanoTime() xor 0x243F6A8885A308D3L)
+
+            // Prime with silence before play() for click-free cold start
             track.setVolume(0f)
-            outChunk.fill(0)
             repeat(2) {
-                val preWritten = track.write(outChunk, 0, outChunk.size)
-                if (preWritten < 0) return
+                if (!writeSilenceChunk(track, isFloatTrack, floatOut, shortOut)) return
             }
             track.play()
             track.setVolume(1.0f)
             repeat(2) {
-                val warmWritten = track.write(outChunk, 0, outChunk.size)
-                if (warmWritten < 0) return
+                if (!writeSilenceChunk(track, isFloatTrack, floatOut, shortOut)) return
             }
+
             var currentGain = 0f
-            val startTime = System.currentTimeMillis()
-            // Smooth fade-in and fade-out coefficients at 44.1 kHz (gentle ~2.0s in session, ~0.8s in preview)
-            val fadeInCoeff = if (previewDurationMs != null) 0.00014f else 0.000035f
-            val fadeOutCoeff = if (previewDurationMs != null) 0.00018f else 0.000055f
+            var currentBellDuck = 1.0f
+            // Sample-rate-invariant gain smoothing time constants
+            val fadeInCoeff = (1.0 - exp(-1.0 / ((if (controller.isPreview) 0.45 else 2.0) * sr))).toFloat()
+            val fadeOutCoeff = (1.0 - exp(-1.0 / ((if (controller.isPreview) 0.55 else 0.85) * sr))).toFloat()
+            val fastStopCoeff = (1.0 - exp(-1.0 / (0.045 * sr))).toFloat()
+            val bellDuckAttackCoeff = (1.0 - exp(-1.0 / (0.22 * sr))).toFloat()
+            val bellDuckReleaseCoeff = (1.0 - exp(-1.0 / (2.20 * sr))).toFloat()
 
             while (scope.isActive && coroutineContextIsActive()) {
-                val elapsed = System.currentTimeMillis() - startTime
-                val manualStop = stopSignal.get()
-                val isStopping = manualStop ||
-                    (previewDurationMs != null && elapsed >= previewDurationMs - 1100L)
-                val endingFade = if (isPreview) 1.0f else ambientEndingFadeMultiplier
-                val perceptualVolume = computePerceptualAmbientGain(ambientVolume)
+                // Check for seamless crossfade switch
+                val requestedNext = controller.pendingSound.getAndSet(null)
+                if (requestedNext != null && requestedNext != controller.currentSound) {
+                    if (requestedNext == AmbientSound.SILENCE) {
+                        controller.stopSignal.set(true)
+                    } else {
+                        crossfadingFrom = activeStream
+                        activeStream = AmbientSoundSynthesizer.createStream(
+                            sound = requestedNext,
+                            sampleRate = sr,
+                            config = currentDspConfig,
+                        )
+                        controller.currentSound = requestedNext
+                        crossfadeCursor = 0
+                    }
+                }
+
+                // Propagate live DSP settings (speaker mode, breath swell, Grey ISO 226 depth)
+                val cfg = currentDspConfig
+                activeStream.updateConfig(cfg)
+                crossfadingFrom?.updateConfig(cfg)
+
+                val manualStop = controller.stopSignal.get()
+                val nowMs = System.currentTimeMillis()
+                val previewExpiring = controller.isPreview && nowMs >= controller.previewDeadlineMs.get() - 1200L
+                val isStopping = manualStop || previewExpiring
+
+                val endingFade = if (controller.isPreview) 1.0f else ambientEndingFadeMultiplier
+                val perceptualVolume = computePerceptualAmbientGain(ambientVolume) * AMBIENT_MONITOR_MAKEUP
                 val targetGain = if (isStopping) {
                     0f
                 } else {
                     perceptualVolume * ambientDuckMultiplier * endingFade
                 }
-                val activeFadeOutCoeff = if (isPreview && manualStop) 0.0018f else fadeOutCoeff
+                val activeFadeOutCoeff = if (controller.isPreview && manualStop) fastStopCoeff else fadeOutCoeff
                 val smoothing = if (targetGain < currentGain) activeFadeOutCoeff else fadeInCoeff
 
-                currentGain = stream.renderInterleaved(
-                    outBuffer = outChunk,
-                    frameCount = framesPerChunk,
-                    currentGain = currentGain,
-                    targetGain = targetGain,
-                    smoothingCoeff = smoothing,
-                )
+                activeStream.renderBlock(bufL, bufR, framesPerChunk)
 
-                val written = track.write(outChunk, 0, outChunk.size)
-                if (written < 0) break
+                val oldStream = crossfadingFrom
+                if (oldStream != null) {
+                    oldStream.renderBlock(fadeL, fadeR, framesPerChunk)
+                    for (i in 0 until framesPerChunk) {
+                        val frac = (crossfadeCursor.toDouble() / crossfadeTotalFrames.toDouble()).coerceIn(0.0, 1.0)
+                        val oldGain = cos(frac * PI * 0.5)
+                        val newGain = sin(frac * PI * 0.5)
+                        bufL[i] = fadeL[i] * oldGain + bufL[i] * newGain
+                        bufR[i] = fadeR[i] * oldGain + bufR[i] * newGain
+                        crossfadeCursor++
+                    }
+                    if (crossfadeCursor >= crossfadeTotalFrames) {
+                        crossfadingFrom = null
+                    }
+                }
 
-                if (isStopping && currentGain < 0.0012f) {
-                    // Flush one brief zero chunk to prevent hardware DAC stop click
-                    outChunk.fill(0)
-                    track.write(outChunk, 0, outChunk.size)
+                val targetBellDuck = if (isBellActivelyBlooming()) BELL_DUCK_FLOOR else 1.0f
+                val bellDuckCoeff = if (targetBellDuck < currentBellDuck) bellDuckAttackCoeff else bellDuckReleaseCoeff
+
+                var g = currentGain
+                var bd = currentBellDuck
+                if (isFloatTrack) {
+                    for (i in 0 until framesPerChunk) {
+                        g += (targetGain - g) * smoothing
+                        bd += (targetBellDuck - bd) * bellDuckCoeff
+                        val combinedGain = g * bd
+                        floatOut[i * 2] = softCeiling((bufL[i] * combinedGain).toFloat())
+                        floatOut[i * 2 + 1] = softCeiling((bufR[i] * combinedGain).toFloat())
+                    }
+                    currentGain = g
+                    currentBellDuck = bd
+                    val written = track.write(floatOut, 0, floatOut.size, AudioTrack.WRITE_BLOCKING)
+                    if (written < 0) break
+                } else {
+                    for (i in 0 until framesPerChunk) {
+                        g += (targetGain - g) * smoothing
+                        bd += (targetBellDuck - bd) * bellDuckCoeff
+                        val combinedGain = g * bd
+                        val sL = softCeiling((bufL[i] * combinedGain).toFloat()) * 32767.0 + ditherRng.nextTpdfDither()
+                        val sR = softCeiling((bufR[i] * combinedGain).toFloat()) * 32767.0 + ditherRng.nextTpdfDither()
+                        shortOut[i * 2] = sL.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                        shortOut[i * 2 + 1] = sR.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    }
+                    currentGain = g
+                    currentBellDuck = bd
+                    val written = track.write(shortOut, 0, shortOut.size)
+                    if (written < 0) break
+                }
+
+                if (isStopping && currentGain < 0.0008f) {
+                    writeSilenceChunk(track, isFloatTrack, floatOut, shortOut)
                     break
                 }
             }
@@ -592,12 +801,82 @@ class AcousticAudioEngine(private val context: Context) {
             // Gracefully handle audio stream interruption or cancellation
         } finally {
             runCatching {
-                track?.pause()
-                track?.flush()
-                track?.stop()
-                track?.release()
+                track.setVolume(0f)
+                track.pause()
+                track.flush()
+                track.stop()
+                track.release()
             }
         }
+    }
+
+    private fun softCeiling(x: Float): Float {
+        val a = kotlin.math.abs(x)
+        if (a <= 0.92f) return x
+        val excess = a - 0.92f
+        val limited = 0.92f + 0.07f * tanh((excess / 0.07f).toDouble()).toFloat()
+        return if (x >= 0f) limited else -limited
+    }
+
+    private fun writeSilenceChunk(
+        track: AudioTrack,
+        isFloatTrack: Boolean,
+        floatOut: FloatArray,
+        shortOut: ShortArray,
+    ): Boolean {
+        return if (isFloatTrack) {
+            floatOut.fill(0f)
+            track.write(floatOut, 0, floatOut.size, AudioTrack.WRITE_BLOCKING) >= 0
+        } else {
+            shortOut.fill(0)
+            track.write(shortOut, 0, shortOut.size) >= 0
+        }
+    }
+
+    private fun buildAmbientAudioTrack(sampleRate: Int): Pair<AudioTrack, Boolean>? {
+        // 1. Primary path: Native 32-bit Floating-Point AudioTrack (zero quantization floor on fades)
+        runCatching {
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_FLOAT,
+            ).coerceAtLeast(16384)
+            val bufferSizeBytes = (minBuf * 3).coerceAtLeast(49152)
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                .build()
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(audioAttributes)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferSizeBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            return track to true
+        }
+
+        // 2. Fallback path: 16-bit PCM with 1-LSB TPDF dither
+        return runCatching {
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            ).coerceAtLeast(16384)
+            val bufferSizeBytes = (minBuf * 3).coerceAtLeast(32768)
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                .build()
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(audioAttributes)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferSizeBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            track to false
+        }.getOrNull()
     }
 
     private suspend fun coroutineContextIsActive(): Boolean = kotlin.coroutines.coroutineContext.isActive

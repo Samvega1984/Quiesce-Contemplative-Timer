@@ -81,6 +81,10 @@ internal fun LazyListScope.sessionSettingsItems(
     onStopPreviewAmbient: () -> Unit,
     onSetBellVolume: (Float) -> Unit,
     onSetAmbientVolume: (Float) -> Unit,
+    onSetAmbientFadeOutSec: (Int) -> Unit,
+    onSetAmbientAutoStopMin: (Int) -> Unit,
+    onSetAmbientSpeakerOptimization: (Boolean) -> Unit,
+    onSetAmbientBreathModulation: (Boolean) -> Unit,
 ) {
     val preset = uiState.activePreset
     val prefs = uiState.preferences
@@ -712,95 +716,28 @@ internal fun LazyListScope.sessionSettingsItems(
 
     // 4. Background Ambient Audio
     item {
-        SettingsSectionCard(title = "AMBIENT SOUNDSCAPE") {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                AmbientSound.entries.forEach { ambient ->
-                    FilterChip(
-                        selected = preset.ambientSoundEnum == ambient,
-                        onClick = {
-                            onUpdatePreset(preset.copy(ambientSound = ambient.id))
-                            if (ambient == AmbientSound.SILENCE) {
-                                onStopPreviewAmbient()
-                            } else {
-                                onPreviewAmbient(ambient)
-                            }
-                        },
-                        label = { Text(ambient.displayName) },
-                        leadingIcon = if (preset.ambientSoundEnum == ambient && ambient != AmbientSound.SILENCE) {
-                            {
-                                Icon(
-                                    Icons.Rounded.GraphicEq,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.secondary,
-                        ),
-                        modifier = Modifier.testTag("ambient_chip_${ambient.id}"),
-                    )
+        AmbientSoundscapeCard(
+            selectedAmbient = preset.ambientSoundEnum,
+            endBell = preset.endBellEnum,
+            previewingAmbient = uiState.previewingAmbient,
+            prefs = prefs,
+            onSelectAmbient = { ambient ->
+                onUpdatePreset(preset.copy(ambientSound = ambient.id))
+                if (ambient == AmbientSound.SILENCE) {
+                    onStopPreviewAmbient()
+                } else {
+                    onPreviewAmbient(ambient)
                 }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "Ambient Volume",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "Global ambient volume across all sessions.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Slider(
-                    value = prefs.ambientVolume,
-                    onValueChange = onSetAmbientVolume,
-                    onValueChangeFinished = {
-                        if (preset.ambientSoundEnum != AmbientSound.SILENCE) {
-                            onPreviewAmbient(preset.ambientSoundEnum)
-                        }
-                    },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.secondary,
-                        activeTrackColor = MaterialTheme.colorScheme.secondary,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics {
-                            contentDescription = "Ambient volume"
-                            stateDescription = "${(prefs.ambientVolume * 100).toInt()} percent"
-                        }
-                        .testTag("ambient_volume_slider"),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "${(prefs.ambientVolume * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+            },
+            onPreviewAmbient = onPreviewAmbient,
+            onStopPreviewAmbient = onStopPreviewAmbient,
+            onPreviewBell = onPreviewBell,
+            onSetAmbientVolume = onSetAmbientVolume,
+            onSetAmbientFadeOutSec = onSetAmbientFadeOutSec,
+            onSetAmbientAutoStopMin = onSetAmbientAutoStopMin,
+            onSetAmbientSpeakerOptimization = onSetAmbientSpeakerOptimization,
+            onSetAmbientBreathModulation = onSetAmbientBreathModulation,
+        )
     }
 
     // 5. Per-Profile Session Behavior Overrides (inherit App Default unless overridden)

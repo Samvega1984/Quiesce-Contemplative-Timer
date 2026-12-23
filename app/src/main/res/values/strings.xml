@@ -17,6 +17,8 @@
     <string name="cd_streak_icon">Daily meditation streak</string>
     <string name="cd_total_time_icon">Total minutes meditated</string>
     <string name="cd_preview_sound">Preview sound</string>
+    <string name="cd_stop_preview_sound">Stop ambient sound preview</string>
+    <string name="cd_ambient_safety_note">Listening level guidance</string>
     <string name="cd_delete_session">Delete session</string>
     <string name="cd_add_preset">Create new preset</string>
     <string name="cd_delete_preset">Delete preset</string>

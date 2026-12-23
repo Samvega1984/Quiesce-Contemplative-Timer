@@ -3,9 +3,11 @@ package com.example
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import com.example.audio.AcousticAudioEngine
+import com.example.audio.AmbientDspConfig
 import com.example.audio.AmbientSoundSynthesizer
 import com.example.audio.AudioRoutingHelper
 import com.example.audio.BellSynthesizer
+import com.example.audio.LoudnessMeter
 import com.example.data.MeditationRepository
 import com.example.data.applyPresetOrder
 import com.example.data.backup.RestoredPreferences
@@ -316,80 +318,248 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun stereoAmbientSoundscapes_synthesizeCleanDecorrelatedStereoLoops() {
-    val expectedSamples = 16 * AmbientSoundSynthesizer.SAMPLE_RATE * 2
+  fun stereoAmbientSoundscapes_synthesizeCleanDecorrelatedEqualLoudnessStreams() {
+    val sampleRate = AmbientSoundSynthesizer.DEFAULT_NATIVE_SAMPLE_RATE
+    val frames = sampleRate * 8 // 8 seconds per sound at native 48 kHz
+    val nonSilent = AmbientSound.entries.filter { it != AmbientSound.SILENCE }
     val metricsBySound = mutableMapOf<AmbientSound, AcousticMetrics>()
+    val lufsBySound = mutableMapOf<AmbientSound, Double>()
 
-    listOf(
-      AmbientSound.RAIN,
-      AmbientSound.STREAM,
-      AmbientSound.BROWN_NOISE,
-      AmbientSound.PINK_NOISE,
-    ).forEach { sound ->
-      val pcm = AmbientSoundSynthesizer.synthesizeStereoLoop(sound)
-      assertEquals("Unexpected buffer length for $sound", expectedSamples, pcm.size)
-      metricsBySound[sound] = analyzeStereoPcm(pcm)
+    nonSilent.forEach { sound ->
+      val stream = AmbientSoundSynthesizer.createStream(
+        sound = sound,
+        sampleRate = sampleRate,
+        seed = 0x1A2B3C4D5E6F7788L xor sound.ordinal.toLong(),
+        config = AmbientDspConfig(phoneSpeakerMode = false, breathModulationEnabled = false, volumeFraction = 0.65f),
+      )
+      val floatBuf = FloatArray(frames * 2)
+      stream.renderFloatInterleaved(floatBuf, frames, currentGain = 1f, targetGain = 1f, smoothingCoeff = 1f)
+      val lufs = LoudnessMeter.measureInterleavedFloatLufs(floatBuf, frames, sampleRate)
+      lufsBySound[sound] = lufs
+
+      // Also verify 16-bit TPDF-dithered stereo output path
+      val pcm = ShortArray(frames * 2)
+      stream.renderInterleaved(pcm, frames, currentGain = 1f, targetGain = 1f, smoothingCoeff = 1f)
+      metricsBySound[sound] = analyzeStereoPcm(pcm, sampleRate)
     }
 
-    metricsBySound.forEach { (sound, m) ->
-      // Clean audio invariants (healthy ~6000-7200 RMS headroom so users don't have to crank device volume)
-      assertTrue("RMS out of calibrated range for $sound: $m | all=$metricsBySound", m.rms in 4800.0..8200.0)
-      assertTrue("Peak clipped for $sound: $m", m.peak <= 32767)
-      assertTrue("DC offset too high for $sound: $m", m.dcOffset < 120.0)
-      assertTrue("Stereo channels identical for $sound: $m", m.meanAbsDiff > 250.0)
-      // Stereo correlation should be comfortably decorrelated (< 0.85) and not out-of-phase (> -0.2)
-      assertTrue("Stereo correlation out of natural range for $sound: $m", m.stereoCorr in -0.20..0.85)
+    // 1. Perceptual loudness matching: every sound calibrated tightly to -20.0 LUFS (ITU-R BS.1770-4)
+    lufsBySound.forEach { (sound, lufs) ->
+      assertTrue(
+        "LUFS out of -20.0 ± 0.6 LU target for $sound: measured=${"%.2f".format(lufs)} | all=$lufsBySound",
+        lufs in -20.6..-19.4,
+      )
     }
-
-    // Loudness matching across all 4 soundscapes (switching sounds should not jolt the meditator)
-    val rmsValues = metricsBySound.values.map { it.rms }
-    val rmsRatio = rmsValues.max() / rmsValues.min()
+    val lufsSpread = lufsBySound.values.max() - lufsBySound.values.min()
     assertTrue(
-      "Soundscape RMS levels are imbalanced (ratio=$rmsRatio): $metricsBySound",
-      rmsRatio < 1.55,
+      "Cross-sound LUFS spread too wide (${"%.2f".format(lufsSpread)} LU): $lufsBySound",
+      lufsSpread < 1.0,
     )
 
-    // Spectral verification: each sound must match its label's physical acoustic signature
+    // 2. Clean audio invariants: zero clipping, negligible DC offset, true stereo decorrelation, Gaussian headroom
+    metricsBySound.forEach { (sound, m) ->
+      assertTrue("Peak clipped for $sound: $m", m.peak <= 32767)
+      assertTrue("DC offset too high for $sound: $m", m.dcOffset < 90.0)
+      assertTrue("Stereo channels identical for $sound: $m", m.meanAbsDiff > 250.0)
+      assertTrue("Stereo correlation out of natural range for $sound: $m", m.stereoCorr in -0.15..0.55)
+      assertTrue("Gaussian crest factor too low (harsh clipping/uniform) for $sound: $m", m.crestFactor in 2.6..10.5)
+    }
+
+    // 3. Spectral verification: every sound matches its acoustic physics profile
     val brown = metricsBySound.getValue(AmbientSound.BROWN_NOISE)
     val pink = metricsBySound.getValue(AmbientSound.PINK_NOISE)
+    val green = metricsBySound.getValue(AmbientSound.GREEN_NOISE)
+    val grey = metricsBySound.getValue(AmbientSound.GREY_NOISE)
+    val softWhite = metricsBySound.getValue(AmbientSound.SOFT_WHITE)
+    val velvet = metricsBySound.getValue(AmbientSound.VELVET_NOISE)
     val rain = metricsBySound.getValue(AmbientSound.RAIN)
     val stream = metricsBySound.getValue(AmbientSound.STREAM)
 
-    // 1. Brown Noise: overwhelmingly deep low-frequency warmth, darkest of all 4
-    assertTrue("Brown noise must be strongly low-band dominant: $brown", brown.lowShare > 0.65)
-    assertTrue("Brown noise must have very gentle highs: $brown", brown.highShare < 0.08)
+    // Brown Noise (-6 dB/oct): overwhelmingly low-frequency dominant, darkest of all colors
+    assertTrue("Brown noise must be strongly low-band dominant: $brown", brown.lowShare > 0.72)
+    assertTrue("Brown noise must have minimal highs: $brown", brown.highShare < 0.04)
     assertTrue("Brown noise should be darker than Pink noise: brown=$brown pink=$pink", brown.lowShare > pink.lowShare)
 
-    // 2. Pink Noise: balanced 1/f-inspired tilt — warmer than Rain, brighter than Brown
+    // Pink Noise (-3 dB/oct): balanced 1/f tilt — brighter than Brown, warmer than Soft White
     assertTrue("Pink noise should be brighter than Brown noise: pink=$pink brown=$brown", pink.midShare + pink.highShare > brown.midShare + brown.highShare)
-    assertTrue("Pink noise should have gentle rolled-off highs (non-fatiguing): $pink", pink.highShare < 0.30)
+    assertTrue("Pink noise should be warmer than Soft White: pink=$pink white=$softWhite", pink.highShare < softWhite.highShare)
 
-    // 3. Rain: airy canopy high-frequency sheen + leaf/earth micro-droplet transients
+    // Green Noise (500 Hz mid-band foliage contour): strong mid-band concentration with softened lows & highs
+    assertTrue("Green noise should be mid-band focused: $green", green.midShare > 0.42)
+    assertTrue("Green noise should have less deep bass than Brown: green=$green brown=$brown", green.lowShare < brown.lowShare)
+    assertTrue("Green noise should have softer highs than Soft White: green=$green white=$softWhite", green.highShare < softWhite.highShare)
+
+    // Grey Noise (Inverse ISO 226): bathtub contour — lifted lows & upper air with scooped ear-sensitivity mids
+    assertTrue("Grey noise should have richer low foundation than Soft White: grey=$grey white=$softWhite", grey.lowShare > softWhite.lowShare * 1.4)
+    assertTrue("Grey noise should dip the harsh mid/ear-sensitivity band relative to Soft White: grey=$grey white=$softWhite", grey.midShare < softWhite.midShare * 0.75)
+
+    // Soft White & Velvet: broadband with strong upper-band presence
+    assertTrue("Soft White should be brighter than Pink: white=$softWhite pink=$pink", softWhite.highShare > pink.highShare * 1.5)
+    assertTrue("Velvet noise should remain broadband and smooth: $velvet", velvet.midShare + velvet.highShare > 0.70)
+
+    // Rain: airy canopy sheen + natural droplet micro-transients
     assertTrue("Rain should have markedly more upper-band presence than Brown noise: rain=$rain brown=$brown", rain.highShare > brown.highShare * 3.0)
-    assertTrue("Rain should have richer high-band canopy than Pink noise: rain=$rain pink=$pink", rain.highShare > pink.highShare)
-    assertTrue("Rain should have natural micro-transient crest factor: $rain", rain.crestFactor in 3.2..9.0)
+    assertTrue("Rain should have natural micro-transient crest factor: $rain", rain.crestFactor in 3.0..9.5)
 
-    // 4. Stream: liquid mid-band resonant body (stone eddies & micro-bubbles) + spatial width
+    // Stream: liquid mid-band body + lively stereo separation
     assertTrue("Stream should carry stronger liquid mid-band energy than Brown noise: stream=$stream brown=$brown", stream.midShare > brown.midShare * 1.4)
-    assertTrue("Stream should be warmer/less hissy in highs than Rain: stream=$stream rain=$rain", stream.highShare < rain.highShare)
-    assertTrue("Stream should have lively stereo separation: $stream", stream.stereoCorr < 0.65)
+    assertTrue("Stream should have lively stereo separation: $stream", stream.stereoCorr < 0.50)
+  }
+
+  @Test
+  fun ambientStreams_areSampleRateInvariantBetween44100And48000() {
+    val nonSilent = AmbientSound.entries.filter { it != AmbientSound.SILENCE }
+    val config = AmbientDspConfig(phoneSpeakerMode = false, breathModulationEnabled = false, volumeFraction = 0.65f)
+
+    nonSilent.forEach { sound ->
+      val frames44 = 44100 * 5
+      val buf44 = FloatArray(frames44 * 2)
+      AmbientSoundSynthesizer.createStream(sound, sampleRate = 44100, seed = 999L, config = config)
+        .renderFloatInterleaved(buf44, frames44, currentGain = 1f, targetGain = 1f, smoothingCoeff = 1f)
+      val lufs44 = LoudnessMeter.measureInterleavedFloatLufs(buf44, frames44, 44100)
+
+      val frames48 = 48000 * 5
+      val buf48 = FloatArray(frames48 * 2)
+      AmbientSoundSynthesizer.createStream(sound, sampleRate = 48000, seed = 999L, config = config)
+        .renderFloatInterleaved(buf48, frames48, currentGain = 1f, targetGain = 1f, smoothingCoeff = 1f)
+      val lufs48 = LoudnessMeter.measureInterleavedFloatLufs(buf48, frames48, 48000)
+
+      assertTrue(
+        "Sample-rate LUFS drift for $sound: 44.1kHz=${"%.2f".format(lufs44)} vs 48kHz=${"%.2f".format(lufs48)}",
+        abs(lufs44 - lufs48) < 0.75,
+      )
+    }
+  }
+
+  @Test
+  fun phoneSpeakerMode_attenuatesSubsonicBassAndGreyNoiseAdaptsToVolume() {
+    val sr = 48000
+    val frames = sr * 4
+
+    // 1. Phone Speaker Mode (80 Hz HPF) cuts ultra-low subsonic energy (<80 Hz) on Brown noise
+    val fullRangeBuf = FloatArray(frames * 2)
+    AmbientSoundSynthesizer.createStream(
+      AmbientSound.BROWN_NOISE,
+      sampleRate = sr,
+      seed = 4242L,
+      config = AmbientDspConfig(phoneSpeakerMode = false),
+    ).renderFloatInterleaved(fullRangeBuf, frames, 1f, 1f, 1f)
+
+    val speakerBuf = FloatArray(frames * 2)
+    AmbientSoundSynthesizer.createStream(
+      AmbientSound.BROWN_NOISE,
+      sampleRate = sr,
+      seed = 4242L,
+      config = AmbientDspConfig(phoneSpeakerMode = true),
+    ).renderFloatInterleaved(speakerBuf, frames, 1f, 1f, 1f)
+
+    val subsonicFull = measureLowBandEnergy(fullRangeBuf, frames, sr, cutoffHz = 70.0)
+    val subsonicSpeaker = measureLowBandEnergy(speakerBuf, frames, sr, cutoffHz = 70.0)
+    assertTrue(
+      "Phone speaker mode should meaningfully attenuate <70 Hz subsonic rumble (full=$subsonicFull speaker=$subsonicSpeaker)",
+      subsonicSpeaker < subsonicFull * 0.45,
+    )
+
+    // 2. Grey noise dynamic ISO 226 compensation: whisper-quiet has stronger bass-to-mid lift than high volume
+    val quietGrey = FloatArray(frames * 2)
+    AmbientSoundSynthesizer.createStream(
+      AmbientSound.GREY_NOISE,
+      sampleRate = sr,
+      seed = 777L,
+      config = AmbientDspConfig(phoneSpeakerMode = false, volumeFraction = 0.20f),
+    ).renderFloatInterleaved(quietGrey, frames, 1f, 1f, 1f)
+
+    val loudGrey = FloatArray(frames * 2)
+    AmbientSoundSynthesizer.createStream(
+      AmbientSound.GREY_NOISE,
+      sampleRate = sr,
+      seed = 777L,
+      config = AmbientDspConfig(phoneSpeakerMode = false, volumeFraction = 1.0f),
+    ).renderFloatInterleaved(loudGrey, frames, 1f, 1f, 1f)
+
+    val quietLow = measureLowBandEnergy(quietGrey, frames, sr, cutoffHz = 220.0)
+    val loudLow = measureLowBandEnergy(loudGrey, frames, sr, cutoffHz = 220.0)
+    assertTrue(
+      "Grey noise should provide deeper low-end compensation at quiet volume than loud volume (quietLow=$quietLow loudLow=$loudLow)",
+      quietLow > loudLow * 1.25,
+    )
+    val quietLufs = LoudnessMeter.measureInterleavedFloatLufs(quietGrey, frames, sr)
+    val loudLufs = LoudnessMeter.measureInterleavedFloatLufs(loudGrey, frames, sr)
+    assertTrue(
+      "Grey noise LUFS should remain stable across dynamic contour shift (quiet=$quietLufs loud=$loudLufs)",
+      abs(quietLufs - loudLufs) < 1.2,
+    )
+  }
+
+  @Test
+  fun logarithmicFadeRamp_andAutoFadeTimer_behaveCorrectly() {
+    // Logarithmic fade-out curve: exact endpoints, strictly monotonic, perceptually gentle at low end
+    assertEquals(0f, AmbientSoundSynthesizer.computeLogarithmicFadeGain(0f), 1e-6f)
+    assertEquals(1f, AmbientSoundSynthesizer.computeLogarithmicFadeGain(1f), 1e-6f)
+    val halfGain = AmbientSoundSynthesizer.computeLogarithmicFadeGain(0.5f)
+    val quarterGain = AmbientSoundSynthesizer.computeLogarithmicFadeGain(0.25f)
+    assertTrue("Logarithmic fade at 50% time should be quieter than linear 0.5 (~-21 dB ≈ 0.08): $halfGain", halfGain in 0.05f..0.15f)
+    assertTrue("Logarithmic fade must be strictly increasing: quarter=$quarterGain half=$halfGain", quarterGain < halfGain)
+
+    // Timed 10-minute session with 30s fade-out, no auto-stop
+    assertEquals(
+      1f,
+      MeditationTimerService.computeAmbientFadeMultiplier(
+        elapsedMs = 500_000L,
+        totalDurationMs = 600_000L,
+        fadeOutSec = 30,
+        autoStopMin = 0,
+      ),
+      1e-5f,
+    )
+    val midFade = MeditationTimerService.computeAmbientFadeMultiplier(
+      elapsedMs = 585_000L,
+      totalDurationMs = 600_000L,
+      fadeOutSec = 30,
+      autoStopMin = 0,
+    )
+    assertEquals(AmbientSoundSynthesizer.computeLogarithmicFadeGain(0.5f), midFade, 1e-4f)
+
+    // Open session (totalDurationMs = null) with 30-minute auto-fade and 60s ramp
+    assertEquals(
+      1f,
+      MeditationTimerService.computeAmbientFadeMultiplier(
+        elapsedMs = 20 * 60_000L,
+        totalDurationMs = null,
+        fadeOutSec = 60,
+        autoStopMin = 30,
+      ),
+      1e-5f,
+    )
+    val openMidFade = MeditationTimerService.computeAmbientFadeMultiplier(
+      elapsedMs = (30 * 60 - 30) * 1000L,
+      totalDurationMs = null,
+      fadeOutSec = 60,
+      autoStopMin = 30,
+    )
+    assertEquals(AmbientSoundSynthesizer.computeLogarithmicFadeGain(0.5f), openMidFade, 1e-4f)
+    assertEquals(
+      0f,
+      MeditationTimerService.computeAmbientFadeMultiplier(
+        elapsedMs = 30 * 60_000L,
+        totalDurationMs = null,
+        fadeOutSec = 60,
+        autoStopMin = 30,
+      ),
+      1e-5f,
+    )
   }
 
   @Test
   fun ambientStreams_generateInfiniteNonRepeatingAudioAndSmoothVolumeCurve() {
     val frames = AmbientSoundSynthesizer.SAMPLE_RATE * 2 // 2 seconds per block
-    val block1 = ShortArray(frames * 2)
-    val block2 = ShortArray(frames * 2)
+    val block1 = FloatArray(frames * 2)
+    val block2 = FloatArray(frames * 2)
 
-    listOf(
-      AmbientSound.RAIN,
-      AmbientSound.STREAM,
-      AmbientSound.BROWN_NOISE,
-      AmbientSound.PINK_NOISE,
-    ).forEach { sound ->
+    AmbientSound.entries.filter { it != AmbientSound.SILENCE }.forEach { sound ->
       val stream = AmbientSoundSynthesizer.createStream(sound, seed = 12345L)
-      val g1 = stream.renderInterleaved(block1, frames, currentGain = 0f, targetGain = 1f, smoothingCoeff = 0.001f)
-      val g2 = stream.renderInterleaved(block2, frames, currentGain = g1, targetGain = 1f, smoothingCoeff = 0.001f)
+      val g1 = stream.renderFloatInterleaved(block1, frames, currentGain = 0f, targetGain = 1f, smoothingCoeff = 0.001f)
+      val g2 = stream.renderFloatInterleaved(block2, frames, currentGain = g1, targetGain = 1f, smoothingCoeff = 0.001f)
       assertTrue("Gain should converge smoothly toward 1.0 for $sound", g1 > 0.9f && g2 > 0.99f)
       assertFalse("Infinite stream repeated identically for $sound", block1.contentEquals(block2))
     }
@@ -414,17 +584,24 @@ class ExampleUnitTest {
 
   @Test
   fun bellsAndAmbients_arePsychoacousticallyBalancedInLoudness() {
-    val ambientRmsMap = listOf(
-      AmbientSound.RAIN,
-      AmbientSound.STREAM,
-      AmbientSound.BROWN_NOISE,
-      AmbientSound.PINK_NOISE,
-    ).associateWith { sound ->
-      analyzeStereoPcm(AmbientSoundSynthesizer.synthesizeStereoLoop(sound)).rms
+    val sr = BellSynthesizer.SAMPLE_RATE
+    val ambientFrames = sr * 6
+    val ambientLufsAt100Map = AmbientSound.entries.filter { it != AmbientSound.SILENCE }.associateWith { sound ->
+      val buf = FloatArray(ambientFrames * 2)
+      AmbientSoundSynthesizer.createStream(sound, sampleRate = sr, seed = 101L)
+        .renderFloatInterleaved(buf, ambientFrames, 1f, 1f, 1f)
+      val monitorGain = AcousticAudioEngine.AMBIENT_MONITOR_MAKEUP
+      for (i in buf.indices) buf[i] *= monitorGain
+      LoudnessMeter.measureInterleavedFloatLufs(buf, ambientFrames, sr)
     }
-    val meanAmbientRms = ambientRmsMap.values.average()
+    val meanAmbientAt100Lufs = ambientLufsAt100Map.values.average()
+    val duckedAmbientAt100Lufs = meanAmbientAt100Lufs + 20.0 * kotlin.math.log10(AcousticAudioEngine.BELL_DUCK_FLOOR.toDouble())
+    val defaultBellGainDb = 20.0 * kotlin.math.log10(AcousticAudioEngine.computePerceptualBellGain(0.70f).toDouble())
+    val endBellGainDb = 20.0 * kotlin.math.log10(0.92)
+    val intervalBellGainDb = 20.0 * kotlin.math.log10(0.72)
 
     val bellStrikeRms = mutableMapOf<BellSound, Double>()
+    val endBellAt100Lufs = mutableMapOf<BellSound, Double>()
     listOf(
       BellSound.TIBETAN_BOWL,
       BellSound.ZEN_GONG,
@@ -436,26 +613,48 @@ class ExampleUnitTest {
       assertTrue("Empty PCM for $bell", pcm.isNotEmpty())
       // Measure active strike window (1.0s for resonant bells, 0.12s for woodblock)
       val windowSec = if (bell == BellSound.WOODBLOCK) 0.12 else 1.0
-      val windowSamples = (windowSec * BellSynthesizer.SAMPLE_RATE * 2).toInt().coerceAtMost(pcm.size)
+      val windowFrames = (windowSec * sr).toInt().coerceAtMost(pcm.size / 2)
+      val windowSamples = windowFrames * 2
+      val floatWindow = FloatArray(windowSamples)
       var sumSq = 0.0
       var peak = 0
       for (i in 0 until windowSamples) {
         val v = pcm[i].toDouble()
+        floatWindow[i] = (v / 32768.0).toFloat()
         sumSq += v * v
         peak = maxOf(peak, abs(pcm[i].toInt()))
       }
       val strikeRms = sqrt(sumSq / windowSamples)
       bellStrikeRms[bell] = strikeRms
+      val rawStrikeLufs = LoudnessMeter.measureInterleavedFloatLufs(floatWindow, windowFrames, sr)
+      val endLufsAt100 = rawStrikeLufs + endBellGainDb
+      endBellAt100Lufs[bell] = endLufsAt100
 
-      // Every bell must stay well below harsh clipping and in line with ambient loudness
-      assertTrue("Bell $bell peak too loud ($peak): strikeRms=$strikeRms ambientMean=$meanAmbientRms", peak <= 18500)
+      // 1. Every bell must stay well below harsh clipping
+      assertTrue("Bell $bell peak too loud ($peak): strikeRms=$strikeRms", peak <= 18500)
+
+      // 2. At equal sliders (e.g. 100%/100% or 70%/70%), every ending bell sits gently +1.0..+4.5 LU
+      // above the continuous ambient bed — unmistakable yet never startling.
+      val deltaMatched = endLufsAt100 - meanAmbientAt100Lufs
       assertTrue(
-        "Bell $bell overpowers ambient sound (strikeRms=$strikeRms vs ambientMean=$meanAmbientRms) allBells=$bellStrikeRms ambients=$ambientRmsMap",
-        strikeRms <= meanAmbientRms * 1.35,
+        "Bell $bell out of sweet spot at equal sliders (delta=${"%.2f".format(deltaMatched)} LU, bell=$endLufsAt100 ambient=$meanAmbientAt100Lufs)",
+        deltaMatched in 1.0..4.5,
       )
+
+      // 3. Even if a meditator cranks ambient to 100% while leaving bell at default 70%,
+      // the ending bell stays within ~3.8 LU of the faded-out ambient bed (never too quiet),
+      // and interval chimes still sit above the -6 dB ducked ambient bed.
+      val endLufsAtDefault70 = endLufsAt100 + defaultBellGainDb
+      val deltaMaxAmbientEndBell = endLufsAtDefault70 - meanAmbientAt100Lufs
       assertTrue(
-        "Bell $bell too quiet to hear over ambient (strikeRms=$strikeRms vs ambientMean=$meanAmbientRms) allBells=$bellStrikeRms ambients=$ambientRmsMap",
-        strikeRms >= meanAmbientRms * 0.42,
+        "Bell $bell too quiet or too loud when ambient is 100% and bell is default 70% (delta=${"%.2f".format(deltaMaxAmbientEndBell)} LU)",
+        deltaMaxAmbientEndBell in -4.0..1.0,
+      )
+
+      val intervalLufsAtDefault70 = rawStrikeLufs + intervalBellGainDb + defaultBellGainDb
+      assertTrue(
+        "Interval bell $bell buried under ducked 100% ambient (interval=${"%.2f".format(intervalLufsAtDefault70)} vs duckedAmbient=${"%.2f".format(duckedAmbientAt100Lufs)})",
+        intervalLufsAtDefault70 >= duckedAmbientAt100Lufs - 0.5,
       )
     }
 
@@ -470,6 +669,20 @@ class ExampleUnitTest {
     )
   }
 
+  private fun measureLowBandEnergy(stereoFloat: FloatArray, frameCount: Int, sampleRate: Int, cutoffHz: Double): Double {
+    val alpha = 1.0 - kotlin.math.exp(-2.0 * kotlin.math.PI * cutoffHz / sampleRate.toDouble())
+    var lp = 0.0
+    var sumSq = 0.0
+    var i = 0
+    for (f in 0 until frameCount) {
+      val mono = 0.5 * (stereoFloat[i].toDouble() + stereoFloat[i + 1].toDouble())
+      lp += alpha * (mono - lp)
+      sumSq += lp * lp
+      i += 2
+    }
+    return sumSq / frameCount.coerceAtLeast(1)
+  }
+
   private data class AcousticMetrics(
     val rms: Double,
     val peak: Int,
@@ -482,8 +695,11 @@ class ExampleUnitTest {
     val highShare: Double,
   )
 
-  private fun analyzeStereoPcm(pcm: ShortArray): AcousticMetrics {
-    val sr = AmbientSoundSynthesizer.SAMPLE_RATE.toDouble()
+  private fun analyzeStereoPcm(
+    pcm: ShortArray,
+    sampleRate: Int = AmbientSoundSynthesizer.SAMPLE_RATE,
+  ): AcousticMetrics {
+    val sr = sampleRate.toDouble()
     val alphaLow = 1.0 - kotlin.math.exp(-2.0 * kotlin.math.PI * 300.0 / sr)
     val alphaMid = 1.0 - kotlin.math.exp(-2.0 * kotlin.math.PI * 2200.0 / sr)
 

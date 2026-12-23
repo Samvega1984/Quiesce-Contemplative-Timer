@@ -27,6 +27,10 @@ data class UserPreferences(
     val activePresetId: Long = 1L,
     val bellVolume: Float = 0.70f,
     val ambientVolume: Float = 0.65f,
+    val ambientFadeOutSec: Int = 30,
+    val ambientAutoStopMin: Int = 0,
+    val ambientSpeakerOptimization: Boolean = true,
+    val ambientBreathModulation: Boolean = false,
     val autoDndEnabled: Boolean = false,
     val pauseOnInterruption: Boolean = true,
     val overtimeEnabled: Boolean = false,
@@ -99,6 +103,10 @@ class UserPreferencesRepository(private val context: Context) {
         val ACTIVE_PRESET_ID = longPreferencesKey("active_preset_id")
         val BELL_VOLUME = floatPreferencesKey("bell_volume")
         val AMBIENT_VOLUME = floatPreferencesKey("ambient_volume")
+        val AMBIENT_FADE_OUT_SEC = intPreferencesKey("ambient_fade_out_sec")
+        val AMBIENT_AUTO_STOP_MIN = intPreferencesKey("ambient_auto_stop_min")
+        val AMBIENT_SPEAKER_OPTIMIZATION = booleanPreferencesKey("ambient_speaker_optimization")
+        val AMBIENT_BREATH_MODULATION = booleanPreferencesKey("ambient_breath_modulation")
         val AUTO_DND_ENABLED = booleanPreferencesKey("auto_dnd_enabled")
         val PAUSE_ON_INTERRUPTION = booleanPreferencesKey("pause_on_interruption")
         val OVERTIME_ENABLED = booleanPreferencesKey("overtime_enabled")
@@ -173,6 +181,10 @@ class UserPreferencesRepository(private val context: Context) {
             activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: 1L,
             bellVolume = (prefs[Keys.BELL_VOLUME] ?: 0.70f).coerceIn(0f, 1f),
             ambientVolume = (prefs[Keys.AMBIENT_VOLUME] ?: 0.65f).coerceIn(0f, 1f),
+            ambientFadeOutSec = (prefs[Keys.AMBIENT_FADE_OUT_SEC] ?: 30).coerceIn(10, 60),
+            ambientAutoStopMin = (prefs[Keys.AMBIENT_AUTO_STOP_MIN] ?: 0).coerceIn(0, 120),
+            ambientSpeakerOptimization = prefs[Keys.AMBIENT_SPEAKER_OPTIMIZATION] ?: true,
+            ambientBreathModulation = prefs[Keys.AMBIENT_BREATH_MODULATION] ?: false,
             autoDndEnabled = prefs[Keys.AUTO_DND_ENABLED] ?: false,
             pauseOnInterruption = prefs[Keys.PAUSE_ON_INTERRUPTION] ?: true,
             overtimeEnabled = prefs[Keys.OVERTIME_ENABLED] ?: false,
@@ -227,6 +239,22 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAmbientVolume(volume: Float) {
         context.stillnessDataStore.edit { it[Keys.AMBIENT_VOLUME] = volume.coerceIn(0f, 1f) }
+    }
+
+    suspend fun setAmbientFadeOutSec(seconds: Int) {
+        context.stillnessDataStore.edit { it[Keys.AMBIENT_FADE_OUT_SEC] = seconds.coerceIn(10, 60) }
+    }
+
+    suspend fun setAmbientAutoStopMin(minutes: Int) {
+        context.stillnessDataStore.edit { it[Keys.AMBIENT_AUTO_STOP_MIN] = minutes.coerceIn(0, 120) }
+    }
+
+    suspend fun setAmbientSpeakerOptimization(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.AMBIENT_SPEAKER_OPTIMIZATION] = enabled }
+    }
+
+    suspend fun setAmbientBreathModulation(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.AMBIENT_BREATH_MODULATION] = enabled }
     }
 
     suspend fun setAutoDndEnabled(enabled: Boolean) {
@@ -490,6 +518,10 @@ class UserPreferencesRepository(private val context: Context) {
             }
             restored.bellVolume?.let { prefs[Keys.BELL_VOLUME] = it.coerceIn(0f, 1f) }
             restored.ambientVolume?.let { prefs[Keys.AMBIENT_VOLUME] = it.coerceIn(0f, 1f) }
+            restored.ambientFadeOutSec?.let { prefs[Keys.AMBIENT_FADE_OUT_SEC] = it.coerceIn(10, 60) }
+            restored.ambientAutoStopMin?.let { prefs[Keys.AMBIENT_AUTO_STOP_MIN] = it.coerceIn(0, 120) }
+            restored.ambientSpeakerOptimization?.let { prefs[Keys.AMBIENT_SPEAKER_OPTIMIZATION] = it }
+            restored.ambientBreathModulation?.let { prefs[Keys.AMBIENT_BREATH_MODULATION] = it }
             restored.autoDndEnabled?.let { prefs[Keys.AUTO_DND_ENABLED] = it }
             restored.pauseOnInterruption?.let { prefs[Keys.PAUSE_ON_INTERRUPTION] = it }
             restored.overtimeEnabled?.let { prefs[Keys.OVERTIME_ENABLED] = it }

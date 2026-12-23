@@ -27,6 +27,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.StillnessApplication
 import com.example.audio.AcousticAudioEngine
+import com.example.audio.AmbientSoundSynthesizer
 import com.example.audio.AudioRoutingHelper
 import com.example.audio.BellSynthesizer
 import com.example.data.local.MeditationPreset
@@ -38,7 +39,6 @@ import com.example.data.model.SessionStageCodec
 import com.example.data.model.WatchBridgeMode
 import com.example.data.stats.StreakCalculator
 import com.example.widget.StillnessWidgetUpdater
-import kotlin.math.cos
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +78,9 @@ class MeditationTimerService : Service() {
     private var watchCueOnStart: Boolean = true
     private var watchCueOnInterval: Boolean = true
     private var watchCueOnEnd: Boolean = true
+    private var ambientFadeOutSec: Int = 30
+    private var ambientAutoStopMin: Int = 0
+    private var ambientAutoStopped: Boolean = false
 
     private var phaseEndRealtime: Long = 0L
     private var pausedRemainingMillis: Long = 0L
@@ -206,6 +209,7 @@ class MeditationTimerService : Service() {
         val am = audioManager ?: return
         val prevEffectiveSilent = isEffectivelySilent()
         headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(am)
+        app.audioEngine.setHeadphonesConnected(headphonesConnected)
         val nowEffectiveSilent = isEffectivelySilent()
         if (!sessionInitialized || !TimerStateHolder.state.value.isActiveSession) return
         val preset = activePreset ?: return
@@ -214,7 +218,10 @@ class MeditationTimerService : Service() {
             if (nowEffectiveSilent) {
                 app.audioEngine.fadeOutBells()
                 app.audioEngine.stopAmbient()
-            } else if (currentPhase == TimerPhase.RUNNING && preset.ambientSoundEnum != AmbientSound.SILENCE) {
+            } else if (currentPhase == TimerPhase.RUNNING &&
+                preset.ambientSoundEnum != AmbientSound.SILENCE &&
+                !ambientAutoStopped
+            ) {
                 app.audioEngine.startAmbient(preset.ambientSoundEnum)
             }
         }
@@ -230,6 +237,14 @@ class MeditationTimerService : Service() {
 
                 app.audioEngine.setBellVolume(prefs.bellVolume)
                 app.audioEngine.setAmbientVolume(prefs.ambientVolume)
+                app.audioEngine.setAmbientSpeakerOptimization(prefs.ambientSpeakerOptimization)
+                app.audioEngine.setAmbientBreathModulation(
+                    enabled = prefs.ambientBreathModulation,
+                    inhaleSec = prefs.breathInhaleSec,
+                    exhaleSec = prefs.breathExhaleSec,
+                )
+                ambientFadeOutSec = prefs.ambientFadeOutSec
+                ambientAutoStopMin = prefs.ambientAutoStopMin
                 vibrationFallback = prefs.vibrationFallback
                 overtimeEnabled = preset.effectiveOvertime(prefs.overtimeEnabled)
                 healthConnectEnabled = prefs.healthConnectEnabled
@@ -239,12 +254,16 @@ class MeditationTimerService : Service() {
                 silentMode = prefs.silentMode
                 headphonesOnlyAudio = prefs.headphonesOnlyAudio
                 headphonesConnected = audioManager?.let { AudioRoutingHelper.isHeadphonesConnected(it) } ?: false
+                app.audioEngine.setHeadphonesConnected(headphonesConnected)
                 val nowEffectiveSilent = isEffectivelySilent()
                 if (nowEffectiveSilent != prevEffectiveSilent) {
                     if (nowEffectiveSilent) {
                         app.audioEngine.fadeOutBells()
                         app.audioEngine.stopAmbient()
-                    } else if (currentPhase == TimerPhase.RUNNING && preset.ambientSoundEnum != AmbientSound.SILENCE) {
+                    } else if (currentPhase == TimerPhase.RUNNING &&
+                        preset.ambientSoundEnum != AmbientSound.SILENCE &&
+                        !ambientAutoStopped
+                    ) {
                         app.audioEngine.startAmbient(preset.ambientSoundEnum)
                     }
                 }
@@ -383,8 +402,18 @@ class MeditationTimerService : Service() {
             watchCueOnStart = prefs.watchCueOnStart
             watchCueOnInterval = prefs.watchCueOnInterval
             watchCueOnEnd = prefs.watchCueOnEnd
+            ambientFadeOutSec = prefs.ambientFadeOutSec
+            ambientAutoStopMin = prefs.ambientAutoStopMin
+            ambientAutoStopped = false
+            app.audioEngine.setHeadphonesConnected(headphonesConnected)
             app.audioEngine.setBellVolume(prefs.bellVolume)
             app.audioEngine.setAmbientVolume(prefs.ambientVolume)
+            app.audioEngine.setAmbientSpeakerOptimization(prefs.ambientSpeakerOptimization)
+            app.audioEngine.setAmbientBreathModulation(
+                enabled = prefs.ambientBreathModulation,
+                inhaleSec = prefs.breathInhaleSec,
+                exhaleSec = prefs.breathExhaleSec,
+            )
             app.audioEngine.setAmbientDucked(false)
             app.audioEngine.setAmbientEndingFade(1.0f)
 
@@ -470,6 +499,7 @@ class MeditationTimerService : Service() {
         val nowRealtime = SystemClock.elapsedRealtime()
         val stages = preset.stages
         lastStageIndex = 0
+        ambientAutoStopped = false
         app.audioEngine.setAmbientEndingFade(1.0f)
         if (preset.isFreeSit) {
             freeSitAccumulatedMillis = 0L
@@ -605,6 +635,21 @@ class MeditationTimerService : Service() {
                         .coerceAtLeast(0L)
                     val elapsedSec = (elapsedMs / 1000L).toInt()
 
+                    // Optional REM-safe logarithmic ambient fade-out timer for Open Sessions
+                    if (preset.ambientSoundEnum != AmbientSound.SILENCE && !ambientAutoStopped && ambientAutoStopMin > 0) {
+                        val fadeMult = computeAmbientFadeMultiplier(
+                            elapsedMs = elapsedMs,
+                            totalDurationMs = null,
+                            fadeOutSec = ambientFadeOutSec,
+                            autoStopMin = ambientAutoStopMin,
+                        )
+                        app.audioEngine.setAmbientEndingFade(fadeMult)
+                        if (fadeMult <= 0.0005f) {
+                            ambientAutoStopped = true
+                            app.audioEngine.stopAmbient()
+                        }
+                    }
+
                     // Periodic fixed or random mindfulness chimes in Free Sit mode
                     when (preset.intervalModeEnum) {
                         IntervalMode.FIXED -> {
@@ -701,14 +746,18 @@ class MeditationTimerService : Service() {
                         lastStageIndex = stageIdx
                     }
 
-                    // Smooth 18-second cosine ambient fade-out right before the ending bell
-                    if (preset.ambientSoundEnum != AmbientSound.SILENCE && preset.durationSec >= 45) {
-                        if (remaining <= AMBIENT_ENDING_FADE_MS) {
-                            val frac = (remaining.toFloat() / AMBIENT_ENDING_FADE_MS.toFloat()).coerceIn(0f, 1f)
-                            val eased = 0.5f - 0.5f * cos(frac * Math.PI).toFloat()
-                            app.audioEngine.setAmbientEndingFade(eased)
-                        } else {
-                            app.audioEngine.setAmbientEndingFade(1.0f)
+                    // Slow logarithmic ambient fade-out before ending bell (or earlier auto-stop timer)
+                    if (preset.ambientSoundEnum != AmbientSound.SILENCE && !ambientAutoStopped) {
+                        val fadeMult = computeAmbientFadeMultiplier(
+                            elapsedMs = elapsedMs,
+                            totalDurationMs = totalMs,
+                            fadeOutSec = ambientFadeOutSec,
+                            autoStopMin = ambientAutoStopMin,
+                        )
+                        app.audioEngine.setAmbientEndingFade(fadeMult)
+                        if (ambientAutoStopMin > 0 && fadeMult <= 0.0005f && remaining > 1000L) {
+                            ambientAutoStopped = true
+                            app.audioEngine.stopAmbient()
                         }
                     }
 
@@ -1095,7 +1144,10 @@ class MeditationTimerService : Service() {
                 } else {
                     phaseEndRealtime = now + pausedRemainingMillis
                 }
-                if (!isEffectivelySilent() && preset.ambientSoundEnum != AmbientSound.SILENCE) {
+                if (!isEffectivelySilent() &&
+                    preset.ambientSoundEnum != AmbientSound.SILENCE &&
+                    !ambientAutoStopped
+                ) {
                     app.audioEngine.startAmbient(preset.ambientSoundEnum)
                 }
                 TimerStateHolder.update {
@@ -1919,12 +1971,39 @@ class MeditationTimerService : Service() {
     }
 
     companion object {
-        const val AMBIENT_ENDING_FADE_MS = 18_000L
+        const val AMBIENT_ENDING_FADE_MS = 30_000L
         private const val WAKELOCK_TIMEOUT_MS = 2 * 60 * 60 * 1000L // 2h rolling cap
         private const val WAKELOCK_RENEW_INTERVAL_MS = 90 * 60 * 1000L // renew every 90m
         const val CHANNEL_ID = "stillness_timer_channel"
         const val CHANNEL_ID_AOD = "stillness_timer_aod_channel"
         const val NOTIFICATION_ID = 1001
+
+        /**
+         * Computes the smooth logarithmic ambient fade-out multiplier for both timed sessions
+         * and open sessions with an optional REM-safe auto-stop timer.
+         */
+        internal fun computeAmbientFadeMultiplier(
+            elapsedMs: Long,
+            totalDurationMs: Long?,
+            fadeOutSec: Int,
+            autoStopMin: Int,
+        ): Float {
+            val autoStopMs = if (autoStopMin > 0) autoStopMin.coerceIn(1, 120) * 60_000L else null
+            val effectiveCutoffMs = when {
+                totalDurationMs != null && autoStopMs != null -> minOf(totalDurationMs, autoStopMs)
+                totalDurationMs != null -> totalDurationMs
+                autoStopMs != null -> autoStopMs
+                else -> return 1.0f
+            }
+            if (effectiveCutoffMs < 20_000L) return 1.0f
+            val requestedFadeMs = fadeOutSec.coerceIn(10, 60) * 1000L
+            val fadeWindowMs = minOf(requestedFadeMs, effectiveCutoffMs / 2L).coerceAtLeast(5_000L)
+            val remainingMs = (effectiveCutoffMs - elapsedMs).coerceAtLeast(0L)
+            if (remainingMs <= 0L) return 0f
+            if (remainingMs >= fadeWindowMs) return 1.0f
+            val fractionRemaining = (remainingMs.toFloat() / fadeWindowMs.toFloat()).coerceIn(0f, 1f)
+            return AmbientSoundSynthesizer.computeLogarithmicFadeGain(fractionRemaining)
+        }
 
         /**
          * Computes how long the foreground service and wake lock must stay alive after triggering

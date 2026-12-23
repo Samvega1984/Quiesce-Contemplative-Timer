@@ -54,6 +54,7 @@ data class StillnessUiState(
     val statusMessage: String? = null,
     val canUndoDelete: Boolean = false,
     val watchTestCountdownSec: Int? = null,
+    val previewingAmbient: AmbientSound? = null,
 )
 
 class StillnessViewModel(application: Application) : AndroidViewModel(application) {
@@ -139,7 +140,8 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         derivedCoreFlow,
         TimerStateHolder.state,
         statusFlow,
-    ) { core, timer, status ->
+        audioEngine.previewingAmbient,
+    ) { core, timer, status, previewAmbient ->
         StillnessUiState(
             presets = core.presets,
             activePreset = core.activePreset,
@@ -155,6 +157,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             statusMessage = status.message,
             canUndoDelete = status.canUndo,
             watchTestCountdownSec = status.watchTestCountdownSec,
+            previewingAmbient = previewAmbient,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -443,7 +446,14 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun previewAmbient(sound: AmbientSound) {
         if (TimerStateHolder.state.value.isActiveSession) return
-        audioEngine.setAmbientVolume(uiState.value.preferences.ambientVolume)
+        val prefs = uiState.value.preferences
+        audioEngine.setAmbientVolume(prefs.ambientVolume)
+        audioEngine.setAmbientSpeakerOptimization(prefs.ambientSpeakerOptimization)
+        audioEngine.setAmbientBreathModulation(
+            enabled = prefs.ambientBreathModulation,
+            inhaleSec = prefs.breathInhaleSec,
+            exhaleSec = prefs.breathExhaleSec,
+        )
         audioEngine.previewAmbient(sound)
     }
 
@@ -465,6 +475,37 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         audioEngine.setAmbientVolume(clamped)
         viewModelScope.launch {
             prefsRepo.setAmbientVolume(clamped)
+        }
+    }
+
+    fun setAmbientFadeOutSec(seconds: Int) {
+        viewModelScope.launch {
+            prefsRepo.setAmbientFadeOutSec(seconds)
+        }
+    }
+
+    fun setAmbientAutoStopMin(minutes: Int) {
+        viewModelScope.launch {
+            prefsRepo.setAmbientAutoStopMin(minutes)
+        }
+    }
+
+    fun setAmbientSpeakerOptimization(enabled: Boolean) {
+        audioEngine.setAmbientSpeakerOptimization(enabled)
+        viewModelScope.launch {
+            prefsRepo.setAmbientSpeakerOptimization(enabled)
+        }
+    }
+
+    fun setAmbientBreathModulation(enabled: Boolean) {
+        val prefs = uiState.value.preferences
+        audioEngine.setAmbientBreathModulation(
+            enabled = enabled,
+            inhaleSec = prefs.breathInhaleSec,
+            exhaleSec = prefs.breathExhaleSec,
+        )
+        viewModelScope.launch {
+            prefsRepo.setAmbientBreathModulation(enabled)
         }
     }
 
@@ -731,6 +772,12 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setBreathCadence(inhaleSec: Int, exhaleSec: Int) {
+        val prefs = uiState.value.preferences
+        audioEngine.setAmbientBreathModulation(
+            enabled = prefs.ambientBreathModulation,
+            inhaleSec = inhaleSec,
+            exhaleSec = exhaleSec,
+        )
         viewModelScope.launch {
             prefsRepo.setBreathCadence(inhaleSec, exhaleSec)
         }
@@ -1045,6 +1092,12 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
                         val updatedPrefs = prefsRepo.getPreferencesOnce()
                         audioEngine.setBellVolume(updatedPrefs.bellVolume)
                         audioEngine.setAmbientVolume(updatedPrefs.ambientVolume)
+                        audioEngine.setAmbientSpeakerOptimization(updatedPrefs.ambientSpeakerOptimization)
+                        audioEngine.setAmbientBreathModulation(
+                            enabled = updatedPrefs.ambientBreathModulation,
+                            inhaleSec = updatedPrefs.breathInhaleSec,
+                            exhaleSec = updatedPrefs.breathExhaleSec,
+                        )
                         if (updatedPrefs.reminderEnabled) {
                             reminderScheduler.scheduleDaily(
                                 updatedPrefs.reminderHour,

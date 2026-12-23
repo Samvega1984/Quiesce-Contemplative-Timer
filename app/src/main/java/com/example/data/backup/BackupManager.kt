@@ -22,6 +22,10 @@ data class RestoredPreferences(
     val dailyGoalSeconds: Int? = null,
     val bellVolume: Float? = null,
     val ambientVolume: Float? = null,
+    val ambientFadeOutSec: Int? = null,
+    val ambientAutoStopMin: Int? = null,
+    val ambientSpeakerOptimization: Boolean? = null,
+    val ambientBreathModulation: Boolean? = null,
     val autoDndEnabled: Boolean? = null,
     val pauseOnInterruption: Boolean? = null,
     val overtimeEnabled: Boolean? = null,
@@ -62,6 +66,10 @@ data class RestoredPreferences(
             dailyGoalSeconds != null ||
             bellVolume != null ||
             ambientVolume != null ||
+            ambientFadeOutSec != null ||
+            ambientAutoStopMin != null ||
+            ambientSpeakerOptimization != null ||
+            ambientBreathModulation != null ||
             autoDndEnabled != null ||
             pauseOnInterruption != null ||
             overtimeEnabled != null ||
@@ -197,6 +205,10 @@ class BackupManager(private val context: Context) {
                     put("daily_goal_seconds", preferences.dailyGoalSeconds)
                     put("bell_volume", preferences.bellVolume.toDouble())
                     put("ambient_volume", preferences.ambientVolume.toDouble())
+                    put("ambient_fade_out_sec", preferences.ambientFadeOutSec)
+                    put("ambient_auto_stop_min", preferences.ambientAutoStopMin)
+                    put("ambient_speaker_optimization", preferences.ambientSpeakerOptimization)
+                    put("ambient_breath_modulation", preferences.ambientBreathModulation)
                     put("auto_dnd", preferences.autoDndEnabled)
                     put("pause_on_interruption", preferences.pauseOnInterruption)
                     put("overtime_enabled", preferences.overtimeEnabled)
@@ -428,6 +440,10 @@ class BackupManager(private val context: Context) {
             dailyGoalSeconds = obj.optNullableInt("daily_goal_seconds")?.coerceIn(0, 180 * 60),
             bellVolume = obj.optNullableFloat("bell_volume")?.coerceIn(0f, 1f),
             ambientVolume = obj.optNullableFloat("ambient_volume")?.coerceIn(0f, 1f),
+            ambientFadeOutSec = obj.optNullableInt("ambient_fade_out_sec")?.coerceIn(10, 60),
+            ambientAutoStopMin = obj.optNullableInt("ambient_auto_stop_min")?.coerceIn(0, 120),
+            ambientSpeakerOptimization = obj.optNullableBoolean("ambient_speaker_optimization"),
+            ambientBreathModulation = obj.optNullableBoolean("ambient_breath_modulation"),
             autoDndEnabled = obj.optNullableBoolean("auto_dnd"),
             pauseOnInterruption = obj.optNullableBoolean("pause_on_interruption"),
             overtimeEnabled = obj.optNullableBoolean("overtime_enabled"),

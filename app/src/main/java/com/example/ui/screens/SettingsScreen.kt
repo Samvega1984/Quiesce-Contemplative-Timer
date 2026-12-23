@@ -102,6 +102,10 @@ fun SettingsScreen(
     onStopPreviewAmbient: () -> Unit,
     onSetBellVolume: (Float) -> Unit,
     onSetAmbientVolume: (Float) -> Unit,
+    onSetAmbientFadeOutSec: (Int) -> Unit,
+    onSetAmbientAutoStopMin: (Int) -> Unit,
+    onSetAmbientSpeakerOptimization: (Boolean) -> Unit,
+    onSetAmbientBreathModulation: (Boolean) -> Unit,
     onSetAutoDnd: (Boolean) -> Unit,
     onRefreshDndPermission: () -> Unit,
     onSetPauseOnInterruption: (Boolean) -> Unit,
@@ -384,6 +388,10 @@ fun SettingsScreen(
                             onStopPreviewAmbient = onStopPreviewAmbient,
                             onSetBellVolume = onSetBellVolume,
                             onSetAmbientVolume = onSetAmbientVolume,
+                            onSetAmbientFadeOutSec = onSetAmbientFadeOutSec,
+                            onSetAmbientAutoStopMin = onSetAmbientAutoStopMin,
+                            onSetAmbientSpeakerOptimization = onSetAmbientSpeakerOptimization,
+                            onSetAmbientBreathModulation = onSetAmbientBreathModulation,
                         )
                     } else {
                         appSettingsItems(
