@@ -19,16 +19,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AllInclusive
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Remove
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -215,7 +212,7 @@ internal fun LazyListScope.sessionSettingsItems(
                     label = { Text("Open") },
                     leadingIcon = {
                         Icon(
-                            Icons.Rounded.AllInclusive,
+                            AppIcons.AllInclusive,
                             contentDescription = null,
                             modifier = Modifier.size(15.dp),
                         )
@@ -266,7 +263,7 @@ internal fun LazyListScope.sessionSettingsItems(
                         },
                         modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease 1 minute")
+                        Icon(AppIcons.Remove, contentDescription = "Decrease 1 minute")
                     }
                     Text(
                         text = "$curMins min",
@@ -482,7 +479,7 @@ internal fun LazyListScope.sessionSettingsItems(
                             .minimumInteractiveComponentSize()
                             .testTag("strike_interval_dec"),
                     ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease strike interval")
+                        Icon(AppIcons.Remove, contentDescription = "Decrease strike interval")
                     }
                     val naturalSec = AcousticAudioEngine.computeStrikeSpacingMs(
                         sound = if (preset.endBellStrikes > 1) preset.endBellEnum else preset.startBellEnum,
@@ -582,7 +579,7 @@ internal fun LazyListScope.sessionSettingsItems(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                    imageVector = AppIcons.VolumeUp,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
@@ -720,6 +717,7 @@ internal fun LazyListScope.sessionSettingsItems(
             selectedAmbient = preset.ambientSoundEnum,
             endBell = preset.endBellEnum,
             previewingAmbient = uiState.previewingAmbient,
+            audioOutputRoute = uiState.audioOutputRoute,
             prefs = prefs,
             onSelectAmbient = { ambient ->
                 onUpdatePreset(preset.copy(ambientSound = ambient.id))

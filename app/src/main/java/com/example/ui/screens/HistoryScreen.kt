@@ -32,17 +32,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.EventAvailable
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Timelapse
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -330,7 +323,7 @@ fun HistoryScreen(
                         ) {
                             if (hideStreak) {
                                 MetricTile(
-                                    icon = Icons.Rounded.CalendarMonth,
+                                    icon = AppIcons.CalendarMonth,
                                     label = "THIS MONTH",
                                     value = "${stats.daysThisMonth}/${stats.daysElapsedThisMonth}",
                                     unit = "days practiced",
@@ -338,7 +331,7 @@ fun HistoryScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 MetricTile(
-                                    icon = Icons.Rounded.EventAvailable,
+                                    icon = AppIcons.EventAvailable,
                                     label = "PAST 7 DAYS",
                                     value = "${stats.daysLast7}/7",
                                     unit = "days practiced",
@@ -347,7 +340,7 @@ fun HistoryScreen(
                                 )
                             } else {
                                 MetricTile(
-                                    icon = Icons.Rounded.LocalFireDepartment,
+                                    icon = AppIcons.LocalFireDepartment,
                                     label = "CURRENT STREAK",
                                     value = "${stats.currentStreak}",
                                     unit = if (stats.currentStreak == 1) "day" else "days",
@@ -355,7 +348,7 @@ fun HistoryScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 MetricTile(
-                                    icon = Icons.Rounded.EmojiEvents,
+                                    icon = AppIcons.EmojiEvents,
                                     label = "LONGEST STREAK",
                                     value = "${stats.longestStreak}",
                                     unit = if (stats.longestStreak == 1) "day" else "days",
@@ -369,7 +362,7 @@ fun HistoryScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             MetricTile(
-                                icon = Icons.Rounded.Timelapse,
+                                icon = AppIcons.Timelapse,
                                 label = "TOTAL TIME",
                                 value = formatHoursMinutes(stats.totalSeconds),
                                 unit = "${stats.totalSessions} sessions",
@@ -387,7 +380,7 @@ fun HistoryScreen(
                                 "min avg"
                             }
                             MetricTile(
-                                icon = Icons.Rounded.Schedule,
+                                icon = AppIcons.Schedule,
                                 label = "AVG SESSION",
                                 value = avgDisplayValue,
                                 unit = avgDisplayUnit,
@@ -833,7 +826,7 @@ private fun SessionLogCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.EditNote,
+                            imageVector = AppIcons.EditNote,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
                             modifier = Modifier.size(16.dp),
@@ -954,7 +947,7 @@ private fun SessionDetailSheet(
                         .size(48.dp)
                         .testTag("detail_duration_minus"),
                 ) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease 1 minute")
+                    Icon(AppIcons.Remove, contentDescription = "Decrease 1 minute")
                 }
                 Text(
                     text = "$durationDraft min",
@@ -1253,7 +1246,7 @@ private fun ManualEntrySheet(
                 contentPadding = PaddingValues(0.dp),
                 modifier = Modifier.size(48.dp),
             ) {
-                Icon(Icons.Rounded.Remove, contentDescription = "Decrease minutes")
+                Icon(AppIcons.Remove, contentDescription = "Decrease minutes")
             }
             Spacer(modifier = Modifier.width(20.dp))
             Text(

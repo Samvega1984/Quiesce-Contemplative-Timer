@@ -44,10 +44,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -765,7 +764,7 @@ private fun OnboardingQuotesStep(
                     .testTag("onboarding_restore_backup_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Upload,
+                    imageVector = AppIcons.Upload,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -959,7 +958,7 @@ private fun OnboardingRhythmStep(
                         .testTag("onboarding_reminder_time_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Schedule,
+                        imageVector = AppIcons.Schedule,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )

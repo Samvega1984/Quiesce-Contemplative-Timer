@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.StillnessApplication
+import com.example.audio.AudioOutputRoute
 import com.example.data.local.MeditationPreset
 import com.example.data.local.MeditationSession
 import com.example.data.model.AmbientSound
@@ -55,6 +56,7 @@ data class StillnessUiState(
     val canUndoDelete: Boolean = false,
     val watchTestCountdownSec: Int? = null,
     val previewingAmbient: AmbientSound? = null,
+    val audioOutputRoute: AudioOutputRoute = AudioOutputRoute.PHONE_SPEAKER,
 )
 
 class StillnessViewModel(application: Application) : AndroidViewModel(application) {
@@ -141,7 +143,8 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         TimerStateHolder.state,
         statusFlow,
         audioEngine.previewingAmbient,
-    ) { core, timer, status, previewAmbient ->
+        audioEngine.outputRoute,
+    ) { core, timer, status, previewAmbient, outputRoute ->
         StillnessUiState(
             presets = core.presets,
             activePreset = core.activePreset,
@@ -158,6 +161,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             canUndoDelete = status.canUndo,
             watchTestCountdownSec = status.watchTestCountdownSec,
             previewingAmbient = previewAmbient,
+            audioOutputRoute = outputRoute,
         )
     }.stateIn(
         scope = viewModelScope,

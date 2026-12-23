@@ -48,7 +48,10 @@ internal abstract class BaseAmbientStream(
     // Stage 6: Optional subtle organic breathing modulation (0.05–0.15 Hz, ±1.5 dB)
     private var breathPhase = 0.0
     private var breathDepthSmoothed = if (initialConfig.breathModulationEnabled) 1.0 else 0.0
-    private val breathToggleAlpha = 1.0 - exp(-1.0 / (0.35 * sampleRate)) // 350 ms smooth engage
+    private val breathToggleControlAlpha = 1.0 - exp(-64.0 / (0.35 * sampleRate)) // 350 ms smooth engage
+    private var breathControlCounter = 0
+    private var curBreathGain = 1.0
+    private var breathGainStep = 0.0
 
     private var tmpL = DoubleArray(1024)
     private var tmpR = DoubleArray(1024)
@@ -78,35 +81,76 @@ internal abstract class BaseAmbientStream(
         index: Int,
     ) {
         val cfg = liveConfig
-        val targetSpeaker = if (cfg.phoneSpeakerMode) 1.0 else 0.0
-        speakerBlend += (targetSpeaker - speakerBlend) * speakerBlendAlpha
-        appliedSpeakerMode = cfg.phoneSpeakerMode
-
-        // Always keep both HPF paths primed for clickless switching between headphones & phone speaker
-        val fullL = fullRangeHpL.process(inL)
-        val fullR = fullRangeHpR.process(inR)
-
-        var spkL = speakerHpL.process(inL)
-        var spkR = speakerHpR.process(inR)
-        if (applySpeakerWarmthShelf) {
-            spkL = speakerWarmthL.process(spkL)
-            spkR = speakerWarmthR.process(spkR)
+        if (cfg.phoneSpeakerMode != appliedSpeakerMode) {
+            // Reset the waking filter branch right before blending it in from 0 weight (clickless)
+            if (cfg.phoneSpeakerMode && speakerBlend <= 1e-5) {
+                speakerHpL.reset()
+                speakerHpR.reset()
+                speakerWarmthL.reset()
+                speakerWarmthR.reset()
+            } else if (!cfg.phoneSpeakerMode && speakerBlend >= 1.0 - 1e-5) {
+                fullRangeHpL.reset()
+                fullRangeHpR.reset()
+            }
+            appliedSpeakerMode = cfg.phoneSpeakerMode
         }
 
-        var postL = fullL + (spkL - fullL) * speakerBlend
-        var postR = fullR + (spkR - fullR) * speakerBlend
+        val targetSpeaker = if (cfg.phoneSpeakerMode) 1.0 else 0.0
+        var postL: Double
+        var postR: Double
+
+        if (targetSpeaker == 0.0 && speakerBlend <= 1e-5) {
+            // Settled on full-range headphones / external speaker: skip inactive speaker filters
+            speakerBlend = 0.0
+            postL = fullRangeHpL.process(inL)
+            postR = fullRangeHpR.process(inR)
+        } else if (targetSpeaker == 1.0 && speakerBlend >= 1.0 - 1e-5) {
+            // Settled on Phone Speaker Mode: skip inactive 25 Hz filter
+            speakerBlend = 1.0
+            var spkL = speakerHpL.process(inL)
+            var spkR = speakerHpR.process(inR)
+            if (applySpeakerWarmthShelf) {
+                spkL = speakerWarmthL.process(spkL)
+                spkR = speakerWarmthR.process(spkR)
+            }
+            postL = spkL
+            postR = spkR
+        } else {
+            // Active 45 ms clickless crossfade between full-range and speaker paths
+            speakerBlend += (targetSpeaker - speakerBlend) * speakerBlendAlpha
+            val fullL = fullRangeHpL.process(inL)
+            val fullR = fullRangeHpR.process(inR)
+            var spkL = speakerHpL.process(inL)
+            var spkR = speakerHpR.process(inR)
+            if (applySpeakerWarmthShelf) {
+                spkL = speakerWarmthL.process(spkL)
+                spkR = speakerWarmthR.process(spkR)
+            }
+            postL = fullL + (spkL - fullL) * speakerBlend
+            postR = fullR + (spkR - fullR) * speakerBlend
+        }
 
         // Optional subtle organic breathing swell (0.05–0.15 Hz, ±1.5 dB)
-        val targetBreathDepth = if (cfg.breathModulationEnabled) 1.0 else 0.0
-        breathDepthSmoothed += (targetBreathDepth - breathDepthSmoothed) * breathToggleAlpha
-        if (breathDepthSmoothed > 1e-4) {
-            breathPhase += 2.0 * PI * cfg.safeBreathRateHz / sampleRate.toDouble()
-            if (breathPhase >= 2.0 * PI) breathPhase -= 2.0 * PI
-            // ±1.5 dB modulation (~0.84 to ~1.19 linear) centered around unity energy
-            val modDb = 1.5 * sin(breathPhase) * breathDepthSmoothed
-            val modGain = 10.0.pow(modDb / 20.0)
-            postL *= modGain
-            postR *= modGain
+        // Evaluated at 64-sample control rate (~750 Hz) with exact linear per-sample interpolation
+        if (breathControlCounter == 0) {
+            val targetBreathDepth = if (cfg.breathModulationEnabled) 1.0 else 0.0
+            breathDepthSmoothed += (targetBreathDepth - breathDepthSmoothed) * breathToggleControlAlpha
+            if (breathDepthSmoothed > 1e-4) {
+                breathPhase += 2.0 * PI * cfg.safeBreathRateHz * 64.0 / sampleRate.toDouble()
+                if (breathPhase >= 2.0 * PI) breathPhase -= 2.0 * PI
+                val modDb = 1.5 * sin(breathPhase) * breathDepthSmoothed
+                val nextGain = 10.0.pow(modDb / 20.0)
+                breathGainStep = (nextGain - curBreathGain) * (1.0 / 64.0)
+            } else {
+                breathDepthSmoothed = 0.0
+                breathGainStep = (1.0 - curBreathGain) * (1.0 / 64.0)
+            }
+        }
+        breathControlCounter = (breathControlCounter + 1) and 63
+        if (breathDepthSmoothed > 0.0 || abs(curBreathGain - 1.0) > 1e-6) {
+            curBreathGain += breathGainStep
+            postL *= curBreathGain
+            postR *= curBreathGain
         }
 
         outL[index] = softLimit(postL)
@@ -303,10 +347,16 @@ internal class GreenNoiseStream(
     private val lpR = BiquadFilter.lowPass(sampleRate, 3500.0, 0.62)
 
     // Uncorrelated slow L/R foliage breeze modulation (0.088 Hz L, 0.112 Hz R, ±1.2 dB)
+    // Evaluated every 64 samples (~750 Hz) with exact linear per-sample interpolation
     private var breezePhaseL = 0.0
     private var breezePhaseR = 1.9
-    private val breezeIncL = 2.0 * PI * 0.088 / sampleRate.toDouble()
-    private val breezeIncR = 2.0 * PI * 0.112 / sampleRate.toDouble()
+    private val breezeControlIncL = 2.0 * PI * 0.088 * 64.0 / sampleRate.toDouble()
+    private val breezeControlIncR = 2.0 * PI * 0.112 * 64.0 / sampleRate.toDouble()
+    private var breezeCounter = 0
+    private var curModL = 1.0
+    private var curModR = 1.0 + 0.135 * sin(1.9)
+    private var modStepL = 0.0
+    private var modStepR = 0.0
 
     // Calibrated to -20.0 LUFS (ITU-R BS.1770-4)
     private val outputTrim = 0.257
@@ -317,17 +367,22 @@ internal class GreenNoiseStream(
 
     override fun renderBlock(outL: DoubleArray, outR: DoubleArray, frameCount: Int) {
         for (i in 0 until frameCount) {
-            breezePhaseL += breezeIncL
-            if (breezePhaseL >= 2.0 * PI) breezePhaseL -= 2.0 * PI
-            breezePhaseR += breezeIncR
-            if (breezePhaseR >= 2.0 * PI) breezePhaseR -= 2.0 * PI
+            if (breezeCounter == 0) {
+                breezePhaseL += breezeControlIncL
+                if (breezePhaseL >= 2.0 * PI) breezePhaseL -= 2.0 * PI
+                breezePhaseR += breezeControlIncR
+                if (breezePhaseR >= 2.0 * PI) breezePhaseR -= 2.0 * PI
+                val nextModL = 1.0 + 0.135 * sin(breezePhaseL)
+                val nextModR = 1.0 + 0.135 * sin(breezePhaseR)
+                modStepL = (nextModL - curModL) * (1.0 / 64.0)
+                modStepR = (nextModR - curModR) * (1.0 / 64.0)
+            }
+            breezeCounter = (breezeCounter + 1) and 63
+            curModL += modStepL
+            curModR += modStepR
 
-            // ±1.2 dB organic breeze sway (~0.87..1.15)
-            val modL = 1.0 + 0.135 * sin(breezePhaseL)
-            val modR = 1.0 + 0.135 * sin(breezePhaseR)
-
-            val gL = lpL.process(peakL.process(hpL.process(pinkL.process(rngL.nextGaussian())))) * outputTrim * modL
-            val gR = lpR.process(peakR.process(hpR.process(pinkR.process(rngR.nextGaussian())))) * outputTrim * modR
+            val gL = lpL.process(peakL.process(hpL.process(pinkL.process(rngL.nextGaussian())))) * outputTrim * curModL
+            val gR = lpR.process(peakR.process(hpR.process(pinkR.process(rngR.nextGaussian())))) * outputTrim * curModR
 
             processMasterStereo(gL, gR, outL, outR, i)
         }

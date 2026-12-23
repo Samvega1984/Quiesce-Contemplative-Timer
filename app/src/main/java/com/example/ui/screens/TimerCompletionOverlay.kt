@@ -32,10 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Replay
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -151,7 +148,7 @@ internal fun CompletionOverlay(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.LocalFireDepartment,
+                            imageVector = AppIcons.LocalFireDepartment,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),
@@ -175,7 +172,7 @@ internal fun CompletionOverlay(
                         .testTag("completion_add_reflection_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.EditNote,
+                        imageVector = AppIcons.EditNote,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )
@@ -208,7 +205,7 @@ internal fun CompletionOverlay(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Outlined.EditNote,
+                                imageVector = AppIcons.EditNote,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                                 modifier = Modifier.size(20.dp),
@@ -287,7 +284,7 @@ internal fun CompletionOverlay(
                     .testTag("completion_sit_again_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Replay,
+                    imageVector = AppIcons.Replay,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )

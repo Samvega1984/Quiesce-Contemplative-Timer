@@ -18,14 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.BrightnessLow
-import androidx.compose.material.icons.rounded.DoNotDisturbOn
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.MoreTime
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material.icons.rounded.Visibility
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -73,13 +66,13 @@ internal fun QuickOptionsStatusPill(
     val breathActive = preferences.breathPacerEnabled
 
     val activeIcons = buildList<Pair<ImageVector, String>> {
-        if (dndActive) add(Icons.Rounded.DoNotDisturbOn to "Auto Do Not Disturb")
-        if (awakeActive) add(Icons.Rounded.BrightnessLow to "Keep screen awake")
-        if (silentActive) add(Icons.Rounded.Vibration to "Silent vibrate only")
-        if (headphonesOnlyActive) add(Icons.Rounded.Headphones to "Headphones only audio")
-        if (highVisActive) add(Icons.Rounded.Visibility to "High visibility")
-        if (overtimeActive) add(Icons.Rounded.MoreTime to "Overtime")
-        if (breathActive) add(Icons.Rounded.Air to "Breath halo")
+        if (dndActive) add(AppIcons.DoNotDisturbOn to "Auto Do Not Disturb")
+        if (awakeActive) add(AppIcons.BrightnessLow to "Keep screen awake")
+        if (silentActive) add(AppIcons.Vibration to "Silent vibrate only")
+        if (headphonesOnlyActive) add(AppIcons.Headphones to "Headphones only audio")
+        if (highVisActive) add(AppIcons.Visibility to "High visibility")
+        if (overtimeActive) add(AppIcons.MoreTime to "Overtime")
+        if (breathActive) add(AppIcons.Air to "Breath halo")
     }
 
     val cdPrefix = stringResource(R.string.cd_quick_sit_options)
@@ -110,7 +103,7 @@ internal fun QuickOptionsStatusPill(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.Tune,
+                imageVector = AppIcons.Tune,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(15.dp),
@@ -192,7 +185,7 @@ internal fun QuickSitOptionsSheet(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             QuickOptionTile(
-                icon = Icons.Rounded.DoNotDisturbOn,
+                icon = AppIcons.DoNotDisturbOn,
                 title = "Auto DND",
                 status = when {
                     !hasDndPermission -> "Allow access"
@@ -210,7 +203,7 @@ internal fun QuickSitOptionsSheet(
                 modifier = Modifier.weight(1f),
             )
             QuickOptionTile(
-                icon = Icons.Rounded.BrightnessLow,
+                icon = AppIcons.BrightnessLow,
                 title = "Keep Awake",
                 status = when {
                     effectiveAwake && activePreset.keepScreenAwake != null -> "Dim · Profile"
@@ -236,7 +229,7 @@ internal fun QuickSitOptionsSheet(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             QuickOptionTile(
-                icon = Icons.Rounded.Visibility,
+                icon = AppIcons.Visibility,
                 title = "High Visibility",
                 status = if (preferences.highVisibilityMode) "Large & bright" else "Standard",
                 active = preferences.highVisibilityMode,
@@ -248,7 +241,7 @@ internal fun QuickSitOptionsSheet(
                 modifier = Modifier.weight(1f),
             )
             QuickOptionTile(
-                icon = Icons.Rounded.Vibration,
+                icon = AppIcons.Vibration,
                 title = "Silent / Vibe",
                 status = if (preferences.silentMode) "Vibrate only" else "Audio bells",
                 active = preferences.silentMode,
@@ -269,7 +262,7 @@ internal fun QuickSitOptionsSheet(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             QuickOptionTile(
-                icon = Icons.Rounded.MoreTime,
+                icon = AppIcons.MoreTime,
                 title = "Overtime",
                 status = when {
                     isFreeSit -> "Timed sessions only"
@@ -288,7 +281,7 @@ internal fun QuickSitOptionsSheet(
                 modifier = Modifier.weight(1f),
             )
             QuickOptionTile(
-                icon = Icons.Rounded.Air,
+                icon = AppIcons.Air,
                 title = "Breath Halo",
                 status = if (preferences.breathPacerEnabled) {
                     "${preferences.breathInhaleSec}s / ${preferences.breathExhaleSec}s"

@@ -4,6 +4,22 @@ All notable changes to **Quiesce — Contemplative Timer** are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [33.0] - 2026-12-23
+
+### Added
+- **Reference-Grade 32-Bit Float Ambient DSP Engine:** Rebuilt offline real-time ambient synthesis with dual-seed `xoshiro256++` stereo decorrelation, Gaussian amplitude shaping, sample-rate-calibrated IIR filters (44.1 / 48 kHz native DAC rates), 25 Hz Butterworth DC/subsonic protection, and 1-LSB TPDF dither on 16-bit fallback.
+- **Eight Equal-Loudness Soundscapes (−20 LUFS):** Added **Green Noise** (500 Hz mid-band with subtle stereo breeze), **Grey Noise** (volume-adaptive inverse ISO 226 equal-loudness contour), **Soft White** (de-sibilated above 8 kHz), and **Velvet Noise** (smooth sparse impulse noise) alongside rebuilt **Rain**, **Stream**, **Brown**, and **Pink** (7-pole Kellet cascade), all loudness-matched with seamless 40 ms crossfades.
+- **Contemplative & Sleep-Health Sound Controls:** Added smooth logarithmic ending fades, configurable **REM-protective auto-fade timers**, optional **breath-synced ambient modulation**, gentle high-volume listening guidance, and a redesigned ambient soundscape card with live preview and inline **Test Bell** balance check.
+- **Bell-Triggered Ambient Ducking:** Ambient soundscapes gently duck by −6 dB when meditation bells strike so bells always remain clear and warm even at high ambient volume.
+
+### Changed
+- **Adaptive Speaker, Bluetooth & Headphone Routing:** Live `AudioDeviceCallback` routing automatically engages **Phone Speaker Mode** (80 Hz subsonic protection + 185 Hz warmth shelf) on built-in phone speakers while delivering full-range 25 Hz audio to headphones, Bluetooth A2DP/LE Audio speakers, USB DACs, AUX, and HDMI—while keeping **Headphones-Only Audio Safety** strictly personal.
+- **Battery & Older-Hardware Optimizations (Zero Quality Impact):** Increased session render chunks to 4096 frames with deeper underrun-safe buffering (keeping low-latency previews in Settings), capped synthesis at 48 kHz, put settled speaker/headphone filters to sleep automatically, and replaced per-sample transcendental calls with exact multiplicative recurrences and control-rate LFO interpolation.
+- **Leaner Builds & Codebase Cleanup:** Replaced `material-icons-extended` with 28 lightweight local Material vector icons (`AppIcons`), removed unused Compose preview dependencies, deleted vestigial template colors, and cleaned up unreferenced strings and legacy audio helpers.
+
+### Fixed
+- **Compiler Warnings:** Removed redundant null checks in `MeditationTimerService` early-stop handling for a zero-warning release build.
+
 ## [30.0] - 2026-12-22
 
 ### Added

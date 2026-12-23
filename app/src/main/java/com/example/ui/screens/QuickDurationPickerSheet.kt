@@ -24,8 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AllInclusive
-import androidx.compose.material.icons.rounded.Remove
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -117,7 +116,7 @@ internal fun QuickDurationPickerSheet(
                 label = { Text("Open Session") },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Rounded.AllInclusive,
+                        imageVector = AppIcons.AllInclusive,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -224,7 +223,7 @@ internal fun QuickDurationPickerSheet(
                             .testTag("duration_minus_button"),
                         contentPadding = PaddingValues(0.dp),
                     ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease 1 minute")
+                        Icon(AppIcons.Remove, contentDescription = "Decrease 1 minute")
                     }
 
                     Column(

@@ -5,6 +5,7 @@ import android.media.AudioManager
 import com.example.audio.AcousticAudioEngine
 import com.example.audio.AmbientDspConfig
 import com.example.audio.AmbientSoundSynthesizer
+import com.example.audio.AudioOutputRoute
 import com.example.audio.AudioRoutingHelper
 import com.example.audio.BellSynthesizer
 import com.example.audio.LoudnessMeter
@@ -1391,6 +1392,38 @@ class ExampleUnitTest {
     assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
     assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_HDMI))
     assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_USB_DEVICE))
+    assertFalse(AudioRoutingHelper.isPersonalHeadphoneType(AudioDeviceInfo.TYPE_BLE_SPEAKER))
+
+    // External full-range outputs (Bluetooth A2DP/BLE speakers, USB DACs, AUX, HDMI) bypass 80 Hz phone speaker cut
+    assertTrue(AudioRoutingHelper.isExternalFullRangeOutputType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+    assertTrue(AudioRoutingHelper.isExternalFullRangeOutputType(AudioDeviceInfo.TYPE_BLE_SPEAKER))
+    assertTrue(AudioRoutingHelper.isExternalFullRangeOutputType(AudioDeviceInfo.TYPE_USB_DEVICE))
+    assertTrue(AudioRoutingHelper.isExternalFullRangeOutputType(AudioDeviceInfo.TYPE_LINE_ANALOG))
+    assertTrue(AudioRoutingHelper.isExternalFullRangeOutputType(AudioDeviceInfo.TYPE_HDMI))
+    assertFalse(AudioRoutingHelper.isExternalFullRangeOutputType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+
+    assertEquals(
+      AudioOutputRoute.PHONE_SPEAKER,
+      AudioRoutingHelper.classifyOutputDeviceTypes(listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)),
+    )
+    assertEquals(
+      AudioOutputRoute.HEADPHONES,
+      AudioRoutingHelper.classifyOutputDeviceTypes(
+        listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_WIRED_HEADPHONES),
+      ),
+    )
+    assertEquals(
+      AudioOutputRoute.EXTERNAL_AUDIO,
+      AudioRoutingHelper.classifyOutputDeviceTypes(
+        listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP),
+      ),
+    )
+    assertEquals(
+      AudioOutputRoute.EXTERNAL_AUDIO,
+      AudioRoutingHelper.classifyOutputDeviceTypes(
+        listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BLE_SPEAKER),
+      ),
+    )
 
     // Face-down blackout hysteresis
     assertFalse(updateFaceDownState(currentlyFaceDown = false, accelZ = 9.8f, proximityNear = false))

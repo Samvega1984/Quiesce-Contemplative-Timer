@@ -52,18 +52,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Stop
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -432,7 +426,7 @@ fun TimerScreen(
                         .testTag("nav_history_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.BarChart,
+                        imageVector = AppIcons.BarChart,
                         contentDescription = stringResource(R.string.cd_history),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -505,7 +499,7 @@ fun TimerScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                imageVector = AppIcons.LocalFireDepartment,
                                 contentDescription = null,
                                 tint = if (uiState.stats.currentStreak > 0) {
                                     MaterialTheme.colorScheme.primary
@@ -588,7 +582,7 @@ fun TimerScreen(
                         )
                         if (uiState.activePreset.ambientSoundEnum != AmbientSound.SILENCE && !uiState.preferences.silentMode) {
                             Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
+                                imageVector = AppIcons.GraphicEq,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(14.dp),
@@ -596,7 +590,7 @@ fun TimerScreen(
                         }
                         if (uiState.activePreset.intervalModeEnum != IntervalMode.OFF) {
                             Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
+                                imageVector = AppIcons.NotificationsActive,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
                                 modifier = Modifier.size(13.dp),
@@ -718,7 +712,7 @@ fun TimerScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                            imageVector = AppIcons.VolumeOff,
                             contentDescription = null,
                             modifier = Modifier.size(15.dp),
                         )
@@ -1265,7 +1259,7 @@ private fun ActiveSessionControls(
                 horizontalArrangement = Arrangement.Center,
             ) {
                 Icon(
-                    imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    imageVector = if (isPaused) Icons.Rounded.PlayArrow else AppIcons.Pause,
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
                 )
@@ -1298,7 +1292,7 @@ private fun ActiveSessionControls(
                 horizontalArrangement = Arrangement.Center,
             ) {
                 Icon(
-                    imageVector = if (isFreeSit) Icons.Rounded.Check else Icons.Rounded.Stop,
+                    imageVector = if (isFreeSit) Icons.Rounded.Check else AppIcons.Stop,
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
                 )

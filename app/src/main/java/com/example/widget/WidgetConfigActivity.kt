@@ -33,8 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.LocalFireDepartment
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -424,7 +423,7 @@ private fun WidgetPreviewCard(
                     ) {
                         if (!hideStreak) {
                             Icon(
-                                Icons.Rounded.LocalFireDepartment,
+                                AppIcons.LocalFireDepartment,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp),
@@ -449,7 +448,7 @@ private fun WidgetPreviewCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (!hideStreak) {
                             Icon(
-                                Icons.Rounded.EmojiEvents,
+                                AppIcons.EmojiEvents,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(11.dp),
@@ -473,7 +472,7 @@ private fun WidgetPreviewCard(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (!hideStreak) {
                                 Icon(
-                                    Icons.Rounded.LocalFireDepartment,
+                                    AppIcons.LocalFireDepartment,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(15.dp),
@@ -488,7 +487,7 @@ private fun WidgetPreviewCard(
                             Spacer(modifier = Modifier.width(8.dp))
                             if (!hideStreak) {
                                 Icon(
-                                    Icons.Rounded.EmojiEvents,
+                                    AppIcons.EmojiEvents,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(13.dp),

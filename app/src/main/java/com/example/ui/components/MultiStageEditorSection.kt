@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Remove
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -199,7 +199,7 @@ fun MultiStageEditorContent(
                                     modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Remove,
+                                        imageVector = AppIcons.Remove,
                                         contentDescription = "Decrease stage ${index + 1} duration",
                                         modifier = Modifier.size(16.dp),
                                     )

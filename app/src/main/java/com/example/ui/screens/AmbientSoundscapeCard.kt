@@ -18,14 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Stop
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -36,7 +33,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -54,11 +49,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
-import com.example.audio.AudioRoutingHelper
+import com.example.audio.AudioOutputRoute
 import com.example.data.model.AmbientCategory
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
@@ -70,6 +62,7 @@ internal fun AmbientSoundscapeCard(
     selectedAmbient: AmbientSound,
     endBell: BellSound,
     previewingAmbient: AmbientSound?,
+    audioOutputRoute: AudioOutputRoute,
     prefs: UserPreferences,
     onSelectAmbient: (AmbientSound) -> Unit,
     onPreviewAmbient: (AmbientSound) -> Unit,
@@ -81,21 +74,6 @@ internal fun AmbientSoundscapeCard(
     onSetAmbientSpeakerOptimization: (Boolean) -> Unit,
     onSetAmbientBreathModulation: (Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var headphonesConnected by remember {
-        mutableStateOf(AudioRoutingHelper.isHeadphonesConnected(context))
-    }
-
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
 
     val naturalSounds = remember {
         AmbientSound.entries.filter { it.category == AmbientCategory.NATURAL }
@@ -143,7 +121,7 @@ internal fun AmbientSoundscapeCard(
                     ) {
                         Icon(
                             imageVector = if (isPreviewingSelected) {
-                                Icons.Rounded.Stop
+                                AppIcons.Stop
                             } else {
                                 Icons.Rounded.PlayArrow
                             },
@@ -260,7 +238,7 @@ internal fun AmbientSoundscapeCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                    imageVector = AppIcons.VolumeUp,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
@@ -313,7 +291,7 @@ internal fun AmbientSoundscapeCard(
                         verticalAlignment = Alignment.Top,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Headphones,
+                            imageVector = AppIcons.Headphones,
                             contentDescription = stringResource(R.string.cd_ambient_safety_note),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
@@ -508,12 +486,16 @@ internal fun AmbientSoundscapeCard(
 
                     SectionDivider()
 
-                    val speakerSubtitle = if (headphonesConnected) {
-                        "Headphones detected — full-range 25 Hz bass active. Switches to 80 Hz protection + warmth on phone speaker."
-                    } else if (prefs.ambientSpeakerOptimization) {
-                        "Active on phone speaker — 80 Hz subsonic guard with subtle 185 Hz warmth prevents distortion."
-                    } else {
-                        "Off — full-range 25 Hz bass output on all speakers."
+                    val speakerSubtitle = when (audioOutputRoute) {
+                        AudioOutputRoute.HEADPHONES ->
+                            "Headphones detected — full-range 25 Hz bass active. Switches to 80 Hz protection + warmth on phone speaker."
+                        AudioOutputRoute.EXTERNAL_AUDIO ->
+                            "External audio detected — full-range 25 Hz bass active. Switches to 80 Hz protection + warmth on phone speaker."
+                        AudioOutputRoute.PHONE_SPEAKER -> if (prefs.ambientSpeakerOptimization) {
+                            "Active on phone speaker — 80 Hz subsonic guard with subtle 185 Hz warmth prevents distortion."
+                        } else {
+                            "Off — full-range 25 Hz bass output on all speakers."
+                        }
                     }
                     SettingsSwitchRow(
                         title = "Phone Speaker Optimization",
@@ -635,7 +617,7 @@ private fun AmbientChoiceChip(
         leadingIcon = if (selected && ambient != AmbientSound.SILENCE) {
             {
                 Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
+                    imageVector = AppIcons.GraphicEq,
                     contentDescription = if (isPreviewing) "Playing preview" else null,
                     modifier = Modifier.size(16.dp),
                 )

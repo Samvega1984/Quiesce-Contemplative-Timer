@@ -12,7 +12,6 @@ val HighVisBorder = Color(0xFF666674)
 
 val SandalwoodGold = Color(0xFFD4A574)
 val SandalwoodGoldBright = Color(0xFFEBC396)
-val SandalwoodGoldDim = Color(0xFF9E774F)
 val SandalwoodContainer = Color(0xFF292017)
 val ObsidianOnGold = Color(0xFF140E08)
 

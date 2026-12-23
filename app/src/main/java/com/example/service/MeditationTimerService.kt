@@ -209,7 +209,7 @@ class MeditationTimerService : Service() {
         val am = audioManager ?: return
         val prevEffectiveSilent = isEffectivelySilent()
         headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(am)
-        app.audioEngine.setHeadphonesConnected(headphonesConnected)
+        app.audioEngine.refreshOutputRouting()
         val nowEffectiveSilent = isEffectivelySilent()
         if (!sessionInitialized || !TimerStateHolder.state.value.isActiveSession) return
         val preset = activePreset ?: return
@@ -254,7 +254,7 @@ class MeditationTimerService : Service() {
                 silentMode = prefs.silentMode
                 headphonesOnlyAudio = prefs.headphonesOnlyAudio
                 headphonesConnected = audioManager?.let { AudioRoutingHelper.isHeadphonesConnected(it) } ?: false
-                app.audioEngine.setHeadphonesConnected(headphonesConnected)
+                app.audioEngine.refreshOutputRouting()
                 val nowEffectiveSilent = isEffectivelySilent()
                 if (nowEffectiveSilent != prevEffectiveSilent) {
                     if (nowEffectiveSilent) {
@@ -405,7 +405,7 @@ class MeditationTimerService : Service() {
             ambientFadeOutSec = prefs.ambientFadeOutSec
             ambientAutoStopMin = prefs.ambientAutoStopMin
             ambientAutoStopped = false
-            app.audioEngine.setHeadphonesConnected(headphonesConnected)
+            app.audioEngine.refreshOutputRouting()
             app.audioEngine.setBellVolume(prefs.bellVolume)
             app.audioEngine.setAmbientVolume(prefs.ambientVolume)
             app.audioEngine.setAmbientSpeakerOptimization(prefs.ambientSpeakerOptimization)
@@ -1300,7 +1300,7 @@ class MeditationTimerService : Service() {
         app.audioEngine.setAmbientEndingFade(1.0f)
         app.dndManager.restoreDndIfChanged()
 
-        if (shouldRingEndBell && preset != null) {
+        if (shouldRingEndBell) {
             // Immediately freeze/stop the notification countdown chronometer while the ending chimes ring out
             updateNotification(
                 NotificationTimerSpec(
@@ -1383,7 +1383,7 @@ class MeditationTimerService : Service() {
         } else {
             TimerStateHolder.dismissCompletion(preset)
             StillnessTileService.requestRefresh(this)
-            if (shouldRingEndBell && preset != null) {
+            if (shouldRingEndBell) {
                 ringOutJob = serviceScope.launch {
                     delay(computeEndBellRingOutDelayMs(preset))
                     if (!TimerStateHolder.state.value.isActiveSession) {

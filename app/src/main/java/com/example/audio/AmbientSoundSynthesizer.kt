@@ -27,8 +27,6 @@ object AmbientSoundSynthesizer {
     /** Target integrated loudness across every active soundscape (ITU-R BS.1770-4). */
     const val TARGET_LUFS = -20.0
 
-    private const val LEGACY_LOOP_SECONDS = 16
-
     /**
      * Stateful real-time stereo generator producing endless, non-repeating stereo frames
      * directly into caller-owned buffers (allocation-free in the audio render hot path).
@@ -88,34 +86,6 @@ object AmbientSoundSynthesizer {
             AmbientSound.RAIN -> RainStream(safeRate, seed, config)
             AmbientSound.STREAM -> StreamBrookStream(safeRate, seed, config)
         }
-    }
-
-    /**
-     * Deterministic 16-second stereo 16-bit PCM render utility used for offline acoustic verification.
-     * Production playback uses [createStream] directly at native hardware sample rate in 32-bit float.
-     */
-    fun synthesizeStereoLoop(
-        sound: AmbientSound,
-        sampleRate: Int = SAMPLE_RATE,
-        config: AmbientDspConfig = AmbientDspConfig(),
-    ): ShortArray {
-        if (sound == AmbientSound.SILENCE) return ShortArray(2048)
-        val totalFrames = sampleRate * LEGACY_LOOP_SECONDS
-        val stream = createStream(
-            sound = sound,
-            sampleRate = sampleRate,
-            seed = sound.id.hashCode().toLong() * 31L + 17L,
-            config = config,
-        )
-        val out = ShortArray(totalFrames * 2)
-        stream.renderInterleaved(
-            outBuffer = out,
-            frameCount = totalFrames,
-            currentGain = 1.0f,
-            targetGain = 1.0f,
-            smoothingCoeff = 1.0f,
-        )
-        return out
     }
 
     /**

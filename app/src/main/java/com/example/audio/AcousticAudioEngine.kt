@@ -2,10 +2,14 @@ package com.example.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -89,14 +93,31 @@ class AcousticAudioEngine(private val context: Context) {
     @Volatile
     private var ambientBreathRateHz: Double = 0.10
 
-    @Volatile
-    private var headphonesConnected: Boolean = AudioRoutingHelper.isHeadphonesConnected(context)
+    private val _outputRoute = MutableStateFlow(AudioRoutingHelper.classifyOutputRoute(context))
+    val outputRoute: StateFlow<AudioOutputRoute> = _outputRoute.asStateFlow()
 
     @Volatile
     private var currentDspConfig: AmbientDspConfig = buildCurrentDspConfig()
 
     private val _previewingAmbient = MutableStateFlow<AmbientSound?>(null)
     val previewingAmbient: StateFlow<AmbientSound?> = _previewingAmbient.asStateFlow()
+
+    private val routingCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            refreshOutputRouting()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            refreshOutputRouting()
+        }
+    }
+
+    init {
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            am?.registerAudioDeviceCallback(routingCallback, Handler(Looper.getMainLooper()))
+        }
+    }
 
     private class ActiveAmbientController(
         initialSound: AmbientSound,
@@ -144,7 +165,8 @@ class AcousticAudioEngine(private val context: Context) {
         .build()
 
     private fun buildCurrentDspConfig(): AmbientDspConfig = AmbientDspConfig(
-        phoneSpeakerMode = ambientSpeakerOptimizationEnabled && !headphonesConnected,
+        phoneSpeakerMode = ambientSpeakerOptimizationEnabled &&
+            _outputRoute.value == AudioOutputRoute.PHONE_SPEAKER,
         breathModulationEnabled = ambientBreathModulationEnabled,
         breathRateHz = ambientBreathRateHz,
         volumeFraction = ambientVolume,
@@ -155,6 +177,14 @@ class AcousticAudioEngine(private val context: Context) {
     }
 
     fun isPhoneSpeakerModeActive(): Boolean = currentDspConfig.phoneSpeakerMode
+
+    fun refreshOutputRouting() {
+        val route = AudioRoutingHelper.classifyOutputRoute(context)
+        if (_outputRoute.value != route) {
+            _outputRoute.value = route
+        }
+        refreshDspConfig()
+    }
 
     fun setBellVolume(volume: Float) {
         bellVolume = volume.coerceIn(0f, 1f)
@@ -167,13 +197,7 @@ class AcousticAudioEngine(private val context: Context) {
 
     fun setAmbientSpeakerOptimization(enabled: Boolean) {
         ambientSpeakerOptimizationEnabled = enabled
-        headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(context)
-        refreshDspConfig()
-    }
-
-    fun setHeadphonesConnected(connected: Boolean) {
-        headphonesConnected = connected
-        refreshDspConfig()
+        refreshOutputRouting()
     }
 
     fun setAmbientBreathModulation(enabled: Boolean, inhaleSec: Int = 4, exhaleSec: Int = 6) {
@@ -309,7 +333,13 @@ class AcousticAudioEngine(private val context: Context) {
             val raw = runCatching {
                 am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
             }.getOrNull()
-            return raw?.takeIf { it in 44100..96000 } ?: AmbientSoundSynthesizer.DEFAULT_NATIVE_SAMPLE_RATE
+            // Match 44.1 kHz or 48 kHz DACs natively; cap >48 kHz devices at 48 kHz (all ambient
+            // spectra roll off <=16 kHz, avoiding 2x CPU/battery draw for inaudible ultrasonics).
+            return when (raw) {
+                44100 -> 44100
+                48000 -> 48000
+                else -> AmbientSoundSynthesizer.DEFAULT_NATIVE_SAMPLE_RATE
+            }
         }
 
         fun computeStrikeSpacingMs(sound: BellSound, strikeIntervalSec: Int): Long {
@@ -516,8 +546,7 @@ class AcousticAudioEngine(private val context: Context) {
      * over 40 ms inside the live 32-bit float audio buffer without restarting AudioTrack.
      */
     fun previewAmbient(sound: AmbientSound) {
-        headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(context)
-        refreshDspConfig()
+        refreshOutputRouting()
         synchronized(previewLock) {
             if (sound == AmbientSound.SILENCE) {
                 previewController?.stopSignal?.set(true)
@@ -577,8 +606,7 @@ class AcousticAudioEngine(private val context: Context) {
     }
 
     fun startAmbient(sound: AmbientSound) {
-        headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(context)
-        refreshDspConfig()
+        refreshOutputRouting()
         synchronized(ambientLock) {
             ambientEndingFadeMultiplier = 1.0f
             if (sound == AmbientSound.SILENCE) {
@@ -671,10 +699,12 @@ class AcousticAudioEngine(private val context: Context) {
         var crossfadeCursor = 0
 
         // Prefer 32-bit floating-point AudioTrack; fall back safely to TPDF-dithered 16-bit PCM
-        val (track, isFloatTrack) = buildAmbientAudioTrack(sr) ?: return
+        val (track, isFloatTrack) = buildAmbientAudioTrack(sr, isPreview = controller.isPreview) ?: return
 
         try {
-            val framesPerChunk = 1024
+            // Use 1024 frames (~21 ms) for instant Settings preview responsiveness and 4096 frames
+            // (~85 ms) during meditation sessions for 4x fewer CPU wakeups and deep underrun safety.
+            val framesPerChunk = if (controller.isPreview) 1024 else 4096
             val floatOut = FloatArray(framesPerChunk * 2)
             val shortOut = ShortArray(framesPerChunk * 2)
             val bufL = DoubleArray(framesPerChunk)
@@ -685,12 +715,13 @@ class AcousticAudioEngine(private val context: Context) {
 
             // Prime with silence before play() for click-free cold start
             track.setVolume(0f)
-            repeat(2) {
+            val primeChunks = if (controller.isPreview) 2 else 1
+            repeat(primeChunks) {
                 if (!writeSilenceChunk(track, isFloatTrack, floatOut, shortOut)) return
             }
             track.play()
             track.setVolume(1.0f)
-            repeat(2) {
+            repeat(primeChunks) {
                 if (!writeSilenceChunk(track, isFloatTrack, floatOut, shortOut)) return
             }
 
@@ -833,7 +864,10 @@ class AcousticAudioEngine(private val context: Context) {
         }
     }
 
-    private fun buildAmbientAudioTrack(sampleRate: Int): Pair<AudioTrack, Boolean>? {
+    private fun buildAmbientAudioTrack(sampleRate: Int, isPreview: Boolean): Pair<AudioTrack, Boolean>? {
+        // ~350 ms ring buffer during sessions protects low-end/older CPUs from underrun crackles
+        val targetDurationSec = if (isPreview) 0.14 else 0.35
+
         // 1. Primary path: Native 32-bit Floating-Point AudioTrack (zero quantization floor on fades)
         runCatching {
             val minBuf = AudioTrack.getMinBufferSize(
@@ -841,7 +875,9 @@ class AcousticAudioEngine(private val context: Context) {
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_FLOAT,
             ).coerceAtLeast(16384)
-            val bufferSizeBytes = (minBuf * 3).coerceAtLeast(49152)
+            val bytesPerFrame = 8 // stereo 32-bit float
+            val targetBytes = ((sampleRate * targetDurationSec).toInt() * bytesPerFrame)
+            val bufferSizeBytes = maxOf(minBuf * 3, targetBytes, 49152)
             val format = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                 .setSampleRate(sampleRate)
@@ -863,7 +899,9 @@ class AcousticAudioEngine(private val context: Context) {
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT,
             ).coerceAtLeast(16384)
-            val bufferSizeBytes = (minBuf * 3).coerceAtLeast(32768)
+            val bytesPerFrame = 4 // stereo 16-bit PCM
+            val targetBytes = ((sampleRate * targetDurationSec).toInt() * bytesPerFrame)
+            val bufferSizeBytes = maxOf(minBuf * 3, targetBytes, 32768)
             val format = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(sampleRate)

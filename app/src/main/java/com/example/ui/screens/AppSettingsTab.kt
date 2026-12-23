@@ -25,14 +25,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Upload
-import androidx.compose.material.icons.outlined.Watch
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
+import com.example.ui.theme.AppIcons
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -182,7 +178,7 @@ internal fun LazyListScope.appSettingsItems(
                         .testTag("grant_dnd_button"),
                 ) {
                     Icon(
-                        Icons.Rounded.DoNotDisturbOn,
+                        AppIcons.DoNotDisturbOn,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -623,7 +619,7 @@ internal fun LazyListScope.appSettingsItems(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                Icons.Rounded.Schedule,
+                                AppIcons.Schedule,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp),
@@ -1135,7 +1131,7 @@ internal fun LazyListScope.appSettingsItems(
                             .testTag("send_test_watch_cue_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Watch,
+                            imageVector = AppIcons.Watch,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
@@ -1157,7 +1153,7 @@ internal fun LazyListScope.appSettingsItems(
                             .testTag("send_delayed_test_watch_cue_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Schedule,
+                            imageVector = AppIcons.Schedule,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
@@ -1236,7 +1232,7 @@ internal fun LazyListScope.appSettingsItems(
                                 .testTag("open_watch_companion_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Watch,
+                                imageVector = AppIcons.Watch,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -1308,7 +1304,7 @@ internal fun LazyListScope.appSettingsItems(
                         .testTag("export_json_button"),
                 ) {
                     Icon(
-                        Icons.Outlined.Upload,
+                        AppIcons.Upload,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -1324,7 +1320,7 @@ internal fun LazyListScope.appSettingsItems(
                         .testTag("export_csv_button"),
                 ) {
                     Icon(
-                        Icons.Outlined.Upload,
+                        AppIcons.Upload,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -1342,7 +1338,7 @@ internal fun LazyListScope.appSettingsItems(
                     .testTag("import_backup_button"),
             ) {
                 Icon(
-                    Icons.Outlined.Download,
+                    AppIcons.Download,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )

@@ -51,7 +51,7 @@
 
 - **Distraction-Free OLED Interface:** Pure black (`#000000`) or deep charcoal (`#121212`, softer for astigmatism) theme with Sandalwood Gold accents, a breathing progress ring, and tap-to-hide clock digits.
 - **Flexible Contemplative Sessions:** Supports timed countdowns, untimed **Open Sessions**, **Multi-Stage Sequences** (e.g., *Metta → Breath Awareness → Open Awareness* with tap-to-edit from the timer dial), warm-up settle-in delays, an optional **Breath-Pacing Halo**, pre-ending transition chimes, and optional **Overtime** tracking.
-- **Procedural Stereo Audio Engine:** Real-time synthesized stereo bells (*Tibetan Bowl*, *Tingsha Cymbals*, *Zen Gong*, *Soft Woodblock*, *Chime*) and continuous non-repeating stereo ambient soundscapes (*Rain*, *Stream*, *Brown Noise*, *Pink Noise*) with independent perceptual volume sliders, multi-strike bowing intervals, random mindfulness bells, and optional **Headphones-Only Audio Safety**.
+- **Studio-Grade Procedural Stereo Audio Engine:** Real-time synthesized stereo bells (*Tibetan Bowl*, *Tingsha Cymbals*, *Zen Gong*, *Soft Woodblock*, *Chime*) and an offline 32-bit floating-point stereo ambient synthesizer featuring 8 equal-loudness (−20 LUFS) non-repeating soundscapes (*Rain*, *Stream*, *Brown*, *Pink*, *Green*, volume-adaptive *Grey*, *Soft White*, and *Velvet*). Includes silky bell-triggered ambient ducking, seamless crossfades, logarithmic ending fades, configurable REM-protective auto-fade timers, optional breath-synced modulation, automatic **Phone Speaker Mode** with live speaker/Bluetooth/headphone routing, multi-strike bowing intervals, random mindfulness bells, and optional **Headphones-Only Audio Safety**.
 - **Per-Profile Behavior Overrides:** Save reusable profiles for different times of day and override **Auto Do Not Disturb**, **Overtime**, or **Keep Screen Dimly Awake** per profile in Session Settings or directly from Quick Sit Options on the timer screen.
 - **Safer Active Sessions:** Ending a session early opens a calm dialog to **Finish & Log**, **Discard Quietly** (silent, no ending bell), or **Resume**. Includes optional **Walking Touch-Lock**, **Face-Down Blackout**, **Eyes-Closed Volume-Key Controls**, and automatic pause on incoming calls.
 - **Multi-Tradition Contemplative Quotes:** Curated reflections across 11 traditions — *Christian Contemplative*, *Early Buddhist (Pali & Theravada)*, *Hindu · Yoga & Vedanta*, *Islamic & Sufi*, *Jain*, *Jewish Contemplative*, *Secular & Philosophical*, *Sikh*, *Taoist*, *Tibetan & Vajrayana*, and *Zen & Mahayana*. Blend any combination or disable quotes entirely, synced between the app and home-screen widgets.
@@ -82,20 +82,20 @@ Read the full [Privacy Policy](PRIVACY_POLICY.md) (or the [HTML version](docs/pr
 
 - **Kotlin** & **Jetpack Compose** (Material Design 3)
 - **Room** & **Jetpack DataStore** (local persistence)
-- **Foreground Service** (`MeditationTimerService`) with real-time `AudioTrack` stereo synthesis & audio-focus interruption handling
+- **Foreground Service** (`MeditationTimerService`) with real-time 32-bit float `AudioTrack` stereo synthesis, live `AudioDeviceCallback` output routing, and audio-focus interruption handling
 - **Android Health Connect**, **AppWidgets**, & **Quick Settings `TileService`**
-- **JUnit 4** & **Robolectric** for local JVM tests
+- **JUnit 4** & **Robolectric** for local JVM and acoustic DSP verification tests
 
 ### Project Structure
 
 ```text
 app/src/main/java/com/example/
-├── audio/       # Procedural stereo bell & ambient synthesizers, audio routing safety
+├── audio/       # Real-time 32-bit float stereo DSP ambient & bell synthesizers, output routing
 ├── data/        # Room entities/DAO, DataStore preferences, JSON/CSV backup, stats, quotes
 ├── health/      # Optional write-only Health Connect Mindfulness integration
 ├── reminder/    # Goal-aware Daily Reminder & Bell of Mindfulness schedulers/receivers
 ├── service/     # Foreground MeditationTimerService, DND manager, Quick Settings tile, Watch bridge
-├── ui/          # ViewModel, screens (Timer, History, Settings, Onboarding), components, M3 theme
+├── ui/          # ViewModel, screens (Timer, History, Settings, Onboarding), local icons, M3 theme
 └── widget/      # Compact & Quote home-screen AppWidgets and updater
 ```
 

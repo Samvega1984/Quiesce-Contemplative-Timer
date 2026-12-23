@@ -266,7 +266,10 @@ private class LeafPatterVoice(private val sampleRate: Int) {
     var gainR = 0.0
     private var sampleIdx = 0
     private var totalSamples = 1
-    private var amp = 0.0
+    private var attackSamples = 1
+    private var invAttackSamples = 1.0
+    private var decayEnv = 0.0
+    private var decayMul = 1.0
     private val bp = BiquadFilter.bandPass(sampleRate, 2400.0, 2.0)
 
     fun trigger(rng: Xoshiro256PlusPlus) {
@@ -274,8 +277,11 @@ private class LeafPatterVoice(private val sampleRate: Int) {
         sampleIdx = 0
         val durationMs = rng.nextRange(3.5, 16.0)
         totalSamples = ((durationMs / 1000.0) * sampleRate).toInt().coerceAtLeast(32)
+        attackSamples = (totalSamples * 0.06).toInt().coerceAtLeast(1)
+        invAttackSamples = 1.0 / attackSamples
         val u = rng.nextUnit()
-        amp = 0.075 + 0.28 * (u * u)
+        decayEnv = 0.075 + 0.28 * (u * u)
+        decayMul = exp(-5.8 / totalSamples)
         val centerHz = 1350.0 + 3800.0 * rng.nextUnit()
         val q = rng.nextRange(1.5, 3.0)
         bp.reset()
@@ -287,10 +293,10 @@ private class LeafPatterVoice(private val sampleRate: Int) {
 
     fun nextSample(rng: Xoshiro256PlusPlus): Double {
         if (!active) return 0.0
-        val frac = sampleIdx.toDouble() / totalSamples
-        val attack = (frac / 0.06).coerceAtMost(1.0)
-        val env = attack * exp(-5.8 * frac) * amp
+        val attack = if (sampleIdx < attackSamples) sampleIdx * invAttackSamples else 1.0
+        val env = attack * decayEnv
         val filtered = bp.process(rng.nextGaussian() * 0.55)
+        decayEnv *= decayMul
         sampleIdx++
         if (sampleIdx >= totalSamples) active = false
         return filtered * env
@@ -303,17 +309,28 @@ private class SoftPuddleDropVoice(private val sampleRate: Int) {
     var gainR = 0.0
     private var sampleIdx = 0
     private var totalSamples = 1
-    private var amp = 0.0
-    private var f0 = 950.0
+    private var attackSamples = 1
+    private var invAttackSamples = 1.0
+    private var decayEnv = 0.0
+    private var decayMul = 1.0
+    private var pitchExp = 1.0
+    private var pitchDecayMul = 1.0
+    private var basePhaseStep = 0.0
     private var phase = 0.0
 
     fun trigger(rng: Xoshiro256PlusPlus) {
         active = true
         sampleIdx = 0
-        f0 = rng.nextRange(680.0, 1550.0)
+        val f0 = rng.nextRange(680.0, 1550.0)
         val durationMs = (16000.0 / f0).coerceIn(10.0, 24.0)
         totalSamples = ((durationMs / 1000.0) * sampleRate).toInt().coerceAtLeast(64)
-        amp = rng.nextRange(0.032, 0.085)
+        attackSamples = (totalSamples * 0.07).toInt().coerceAtLeast(1)
+        invAttackSamples = 1.0 / attackSamples
+        decayEnv = rng.nextRange(0.032, 0.085)
+        decayMul = exp(-6.8 / totalSamples)
+        pitchExp = 1.0
+        pitchDecayMul = exp(-5.5 / totalSamples)
+        basePhaseStep = 2.0 * PI * f0 / sampleRate.toDouble()
         phase = 0.0
         val pan = rng.nextRange(0.12, 0.88)
         gainL = cos(pan * PI * 0.5)
@@ -322,14 +339,15 @@ private class SoftPuddleDropVoice(private val sampleRate: Int) {
 
     fun nextSample(): Double {
         if (!active) return 0.0
-        val frac = sampleIdx.toDouble() / totalSamples
-        val attack = (frac / 0.07).coerceAtMost(1.0)
-        val env = attack * exp(-6.8 * frac) * amp
-        val instFreq = f0 * (1.0 + 0.11 * (1.0 - exp(-5.5 * frac)))
-        phase += 2.0 * PI * instFreq / sampleRate.toDouble()
+        val attack = if (sampleIdx < attackSamples) sampleIdx * invAttackSamples else 1.0
+        val env = attack * decayEnv
+        phase += basePhaseStep * (1.0 + 0.11 * (1.0 - pitchExp))
+        val out = sin(phase) * env
+        decayEnv *= decayMul
+        pitchExp *= pitchDecayMul
         sampleIdx++
         if (sampleIdx >= totalSamples) active = false
-        return sin(phase) * env
+        return out
     }
 }
 
@@ -339,19 +357,30 @@ private class MinnaertBubbleVoice(private val sampleRate: Int) {
     var gainR = 0.0
     private var sampleIdx = 0
     private var totalSamples = 1
-    private var amp = 0.0
-    private var f0 = 1000.0
+    private var attackSamples = 1
+    private var invAttackSamples = 1.0
+    private var decayEnv = 0.0
+    private var decayMul = 1.0
+    private var pitchExp = 1.0
+    private var pitchDecayMul = 1.0
+    private var basePhaseStep = 0.0
     private var riseRatio = 0.14
     private var phase = 0.0
 
     fun trigger(rng: Xoshiro256PlusPlus, panCenter: Double) {
         active = true
         sampleIdx = 0
-        f0 = 580.0 * (2500.0 / 580.0).pow(rng.nextUnit())
+        val f0 = 580.0 * (2500.0 / 580.0).pow(rng.nextUnit())
         val durationMs = (20_000.0 / f0).coerceIn(9.0, 28.0)
         totalSamples = ((durationMs / 1000.0) * sampleRate).toInt().coerceAtLeast(64)
+        attackSamples = (totalSamples * 0.06).toInt().coerceAtLeast(1)
+        invAttackSamples = 1.0 / attackSamples
         val pitchAtten = sqrt(900.0 / f0).coerceIn(0.55, 1.15)
-        amp = rng.nextRange(0.028, 0.088) * pitchAtten
+        decayEnv = rng.nextRange(0.028, 0.088) * pitchAtten
+        decayMul = exp(-5.4 / totalSamples)
+        pitchExp = 1.0
+        pitchDecayMul = exp(-6.0 / totalSamples)
+        basePhaseStep = 2.0 * PI * f0 / sampleRate.toDouble()
         riseRatio = rng.nextRange(0.10, 0.22)
         phase = 0.0
         val pan = (panCenter + rng.nextRange(-0.14, 0.14)).coerceIn(0.10, 0.90)
@@ -361,13 +390,14 @@ private class MinnaertBubbleVoice(private val sampleRate: Int) {
 
     fun nextSample(): Double {
         if (!active) return 0.0
-        val frac = sampleIdx.toDouble() / totalSamples
-        val attack = (frac / 0.06).coerceAtMost(1.0)
-        val env = attack * exp(-5.4 * frac) * amp
-        val instFreq = f0 * (1.0 + riseRatio * (1.0 - exp(-6.0 * frac)))
-        phase += 2.0 * PI * instFreq / sampleRate.toDouble()
+        val attack = if (sampleIdx < attackSamples) sampleIdx * invAttackSamples else 1.0
+        val env = attack * decayEnv
+        phase += basePhaseStep * (1.0 + riseRatio * (1.0 - pitchExp))
+        val out = sin(phase) * env
+        decayEnv *= decayMul
+        pitchExp *= pitchDecayMul
         sampleIdx++
         if (sampleIdx >= totalSamples) active = false
-        return sin(phase) * env
+        return out
     }
 }
