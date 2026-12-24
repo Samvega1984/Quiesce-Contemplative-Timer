@@ -45,6 +45,13 @@ class StillnessTileService : TileService() {
                                         prefs.reminderMinute,
                                     )
                                 }
+                                if (prefs.mindfulnessBellEnabled) {
+                                    app.mindfulnessBellScheduler.ensureScheduledIfMissing(
+                                        intervalMin = prefs.mindfulnessBellIntervalMin,
+                                        startHour = prefs.mindfulnessBellStartHour,
+                                        endHour = prefs.mindfulnessBellEndHour,
+                                    )
+                                }
                                 app.repository.getPresetById(prefs.activePresetId)?.name
                                     ?: app.repository.getAllPresetsOnce().firstOrNull()?.name
                             } else {

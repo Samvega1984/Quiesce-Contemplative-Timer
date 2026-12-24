@@ -48,12 +48,20 @@ data class WatchNotificationDiagnostics(
     val notificationsAllowed: Boolean = true,
     val controlsChannelEnabled: Boolean = true,
     val cueChannelEnabled: Boolean = true,
+    val controlsBypassDnd: Boolean = true,
+    val cueBypassDnd: Boolean = true,
     val companionApp: WatchCompanionApp? = null,
 ) {
     fun isChannelReadyFor(mode: WatchBridgeMode): Boolean = when (mode) {
         WatchBridgeMode.QUIET_WATCH -> true
         WatchBridgeMode.STANDARD -> notificationsAllowed && controlsChannelEnabled
         WatchBridgeMode.WRIST_CUES -> notificationsAllowed && cueChannelEnabled
+    }
+
+    fun isDndBypassConfiguredFor(mode: WatchBridgeMode): Boolean = when (mode) {
+        WatchBridgeMode.QUIET_WATCH -> true
+        WatchBridgeMode.STANDARD -> controlsBypassDnd
+        WatchBridgeMode.WRIST_CUES -> cueBypassDnd
     }
 }
 
@@ -245,26 +253,36 @@ object WatchNotificationHelper {
     }
 
     fun inspectDiagnostics(context: Context): WatchNotificationDiagnostics {
-        ensureWatchChannels(context)
         val notificationsAllowed = canPostNotifications(context)
         var controlsEnabled = notificationsAllowed
         var cueEnabled = notificationsAllowed
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notificationsAllowed) {
+        var controlsBypassDnd = true
+        var cueBypassDnd = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val hasPolicyAccess = nm?.isNotificationPolicyAccessGranted == true
             val controls = nm?.getNotificationChannel(CHANNEL_ID_WATCH_CONTROLS)
             val cue = nm?.getNotificationChannel(CHANNEL_ID_WATCH_CUE)
-            if (controls != null) {
-                controlsEnabled = controls.importance != NotificationManager.IMPORTANCE_NONE
+            if (notificationsAllowed) {
+                if (controls != null) {
+                    controlsEnabled = controls.importance != NotificationManager.IMPORTANCE_NONE
+                }
+                if (cue != null) {
+                    cueEnabled = cue.importance != NotificationManager.IMPORTANCE_NONE
+                }
             }
-            if (cue != null) {
-                cueEnabled = cue.importance != NotificationManager.IMPORTANCE_NONE
-            }
+            // If a channel has not been created yet, it will inherit bypassDnd=true once created
+            // after DND permission is granted; if it already exists, report its true system setting.
+            controlsBypassDnd = controls?.canBypassDnd() ?: hasPolicyAccess
+            cueBypassDnd = cue?.canBypassDnd() ?: hasPolicyAccess
         }
         val companion = findInstalledWatchCompanion(context)
         return WatchNotificationDiagnostics(
             notificationsAllowed = notificationsAllowed,
             controlsChannelEnabled = controlsEnabled,
             cueChannelEnabled = cueEnabled,
+            controlsBypassDnd = controlsBypassDnd,
+            cueBypassDnd = cueBypassDnd,
             companionApp = companion,
         )
     }

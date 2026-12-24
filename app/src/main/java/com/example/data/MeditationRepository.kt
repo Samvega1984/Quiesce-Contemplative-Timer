@@ -7,18 +7,24 @@ import com.example.data.local.SessionDao
 import com.example.data.local.StillnessDatabase
 import com.example.data.stats.CalendarDay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MeditationRepository(
     private val sessionDao: SessionDao,
     private val presetDao: PresetDao,
 ) {
+    private val defaultPresetsMutex = Mutex()
+
     val allSessions: Flow<List<MeditationSession>> = sessionDao.getAllSessions()
     val allPresets: Flow<List<MeditationPreset>> = presetDao.getAllPresets()
 
     suspend fun ensureDefaultPresets() {
-        if (presetDao.count() == 0) {
-            StillnessDatabase.DEFAULT_PRESETS.forEach { preset ->
-                presetDao.insert(preset)
+        defaultPresetsMutex.withLock {
+            if (presetDao.count() == 0) {
+                StillnessDatabase.DEFAULT_PRESETS.forEach { preset ->
+                    presetDao.insert(preset)
+                }
             }
         }
     }

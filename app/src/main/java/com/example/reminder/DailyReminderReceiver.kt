@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.StillnessApplication
+import com.example.data.model.WatchBridgeMode
 import com.example.service.TimerStateHolder
 import com.example.widget.StillnessWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
@@ -38,9 +39,14 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     app.repository.isDailyGoalMetTodaySeconds(prefs.dailyGoalSeconds)
 
                 if (!isPracticingNow && !skipForGoal) {
-                    showReminderNotification(context, prefs.reminderMessage.ifBlank {
-                        context.getString(R.string.default_reminder_message)
-                    })
+                    app.reminderScheduler.ensureChannel()
+                    showReminderNotification(
+                        context = context,
+                        message = prefs.reminderMessage.ifBlank {
+                            context.getString(R.string.default_reminder_message)
+                        },
+                        watchBridgeMode = prefs.watchBridgeMode,
+                    )
                 }
 
                 // Reschedule for the next upcoming occurrence without skipping a day if Doze delayed past midnight
@@ -55,7 +61,11 @@ class DailyReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun showReminderNotification(context: Context, message: String) {
+    private fun showReminderNotification(
+        context: Context,
+        message: String,
+        watchBridgeMode: WatchBridgeMode,
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -78,6 +88,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
             .setContentTitle(context.getString(R.string.app_short_name))
             .setContentText(message)
             .setAutoCancel(true)
+            .setLocalOnly(watchBridgeMode == WatchBridgeMode.QUIET_WATCH)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(openIntent)
             .build()

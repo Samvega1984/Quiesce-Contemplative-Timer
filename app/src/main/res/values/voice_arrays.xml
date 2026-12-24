@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Strictly meditation/mindfulness synonyms (never generic cooking or kitchen timers) -->
+    <string-array name="voice_meditation_synonyms">
+        <item>meditation</item>
+        <item>meditate</item>
+        <item>meditation session</item>
+        <item>mindfulness</item>
+        <item>mindfulness session</item>
+        <item>breathing</item>
+        <item>breathing session</item>
+        <item>sit</item>
+        <item>quiet sit</item>
+        <item>stillness</item>
+        <item>contemplation</item>
+        <item>yoga</item>
+        <item>zen</item>
+    </string-array>
+
+    <string-array name="voice_open_session_synonyms">
+        <item>open session</item>
+        <item>open sit</item>
+        <item>open meditation</item>
+        <item>free sit</item>
+        <item>untimed meditation</item>
+        <item>untimed session</item>
+    </string-array>
+
+    <string-array name="voice_discard_session_synonyms">
+        <item>discard session</item>
+        <item>discard meditation</item>
+        <item>stop and discard</item>
+        <item>stop and discard session</item>
+        <item>stop and do not log</item>
+        <item>stop and do not log session</item>
+        <item>stop and don\'t log</item>
+        <item>stop and don\'t log session</item>
+        <item>cancel meditation</item>
+        <item>cancel session</item>
+    </string-array>
+
+    <string-array name="voice_history_synonyms">
+        <item>history</item>
+        <item>practice log</item>
+        <item>meditation history</item>
+        <item>meditation log</item>
+        <item>stats</item>
+        <item>statistics</item>
+        <item>streak</item>
+        <item>calendar</item>
+        <item>journal</item>
+    </string-array>
+
+    <string-array name="voice_settings_synonyms">
+        <item>settings</item>
+        <item>preferences</item>
+        <item>sounds</item>
+        <item>bells</item>
+        <item>ambient sounds</item>
+        <item>ambient noise</item>
+        <item>soundscapes</item>
+        <item>profiles</item>
+    </string-array>
+</resources>

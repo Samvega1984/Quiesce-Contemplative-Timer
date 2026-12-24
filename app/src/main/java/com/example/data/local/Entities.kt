@@ -87,11 +87,21 @@ data class MeditationPreset(
         get() = autoDnd != null || overtimeEnabled != null || keepScreenAwake != null
 
     /**
-     * Clears [preEndBellSec] if this profile is an Open Session or its effective duration
-     * is shorter than or equal to [preEndBellSec].
+     * Normalizes [stagesJson] (clearing malformed or single-stage payloads) and clears
+     * [preEndBellSec] if this profile is an Open Session or its effective duration is
+     * shorter than or equal to [preEndBellSec].
      */
     fun sanitized(): MeditationPreset {
+        val cleanStagesJson = if (stagesJson.isBlank()) {
+            ""
+        } else {
+            SessionStageCodec.encode(SessionStageCodec.decode(stagesJson))
+        }
         val validPreEnd = if (isFreeSit || effectiveDurationSec <= preEndBellSec) 0 else preEndBellSec
-        return if (validPreEnd == preEndBellSec) this else copy(preEndBellSec = validPreEnd)
+        return if (validPreEnd == preEndBellSec && cleanStagesJson == stagesJson) {
+            this
+        } else {
+            copy(preEndBellSec = validPreEnd, stagesJson = cleanStagesJson)
+        }
     }
 }

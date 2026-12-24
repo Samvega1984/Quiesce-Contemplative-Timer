@@ -55,9 +55,10 @@
 - **Per-Profile Behavior Overrides:** Save reusable profiles for different times of day and override **Auto Do Not Disturb**, **Overtime**, or **Keep Screen Dimly Awake** per profile in Session Settings or directly from Quick Sit Options on the timer screen.
 - **Safer Active Sessions:** Ending a session early opens a calm dialog to **Finish & Log**, **Discard Quietly** (silent, no ending bell), or **Resume**. Includes optional **Walking Touch-Lock**, **Face-Down Blackout**, **Eyes-Closed Volume-Key Controls**, and automatic pause on incoming calls.
 - **Multi-Tradition Contemplative Quotes:** Curated reflections across 11 traditions — *Christian Contemplative*, *Early Buddhist (Pali & Theravada)*, *Hindu · Yoga & Vedanta*, *Islamic & Sufi*, *Jain*, *Jewish Contemplative*, *Secular & Philosophical*, *Sikh*, *Taoist*, *Tibetan & Vajrayana*, and *Zen & Mahayana*. Blend any combination or disable quotes entirely, synced between the app and home-screen widgets.
-- **Mindful Rhythm & Companion Support:** Goal-aware **Daily Practice Reminders**, daytime **Bell of Mindfulness** (automatically skipping active sessions, phone calls, and Do Not Disturb), **Always-On Display / Lock Screen** live timer, **Smartwatch Notification Bridge & Wrist Cues**, resizable home-screen widgets, and a Quick Settings tile.
-- **Practice Log & Portable Ownership:** Monthly calendar, weekly consistency chart, compassionate **Hide Streak** mode, practice tags, optional reflections, manual offline entry, optional write-only **Health Connect** sync, Android Auto Backup, and full **JSON / CSV** export and import.
-- **Accessibility-First:** Includes **High-Visibility Mode** (designed for glasses-off use), **Visual Bell Pulse**, distinct haptic cues, full TalkBack semantics, OS Bold Text & large font scaling, `48dp+` touch targets, and Reduce Motion support.
+- **Hands-Free Voice Assistant & Google Gemini Support:** Start, pause, resume, finish & log, or quietly discard sessions by voice via Android App Actions, dynamic profile shortcuts (`core-google-shortcuts`), `quiesce://` deep links, and `MediaSession` headset/assistant controls. Intentionally omits `SET_TIMER` so everyday cooking or countdown timers stay untouched.
+- **Mindful Rhythm & Companion Support:** Goal-aware **Daily Practice Reminders**, daytime **Bell of Mindfulness** (automatically skipping active sessions, phone calls, Do Not Disturb, and Silent/Vibrate speaker audio), **Always-On Display / Lock Screen** live timer, **Smartwatch Notification Bridge & Wrist Cues** (with DND-bypass diagnostics), resizable home-screen widgets, and a Quick Settings tile.
+- **Practice Log & Portable Ownership:** Monthly calendar, weekly consistency chart, compassionate **Hide Streak** mode, practice tags, optional reflections, manual offline entry, optional write-only **Health Connect** sync, Android Auto Backup, and full **JSON / CSV** export and import (with 5 MB safety cap and automatic profile sanitization).
+- **Accessibility-First:** Includes **High-Visibility Mode** (designed for glasses-off use), **Visual Bell Pulse**, distinct haptic cues, hands-free voice control, full TalkBack semantics, OS Bold Text & large font scaling, `48dp+` touch targets, and Reduce Motion support.
 
 ---
 
@@ -82,9 +83,9 @@ Read the full [Privacy Policy](PRIVACY_POLICY.md) (or the [HTML version](docs/pr
 
 - **Kotlin** & **Jetpack Compose** (Material Design 3)
 - **Room** & **Jetpack DataStore** (local persistence)
-- **Foreground Service** (`MeditationTimerService`) with real-time 32-bit float `AudioTrack` stereo synthesis, live `AudioDeviceCallback` output routing, and audio-focus interruption handling
-- **Android Health Connect**, **AppWidgets**, & **Quick Settings `TileService`**
-- **JUnit 4** & **Robolectric** for local JVM and acoustic DSP verification tests
+- **Foreground Service** (`MeditationTimerService`) with real-time 32-bit float `AudioTrack` stereo synthesis, live `AudioDeviceCallback` output routing, `MediaSession` transport controls, and audio-focus interruption handling
+- **Android Health Connect**, **App Actions / Google Shortcuts**, **AppWidgets**, & **Quick Settings `TileService`**
+- **JUnit 4** & **Robolectric** for offline JVM, voice-command, and acoustic DSP verification tests
 
 ### Project Structure
 
@@ -96,6 +97,7 @@ app/src/main/java/com/example/
 ├── reminder/    # Goal-aware Daily Reminder & Bell of Mindfulness schedulers/receivers
 ├── service/     # Foreground MeditationTimerService, DND manager, Quick Settings tile, Watch bridge
 ├── ui/          # ViewModel, screens (Timer, History, Settings, Onboarding), local icons, M3 theme
+├── voice/       # Voice command parser, App Actions deep-link router, dynamic shortcut publisher
 └── widget/      # Compact & Quote home-screen AppWidgets and updater
 ```
 
@@ -119,6 +121,9 @@ cd <your-repo>
 
 # Run all local JVM & Robolectric unit tests
 ./gradlew :app:testDebugUnitTest
+
+# Run offline pure-JVM suites (DSP, voice commands, and reliability regression tests)
+./gradlew :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.VoiceAssistantTest" --tests "com.example.AuditFixesTest"
 ```
 
 > **Note:** No API keys or external services are required to build or run Quiesce.

@@ -4,6 +4,20 @@ All notable changes to **Quiesce — Contemplative Timer** are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - 2026-12-24
+
+### Added
+- **Hands-Free Voice Assistant & Google Gemini Compatibility:** Added Android App Actions (`shortcuts.xml` capabilities for `START_EXERCISE`, `PAUSE_EXERCISE`, `RESUME_EXERCISE`, `STOP_EXERCISE`, and `OPEN_APP_FEATURE`), dynamic per-profile Google Assistant shortcuts via `androidx.core:core-google-shortcuts`, a `quiesce://` deep-link router, and active-session `MediaSession` transport controls for voice and Bluetooth headsets. Saying *"Stop"* finishes and logs the session by default, while explicit phrases like *"Stop and discard"* or *"Stop without logging"* discard quietly. Generic `SET_TIMER` intents are intentionally omitted so cooking or kitchen timers are never intercepted.
+- **Offline Regression Test Suites:** Added `VoiceAssistantTest` and `AuditFixesTest` pure-JVM suites verifying voice parsing, ambient fade handoff timing, ringer-mode gating, concurrent profile seeding, bounded backup imports, and watch DND diagnostics without requiring network access.
+
+### Fixed
+- **Ambient Audio Pause/Resume & Preview Handoff:** Switched manual ambient stops to a smooth, click-free 45 ms exponential fade (~320 ms to silence, leaving 15–60 s session ending fades untouched) and moved cross-stream handoff coordination off the single-threaded ambient audio dispatcher so rapid pause/resume or preview transitions start immediately.
+- **Mindfulness Bell Ringer-Mode Respect:** Daytime Bell of Mindfulness chimes now stay muted on device Silent mode and mute speaker chimes on Vibrate mode (while still allowing private headphone bells on Vibrate).
+- **Voice Session Reset & Open Session Handling:** Discarding a voice-overridden session now restores the underlying saved profile's duration and stages on the idle dial, and requesting a timed voice session while **Open Session** is active automatically runs under a timed profile so ending bells and logged titles remain accurate.
+- **Startup Profile Seeding Race:** Guarded `MeditationRepository.ensureDefaultPresets()` with a `Mutex` so concurrent app and ViewModel startup cannot insert duplicate default profiles.
+- **Hardened Backup Imports:** Added a 5 MB bounded UTF-8 stream reader to prevent out-of-memory crashes on oversized files, and normalized/sanitized imported profile sound IDs, stages, and pre-ending bell intervals.
+- **Reminders, Quick Settings Tile & Watch DND Reliability:** Ensured the daily reminder notification channel exists prior to posting, respected **Quiet Watch** (`setLocalOnly`) on daily reminders, added Mindfulness Bell schedule self-healing to the Quick Settings tile, deferred Watch channel creation until Watch bridging is enabled, and added an actionable **Channel DND Settings** hint in Watch settings when Auto Do Not Disturb is active.
+
 ## [33.0] - 2026-12-23
 
 ### Added

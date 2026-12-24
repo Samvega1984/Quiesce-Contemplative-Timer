@@ -1,0 +1,307 @@
+package com.example
+
+import android.media.AudioManager
+import com.example.audio.AcousticAudioEngine
+import com.example.data.MeditationRepository
+import com.example.data.backup.BackupManager
+import com.example.data.local.MeditationPreset
+import com.example.data.local.MeditationSession
+import com.example.data.local.PresetDao
+import com.example.data.local.SessionDao
+import com.example.data.local.StillnessDatabase
+import com.example.data.model.AmbientSound
+import com.example.data.model.BellSound
+import com.example.data.model.IntervalMode
+import com.example.data.model.WatchBridgeMode
+import com.example.reminder.MindfulnessBellReceiver
+import com.example.service.TimerPhase
+import com.example.service.TimerStateHolder
+import com.example.service.WatchNotificationDiagnostics
+import com.example.ui.StillnessViewModel
+import com.example.voice.VoiceCommand
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * Pure JVM regression tests covering the 10-item bug & edge-case audit fixes.
+ * Runs 100% offline without requiring Robolectric Android SDK downloads.
+ */
+class AuditFixesTest {
+
+    @Test
+    fun manualStopFade_decaysClickFreeWithinHandoffBudgetAt44100And48000() {
+        for (sr in listOf(44100, 48000)) {
+            val coeff = AcousticAudioEngine.computeExponentialFadeCoeff(
+                tauSec = AcousticAudioEngine.MANUAL_STOP_FADE_TAU_SEC,
+                sampleRate = sr,
+            )
+            var gain = 1.0f
+            var frames = 0
+            val maxFrames = sr * 2 // 2s ceiling sanity check
+            while (gain >= AcousticAudioEngine.STOP_SILENCE_THRESHOLD && frames < maxFrames) {
+                gain += (0f - gain) * coeff
+                frames++
+            }
+            val fadeMs = (frames * 1000.0) / sr.toDouble()
+            // Smooth & click-free (>200 ms) yet completes well before the 450 ms thread handoff timeout
+            assertTrue(
+                "Expected smooth fade >200 ms at $sr Hz, got ${"%.1f".format(fadeMs)} ms",
+                fadeMs > 200.0,
+            )
+            assertTrue(
+                "Expected fade to finish under handoff timeout (${AcousticAudioEngine.MANUAL_STOP_HANDOFF_TIMEOUT_MS} ms) at $sr Hz, got ${"%.1f".format(fadeMs)} ms",
+                fadeMs < AcousticAudioEngine.MANUAL_STOP_HANDOFF_TIMEOUT_MS.toDouble(),
+            )
+        }
+    }
+
+    @Test
+    fun mindfulnessBellRingerMode_respectsSilentAndVibrateWithoutBlockingHeadphones() {
+        // Silent ringer always mutes daytime chime audio
+        assertTrue(
+            MindfulnessBellReceiver.shouldMuteAudioForRingerMode(
+                ringerMode = AudioManager.RINGER_MODE_SILENT,
+                headphonesConnected = false,
+            ),
+        )
+        assertTrue(
+            MindfulnessBellReceiver.shouldMuteAudioForRingerMode(
+                ringerMode = AudioManager.RINGER_MODE_SILENT,
+                headphonesConnected = true,
+            ),
+        )
+
+        // Vibrate ringer mutes speaker chimes (meetings) but allows private headphone bells
+        assertTrue(
+            MindfulnessBellReceiver.shouldMuteAudioForRingerMode(
+                ringerMode = AudioManager.RINGER_MODE_VIBRATE,
+                headphonesConnected = false,
+            ),
+        )
+        assertFalse(
+            MindfulnessBellReceiver.shouldMuteAudioForRingerMode(
+                ringerMode = AudioManager.RINGER_MODE_VIBRATE,
+                headphonesConnected = true,
+            ),
+        )
+
+        // Normal ringer or unavailable manager allows audio
+        assertFalse(
+            MindfulnessBellReceiver.shouldMuteAudioForRingerMode(
+                ringerMode = AudioManager.RINGER_MODE_NORMAL,
+                headphonesConnected = false,
+            ),
+        )
+        assertFalse(
+            MindfulnessBellReceiver.shouldMuteAudioForRingerMode(
+                ringerMode = null,
+                headphonesConnected = false,
+            ),
+        )
+    }
+
+    @Test
+    fun ensureDefaultPresets_isIdempotentUnderConcurrentStartupCalls() = runBlocking {
+        val fakePresetDao = SlowFakePresetDao()
+        val repo = MeditationRepository(
+            sessionDao = NoOpSessionDao(),
+            presetDao = fakePresetDao,
+        )
+
+        // Simulate StillnessApplication.onCreate() and StillnessViewModel.init racing concurrently
+        val jobs = List(8) {
+            async { repo.ensureDefaultPresets() }
+        }
+        jobs.awaitAll()
+
+        assertEquals(
+            "Default presets must be inserted exactly once with zero duplicates",
+            StillnessDatabase.DEFAULT_PRESETS.size,
+            fakePresetDao.stored.size,
+        )
+    }
+
+    @Test
+    fun backupReadBoundedUtf8_readsValidUtf8AndRejectsOversizedStreams() {
+        val sample = """{"app":"Quiesce — Contemplative Timer","notes":"Breath · Stillness"}"""
+        val ok = BackupManager.readBoundedUtf8(
+            input = ByteArrayInputStream(sample.toByteArray(Charsets.UTF_8)),
+            maxBytes = 1024,
+        )
+        assertEquals(sample, ok)
+
+        // Exact boundary succeeds
+        val exactBytes = ByteArray(1024) { 'a'.code.toByte() }
+        val exactRead = BackupManager.readBoundedUtf8(
+            input = ByteArrayInputStream(exactBytes),
+            maxBytes = 1024,
+        )
+        assertEquals(1024, exactRead.length)
+
+        // Exceeding cap throws immediately with user-friendly message
+        val oversized = ByteArray(2 * 1024 * 1024) { 'x'.code.toByte() }
+        try {
+            BackupManager.readBoundedUtf8(
+                input = ByteArrayInputStream(oversized),
+                maxBytes = 1024 * 1024,
+            )
+            fail("Expected oversized backup stream to throw IllegalArgumentException")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(
+                "Unexpected error message: ${e.message}",
+                e.message?.contains("too large", ignoreCase = true) == true,
+            )
+        }
+    }
+
+    @Test
+    fun backupSanitizeImportedPreset_normalizesUnknownEnumsAndClampsPreEndBell() {
+        val malformed = MeditationPreset(
+            id = 0L,
+            name = "Imported Custom",
+            durationSec = 120, // 2 minutes
+            warmupSec = 5,
+            startBell = "unknown_bell_id",
+            startBellStrikes = 2,
+            intervalMode = "mystery_mode",
+            intervalSec = 300,
+            intervalBell = "bad_interval_bell",
+            endBell = "legacy_bell",
+            endBellStrikes = 1,
+            preEndBellSec = 180, // invalid: >= 120s duration!
+            ambientSound = "nonexistent_ambient",
+            stagesJson = "{not valid json",
+        )
+
+        val cleaned = BackupManager.sanitizeImportedPreset(malformed)
+        assertEquals(BellSound.TIBETAN_BOWL.id, cleaned.startBell)
+        assertEquals(IntervalMode.OFF.id, cleaned.intervalMode)
+        assertEquals(BellSound.TIBETAN_BOWL.id, cleaned.intervalBell)
+        assertEquals(BellSound.TIBETAN_BOWL.id, cleaned.endBell)
+        assertEquals(AmbientSound.SILENCE.id, cleaned.ambientSound)
+        assertEquals("Pre-end bell must be cleared when >= durationSec", 0, cleaned.preEndBellSec)
+        assertEquals("Malformed stagesJson must be cleared", "", cleaned.stagesJson)
+    }
+
+    @Test
+    fun voiceTargetPresetResolution_avoidsLoggingTimedSessionAsOpenSession() {
+        val morning = MeditationPreset(id = 1L, name = "Morning Practice", durationSec = 20 * 60)
+        val openSession = MeditationPreset(id = 2L, name = "Open Session", durationSec = 0)
+        val evening = MeditationPreset(id = 3L, name = "Evening Wind Down", durationSec = 15 * 60)
+        val all = listOf(morning, openSession, evening)
+
+        // Timed voice request while Open Session is active -> falls back to first timed profile
+        val timedWhileOpen = StillnessViewModel.resolveVoiceTargetPreset(
+            command = VoiceCommand.StartSession(durationSec = 10 * 60),
+            allPresets = all,
+            activePreset = openSession,
+        )
+        assertEquals(morning.id, timedWhileOpen.id)
+
+        // Timed voice request while a timed profile is already active -> keeps active profile
+        val timedWhileEvening = StillnessViewModel.resolveVoiceTargetPreset(
+            command = VoiceCommand.StartSession(durationSec = 10 * 60),
+            allPresets = all,
+            activePreset = evening,
+        )
+        assertEquals(evening.id, timedWhileEvening.id)
+
+        // Explicit open session request -> picks Open Session even if Morning is active
+        val explicitOpen = StillnessViewModel.resolveVoiceTargetPreset(
+            command = VoiceCommand.StartSession(openSession = true),
+            allPresets = all,
+            activePreset = morning,
+        )
+        assertEquals(openSession.id, explicitOpen.id)
+
+        // Explicit profile query -> matches requested profile
+        val explicitQuery = StillnessViewModel.resolveVoiceTargetPreset(
+            command = VoiceCommand.StartSession(presetQuery = "Evening"),
+            allPresets = all,
+            activePreset = openSession,
+        )
+        assertEquals(evening.id, explicitQuery.id)
+    }
+
+    @Test
+    fun watchDiagnostics_reportsDndBypassPerWatchBridgeMode() {
+        val noBypass = WatchNotificationDiagnostics(
+            notificationsAllowed = true,
+            controlsChannelEnabled = true,
+            cueChannelEnabled = true,
+            controlsBypassDnd = false,
+            cueBypassDnd = false,
+        )
+        assertTrue(noBypass.isDndBypassConfiguredFor(WatchBridgeMode.QUIET_WATCH))
+        assertFalse(noBypass.isDndBypassConfiguredFor(WatchBridgeMode.STANDARD))
+        assertFalse(noBypass.isDndBypassConfiguredFor(WatchBridgeMode.WRIST_CUES))
+
+        val cueBypassOnly = noBypass.copy(cueBypassDnd = true)
+        assertFalse(cueBypassOnly.isDndBypassConfiguredFor(WatchBridgeMode.STANDARD))
+        assertTrue(cueBypassOnly.isDndBypassConfiguredFor(WatchBridgeMode.WRIST_CUES))
+    }
+
+    @Test
+    fun dismissCompletionWithSavedPreset_restoresBaseDurationAfterVoiceOverride() {
+        val savedPreset = MeditationPreset(id = 7L, name = "Morning Practice", durationSec = 20 * 60)
+        val ephemeralVoiceOverride = savedPreset.copy(durationSec = 5 * 60)
+
+        TimerStateHolder.syncIdlePreset(ephemeralVoiceOverride)
+        assertEquals(5 * 60, TimerStateHolder.state.value.totalDurationSec)
+
+        TimerStateHolder.dismissCompletion(savedPreset)
+        val restored = TimerStateHolder.state.value
+        assertEquals(TimerPhase.IDLE, restored.phase)
+        assertEquals(20 * 60, restored.totalDurationSec)
+        assertEquals(20 * 60 * 1000L, restored.remainingMillis)
+        assertEquals("Morning Practice", restored.presetName)
+    }
+
+    private class SlowFakePresetDao : PresetDao {
+        val stored = CopyOnWriteArrayList<MeditationPreset>()
+        private var nextId = 1L
+
+        override fun getAllPresets(): Flow<List<MeditationPreset>> = flowOf(stored.toList())
+        override suspend fun getAllPresetsOnce(): List<MeditationPreset> = stored.toList()
+        override suspend fun getPresetById(id: Long): MeditationPreset? = stored.firstOrNull { it.id == id }
+        override suspend fun count(): Int {
+            delay(15L) // Exposes unsynchronized check-then-insert races
+            return stored.size
+        }
+
+        override suspend fun maxSortOrder(): Int = stored.maxOfOrNull { it.sortOrder } ?: -1
+        override suspend fun insert(preset: MeditationPreset): Long {
+            delay(5L)
+            val id = if (preset.id > 0L) preset.id else nextId++
+            stored.add(preset.copy(id = id))
+            return id
+        }
+
+        override suspend fun update(preset: MeditationPreset) {}
+        override suspend fun updateAll(presets: List<MeditationPreset>) {}
+        override suspend fun deleteById(id: Long) {}
+    }
+
+    private class NoOpSessionDao : SessionDao {
+        override fun getAllSessions(): Flow<List<MeditationSession>> = flowOf(emptyList())
+        override suspend fun getAllSessionsOnce(): List<MeditationSession> = emptyList()
+        override suspend fun getSessionsInRange(startMillis: Long, endMillis: Long): List<MeditationSession> = emptyList()
+        override suspend fun insert(session: MeditationSession): Long = 1L
+        override suspend fun insertAll(sessions: List<MeditationSession>) {}
+        override suspend fun update(session: MeditationSession) {}
+        override suspend fun updateNotesById(id: Long, notes: String) {}
+        override suspend fun updateNotesAndTagsById(id: Long, notes: String, tags: String) {}
+        override suspend fun deleteById(id: Long) {}
+    }
+}

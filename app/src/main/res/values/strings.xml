@@ -2,14 +2,14 @@
 <resources>
     <string name="app_name">Quiesce — Contemplative Timer</string>
     <string name="app_short_name">Quiesce</string>
-    <string name="cd_settings">Timer and audio settings</string>
-    <string name="cd_history">History and statistics</string>
+    <string name="cd_settings">Settings, timer and audio</string>
+    <string name="cd_history">History, practice log</string>
     <string name="cd_back">Navigate back</string>
-    <string name="cd_play_session">Start meditation session</string>
+    <string name="cd_play_session">Start meditation</string>
     <string name="cd_pause_session">Pause meditation session</string>
     <string name="cd_resume_session">Resume meditation session</string>
-    <string name="cd_stop_session">Stop meditation session and ring ending chimes</string>
-    <string name="cd_finish_free_sit">Finish open session and ring ending chimes</string>
+    <string name="cd_stop_session">Stop and log meditation session</string>
+    <string name="cd_finish_free_sit">Finish and log open session</string>
     <string name="cd_manual_entry">Log offline meditation session</string>
     <string name="cd_prev_month">Previous month</string>
     <string name="cd_next_month">Next month</string>
@@ -53,4 +53,14 @@
     <string name="cd_move_profile_down">Move %1$s down</string>
     <string name="cd_unlock_controls">Hold to unlock session controls</string>
     <string name="cd_lock_controls">Lock session controls</string>
+    <string name="shortcut_start_meditation_short">Start meditation</string>
+    <string name="shortcut_start_meditation_long">Start meditation session</string>
+    <string name="shortcut_open_session_short">Open session</string>
+    <string name="shortcut_open_session_long">Start untimed open session</string>
+    <string name="shortcut_history_short">Practice history</string>
+    <string name="shortcut_history_long">Open practice history and stats</string>
+    <string name="shortcut_settings_short">Settings</string>
+    <string name="shortcut_settings_long">Open timer and sound settings</string>
+    <string name="shortcut_discard_session_short">Discard session</string>
+    <string name="shortcut_discard_session_long">Stop and discard meditation without logging</string>
 </resources>

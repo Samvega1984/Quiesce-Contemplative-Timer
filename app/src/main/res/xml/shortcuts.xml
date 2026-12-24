@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Static shortcuts (also appear on launcher long-press and in Gemini / Assistant Routines) -->
+    <shortcut
+        android:shortcutId="start_meditation"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_stillness"
+        android:shortcutShortLabel="@string/shortcut_start_meditation_short"
+        android:shortcutLongLabel="@string/shortcut_start_meditation_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quiesce://start"
+            android:targetPackage="com.aistudio.stillness.kvrxmp"
+            android:targetClass="com.example.MainActivity" />
+        <capability-binding android:key="actions.intent.START_EXERCISE">
+            <parameter-binding
+                android:key="exercise.name"
+                android:value="@array/voice_meditation_synonyms" />
+        </capability-binding>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="start_open_session"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_stillness"
+        android:shortcutShortLabel="@string/shortcut_open_session_short"
+        android:shortcutLongLabel="@string/shortcut_open_session_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quiesce://start?open=true"
+            android:targetPackage="com.aistudio.stillness.kvrxmp"
+            android:targetClass="com.example.MainActivity" />
+        <capability-binding android:key="actions.intent.START_EXERCISE">
+            <parameter-binding
+                android:key="exercise.name"
+                android:value="@array/voice_open_session_synonyms" />
+        </capability-binding>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="open_history"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_stillness"
+        android:shortcutShortLabel="@string/shortcut_history_short"
+        android:shortcutLongLabel="@string/shortcut_history_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quiesce://open?feature=history"
+            android:targetPackage="com.aistudio.stillness.kvrxmp"
+            android:targetClass="com.example.MainActivity" />
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/voice_history_synonyms" />
+        </capability-binding>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="open_settings"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_stillness"
+        android:shortcutShortLabel="@string/shortcut_settings_short"
+        android:shortcutLongLabel="@string/shortcut_settings_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quiesce://open?feature=settings"
+            android:targetPackage="com.aistudio.stillness.kvrxmp"
+            android:targetClass="com.example.MainActivity" />
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/voice_settings_synonyms" />
+        </capability-binding>
+    </shortcut>
+
+    <!-- Voice shortcut specifically for discarding without logging -->
+    <shortcut
+        android:shortcutId="discard_session"
+        android:enabled="true"
+        android:icon="@drawable/ic_notif_stop"
+        android:shortcutShortLabel="@string/shortcut_discard_session_short"
+        android:shortcutLongLabel="@string/shortcut_discard_session_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quiesce://discard"
+            android:targetPackage="com.aistudio.stillness.kvrxmp"
+            android:targetClass="com.example.MainActivity" />
+        <capability-binding android:key="actions.intent.STOP_EXERCISE">
+            <parameter-binding
+                android:key="exercise.name"
+                android:value="@array/voice_discard_session_synonyms" />
+        </capability-binding>
+    </shortcut>
+
+    <!-- App Actions Capabilities (meditation-scoped; intentionally excludes generic SET_TIMER) -->
+    <capability android:name="actions.intent.START_EXERCISE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quiesce://start"
+            android:targetPackage="com.aistudio.stillness.kvrxmp"
+            android:targetClass="com.example.MainActivity">
+            <parameter
+                android:name="exercise.name"
+                android:key="exercise" />
+            <parameter
+                android:name="exercise.duration"
+                android:key="duration" />
+        </intent>
+    </capability>
+
+    <capability android:name="actions.intent.PAUSE_EXERCISE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quiesce://pause"
+            android:targetPackage="com.aistudio.stillness.kvrxmp"
+            android:targetClass="com.example.MainActivity">
+            <parameter
+                android:name="exercise.name"
+                android:key="exercise" />
+        </intent>
+    </capability>
+
+    <capability android:name="actions.intent.RESUME_EXERCISE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quiesce://resume"
+            android:targetPackage="com.aistudio.stillness.kvrxmp"
+            android:targetClass="com.example.MainActivity">
+            <parameter
+                android:name="exercise.name"
+                android:key="exercise" />
+        </intent>
+    </capability>
+
+    <capability android:name="actions.intent.STOP_EXERCISE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quiesce://stop"
+            android:targetPackage="com.aistudio.stillness.kvrxmp"
+            android:targetClass="com.example.MainActivity">
+            <parameter
+                android:name="exercise.name"
+                android:key="exercise" />
+        </intent>
+    </capability>
+
+    <capability android:name="actions.intent.OPEN_APP_FEATURE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quiesce://open"
+            android:targetPackage="com.aistudio.stillness.kvrxmp"
+            android:targetClass="com.example.MainActivity">
+            <parameter
+                android:name="feature"
+                android:key="feature" />
+        </intent>
+    </capability>
+
+</shortcuts>

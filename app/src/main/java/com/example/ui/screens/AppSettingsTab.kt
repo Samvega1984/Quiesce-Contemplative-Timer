@@ -1055,6 +1055,48 @@ internal fun LazyListScope.appSettingsItems(
                             }
                         }
                     }
+                } else if (
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    prefs.autoDndEnabled &&
+                    uiState.hasDndPermission &&
+                    !watchDiagnostics.isDndBypassConfiguredFor(activeWatchMode)
+                ) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "Auto Do Not Disturb is active. To keep watch cues arriving during silent sessions, turn on \"Override Do Not Disturb\" for this notification channel.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    WatchNotificationHelper.openWatchNotificationSettings(
+                                        context = context,
+                                        mode = activeWatchMode,
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("watch_override_dnd_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Notifications,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Channel DND Settings")
+                            }
+                        }
+                    }
                 }
 
                 if (activeWatchMode == WatchBridgeMode.WRIST_CUES) {

@@ -69,11 +69,16 @@ class MindfulnessBellReceiver : BroadcastReceiver() {
                 }
 
                 val bellSound = BellSound.fromId(prefs.mindfulnessBellSound)
-                val mutedByHeadphonesSafety = prefs.headphonesOnlyAudio &&
-                    !AudioRoutingHelper.isHeadphonesConnected(context)
+                val headphonesConnected = AudioRoutingHelper.isHeadphonesConnected(context)
+                val mutedByHeadphonesSafety = prefs.headphonesOnlyAudio && !headphonesConnected
+                val mutedByRingerMode = shouldMuteAudioForRingerMode(
+                    ringerMode = audioManager?.ringerMode,
+                    headphonesConnected = headphonesConnected,
+                )
                 val canPlayAudio = bellSound != BellSound.NONE &&
                     !prefs.silentMode &&
-                    !mutedByHeadphonesSafety
+                    !mutedByHeadphonesSafety &&
+                    !mutedByRingerMode
 
                 postMindfulnessNotification(
                     context = context,
@@ -113,6 +118,20 @@ class MindfulnessBellReceiver : BroadcastReceiver() {
             AudioManager.MODE_RINGTONE,
             AudioManager.MODE_IN_CALL,
             AudioManager.MODE_IN_COMMUNICATION -> true
+            else -> false
+        }
+
+        /**
+         * Mutes daytime mindfulness bell audio when the device ringer is Silent, or when the
+         * device ringer is Vibrate and no headphones are connected (preventing unexpected speaker
+         * chimes during meetings while preserving private headphone bells).
+         */
+        fun shouldMuteAudioForRingerMode(
+            ringerMode: Int?,
+            headphonesConnected: Boolean,
+        ): Boolean = when (ringerMode) {
+            AudioManager.RINGER_MODE_SILENT -> true
+            AudioManager.RINGER_MODE_VIBRATE -> !headphonesConnected
             else -> false
         }
     }

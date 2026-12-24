@@ -5,6 +5,7 @@ import com.example.audio.AcousticAudioEngine
 import com.example.data.MeditationRepository
 import com.example.data.backup.BackupManager
 import com.example.data.local.StillnessDatabase
+import com.example.data.model.WatchBridgeMode
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.health.HealthConnectManager
 import com.example.reminder.MindfulnessBellScheduler
@@ -51,7 +52,6 @@ class StillnessApplication : Application() {
         audioEngine = AcousticAudioEngine(this)
         dndManager = DndManager(this)
         dndManager.recoverStaleDndIfNeeded()
-        WatchNotificationHelper.ensureWatchChannels(this)
         reminderScheduler = ReminderScheduler(this)
         mindfulnessBellScheduler = MindfulnessBellScheduler(this)
         backupManager = BackupManager(this)
@@ -60,6 +60,9 @@ class StillnessApplication : Application() {
         appScope.launch {
             repository.ensureDefaultPresets()
             val prefs = preferencesRepository.getPreferencesOnce()
+            if (prefs.watchBridgeMode != WatchBridgeMode.QUIET_WATCH) {
+                WatchNotificationHelper.ensureWatchChannels(this@StillnessApplication)
+            }
             audioEngine.setBellVolume(prefs.bellVolume)
             audioEngine.setAmbientVolume(prefs.ambientVolume)
             audioEngine.setAmbientSpeakerOptimization(prefs.ambientSpeakerOptimization)

@@ -57,6 +57,9 @@ import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TimerScreen
 import com.example.ui.theme.StillnessTheme
+import com.example.voice.VoiceCommand
+import com.example.voice.VoiceCommandParser
+import com.example.voice.VoiceDestination
 
 private const val ROUTE_TIMER = "timer"
 private const val ROUTE_SETTINGS = "settings"
@@ -64,7 +67,11 @@ private const val ROUTE_HISTORY = "history"
 
 class MainActivity : ComponentActivity() {
 
+    private data class PendingVoiceEvent(val id: Long, val command: VoiceCommand)
+
     private var quickStartSignal = mutableIntStateOf(0)
+    private var nextVoiceEventId: Long = 1L
+    private var pendingVoiceEvent = mutableStateOf<PendingVoiceEvent?>(null)
     @Volatile
     private var volumeControlsActive: Boolean = false
     @Volatile
@@ -74,7 +81,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        consumeQuickStartIntent(intent)
+        consumeIncomingIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -83,6 +90,8 @@ class MainActivity : ComponentActivity() {
             val viewModel: StillnessViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val signal by quickStartSignal
+            val voiceEvent by pendingVoiceEvent
+            var pendingVoiceNav by remember { mutableStateOf<VoiceDestination?>(null) }
             val onTimerRoute by isOnTimerRoute
             val modalOpen by hasBlockingModalOpen
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -122,6 +131,15 @@ class MainActivity : ComponentActivity() {
                 if (signal > 0) {
                     viewModel.skipOnboarding()
                     viewModel.quickStartFromTile()
+                }
+            }
+
+            LaunchedEffect(voiceEvent) {
+                val event = voiceEvent ?: return@LaunchedEffect
+                pendingVoiceEvent.value = null
+                viewModel.skipOnboarding()
+                viewModel.handleVoiceCommand(event.command) { destination ->
+                    pendingVoiceNav = destination
                 }
             }
 
@@ -279,6 +297,8 @@ class MainActivity : ComponentActivity() {
                         StillnessAppNav(
                             viewModel = viewModel,
                             uiState = uiState,
+                            pendingVoiceDestination = pendingVoiceNav,
+                            onVoiceDestinationConsumed = { pendingVoiceNav = null },
                             onRouteChanged = { route -> isOnTimerRoute.value = route == ROUTE_TIMER },
                             onModalOpenChanged = { open -> hasBlockingModalOpen.value = open },
                         )
@@ -332,13 +352,30 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeQuickStartIntent(intent)
+        consumeIncomingIntent(intent)
     }
 
-    private fun consumeQuickStartIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_QUICK_START, false) == true) {
+    private fun consumeIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_QUICK_START, false)) {
             intent.removeExtra(EXTRA_QUICK_START)
             quickStartSignal.intValue += 1
+            return
+        }
+        val parsedVoice = VoiceCommandParser.parseIntent(intent)
+        if (parsedVoice != null) {
+            // Clear consumed URI & extras so rotation/recreation never replays the voice command.
+            intent.data = null
+            intent.removeExtra(VoiceCommandParser.EXTRA_EXERCISE)
+            intent.removeExtra(VoiceCommandParser.EXTRA_DURATION)
+            intent.removeExtra(VoiceCommandParser.EXTRA_FEATURE)
+            intent.removeExtra(VoiceCommandParser.EXTRA_PRESET_ID)
+            intent.removeExtra(VoiceCommandParser.EXTRA_PRESET_NAME)
+            intent.removeExtra(VoiceCommandParser.EXTRA_OPEN_SESSION)
+            intent.removeExtra(VoiceCommandParser.EXTRA_DISCARD)
+            intent.removeExtra("exercise.name")
+            intent.removeExtra("exercise.duration")
+            pendingVoiceEvent.value = PendingVoiceEvent(nextVoiceEventId++, parsedVoice)
         }
     }
 
@@ -351,6 +388,8 @@ class MainActivity : ComponentActivity() {
 private fun StillnessAppNav(
     viewModel: StillnessViewModel,
     uiState: com.example.ui.StillnessUiState,
+    pendingVoiceDestination: VoiceDestination?,
+    onVoiceDestinationConsumed: () -> Unit,
     onRouteChanged: (String?) -> Unit,
     onModalOpenChanged: (Boolean) -> Unit,
 ) {
@@ -358,6 +397,21 @@ private fun StillnessAppNav(
     val backStackEntry by navController.currentBackStackEntryAsState()
     LaunchedEffect(backStackEntry?.destination?.route) {
         onRouteChanged(backStackEntry?.destination?.route ?: ROUTE_TIMER)
+    }
+    LaunchedEffect(pendingVoiceDestination) {
+        val dest = pendingVoiceDestination ?: return@LaunchedEffect
+        onVoiceDestinationConsumed()
+        when (dest) {
+            VoiceDestination.TIMER -> {
+                navController.popBackStack(ROUTE_TIMER, inclusive = false)
+            }
+            VoiceDestination.HISTORY -> {
+                navController.navigate(ROUTE_HISTORY) { launchSingleTop = true }
+            }
+            VoiceDestination.SETTINGS -> {
+                navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
+            }
+        }
     }
     val context = LocalContext.current
     var askedAodNotifPermission by remember { mutableStateOf(false) }

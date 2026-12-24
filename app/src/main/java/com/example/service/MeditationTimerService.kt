@@ -15,12 +15,17 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -38,6 +43,7 @@ import com.example.data.model.IntervalMode
 import com.example.data.model.SessionStageCodec
 import com.example.data.model.WatchBridgeMode
 import com.example.data.stats.StreakCalculator
+import com.example.voice.VoiceShortcutPublisher
 import com.example.widget.StillnessWidgetUpdater
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +69,7 @@ class MeditationTimerService : Service() {
     private lateinit var app: StillnessApplication
 
     private var activePreset: MeditationPreset? = null
+    private var basePresetFromDb: MeditationPreset? = null
     private var sessionInitialized: Boolean = false
     private var vibrationFallback: Boolean = true
     private var silentMode: Boolean = false
@@ -102,6 +109,7 @@ class MeditationTimerService : Service() {
 
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+    private var mediaSession: MediaSession? = null
     private var hasAudioFocus: Boolean = false
     private var autoResumeOnFocusGain: Boolean = false
     private var noisyReceiverRegistered: Boolean = false
@@ -318,7 +326,8 @@ class MeditationTimerService : Service() {
             ACTION_START -> {
                 val presetId = intent.getLongExtra(EXTRA_PRESET_ID, 1L)
                 val durationOverride = intent.getIntExtra(EXTRA_DURATION_SEC, -1)
-                startSession(presetId, durationOverride)
+                val forceDurationOverride = intent.getBooleanExtra(EXTRA_FORCE_DURATION_OVERRIDE, false)
+                startSession(presetId, durationOverride, forceDurationOverride)
             }
             ACTION_PAUSE -> {
                 autoResumeOnFocusGain = false
@@ -334,7 +343,11 @@ class MeditationTimerService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startSession(presetId: Long, durationOverride: Int) {
+    private fun startSession(
+        presetId: Long,
+        durationOverride: Int,
+        forceDurationOverride: Boolean = false,
+    ) {
         startSessionJob?.cancel()
         tickJob?.cancel()
         ringOutJob?.cancel()
@@ -370,15 +383,23 @@ class MeditationTimerService : Service() {
                 ?: app.repository.getAllPresetsOnce().firstOrNull()
                 ?: MeditationPreset(name = "Morning Practice", durationSec = 20 * 60)
 
+            val applyForcedOverride = forceDurationOverride && durationOverride >= 0
             val effectiveDuration = when {
+                applyForcedOverride -> durationOverride
                 presetFromDb.hasStages -> presetFromDb.effectiveDurationSec
                 durationOverride >= 0 -> durationOverride
                 else -> presetFromDb.durationSec
             }
-            val preset = presetFromDb.copy(durationSec = effectiveDuration)
+            val preset = if (applyForcedOverride) {
+                presetFromDb.copy(durationSec = effectiveDuration, stagesJson = "").sanitized()
+            } else {
+                presetFromDb.copy(durationSec = effectiveDuration).sanitized()
+            }
             val stages = preset.stages
 
+            basePresetFromDb = presetFromDb
             activePreset = preset
+            VoiceShortcutPublisher.reportProfileStarted(this@MeditationTimerService, preset.id)
             activeStageBoundaries = SessionStageCodec.transitionBoundariesSec(stages).toSet()
             lastStageIndex = 0
             nextFreeSitRandomChimeSec = 0
@@ -423,6 +444,7 @@ class MeditationTimerService : Service() {
 
             requestAudioFocusIfEnabled()
             acquireWakeLock()
+            activateMediaSession(preset)
             sessionInitialized = true
 
             val milestones = TimerStateHolder.computeIntervalMilestones(
@@ -482,6 +504,7 @@ class MeditationTimerService : Service() {
                         sessionStartWallMillis = sessionStartWallMillis,
                     )
                 }
+                updateMediaSessionState(TimerPhase.WARMUP, elapsedMs = 0L)
                 if (WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
                     syncWatchControlsCardForCurrentState()
                 }
@@ -565,6 +588,7 @@ class MeditationTimerService : Service() {
         }
         lastNotificationSec = -1L
         lastAodProgressBucket = 0
+        updateMediaSessionState(TimerPhase.RUNNING, elapsedMs = 0L)
         postActiveNotificationForCurrentState()
         if (!startCuePosted && WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
             syncWatchControlsCardForCurrentState()
@@ -941,6 +965,7 @@ class MeditationTimerService : Service() {
                 pausedByInterruption = false,
             )
         }
+        updateMediaSessionState(TimerPhase.OVERTIME, elapsedMs = preset.durationSec * 1000L)
         postActiveNotificationForCurrentState()
         if (!overtimeCuePosted && WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
             syncWatchControlsCardForCurrentState()
@@ -1001,6 +1026,7 @@ class MeditationTimerService : Service() {
         sessionInitialized = false
         app.audioEngine.fadeOutBells()
         app.audioEngine.stopAmbient()
+        releaseMediaSession()
         abandonAudioFocus()
         app.dndManager.restoreDndIfChanged()
         releaseWakeLock()
@@ -1102,6 +1128,7 @@ class MeditationTimerService : Service() {
         }
         lastNotificationSec = -1L
         lastAodProgressBucket = -1
+        updateMediaSessionState(TimerPhase.PAUSED, elapsedMs = current.elapsedMeditationSec * 1000L)
         postActiveNotificationForCurrentState()
         if (WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
             syncWatchControlsCardForCurrentState()
@@ -1157,6 +1184,10 @@ class MeditationTimerService : Service() {
                 startTickLoop(inWarmup = false)
             }
         }
+        updateMediaSessionState(
+            phase = TimerStateHolder.state.value.phase,
+            elapsedMs = current.elapsedMeditationSec * 1000L,
+        )
         if (WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
             syncWatchControlsCardForCurrentState()
         }
@@ -1295,6 +1326,7 @@ class MeditationTimerService : Service() {
         screenOffRefreshJob?.cancel()
         screenOffRefreshJob = null
         sessionInitialized = false
+        releaseMediaSession()
         app.audioEngine.fadeOutBells()
         app.audioEngine.stopAmbient()
         app.audioEngine.setAmbientEndingFade(1.0f)
@@ -1381,7 +1413,7 @@ class MeditationTimerService : Service() {
                 }
             }
         } else {
-            TimerStateHolder.dismissCompletion(preset)
+            TimerStateHolder.dismissCompletion(basePresetFromDb ?: preset)
             StillnessTileService.requestRefresh(this)
             if (shouldRingEndBell) {
                 ringOutJob = serviceScope.launch {
@@ -1409,6 +1441,7 @@ class MeditationTimerService : Service() {
         screenOffRefreshJob?.cancel()
         screenOffRefreshJob = null
         sessionInitialized = false
+        releaseMediaSession()
         app.audioEngine.stopAmbient()
         app.audioEngine.setAmbientEndingFade(1.0f)
         // Immediately stop the notification countdown chronometer while the ending chimes ring out
@@ -1505,6 +1538,148 @@ class MeditationTimerService : Service() {
 
     private fun stopForegroundCompat() {
         stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    /**
+     * Activates a lightweight framework [MediaSession] strictly while a meditation session is
+     * running/paused/in-overtime so hands-free voice commands ("Pause", "Resume", "Stop") and
+     * Bluetooth earbud buttons work across Android 7.0–16 without hijacking music/podcasts when idle.
+     */
+    private fun activateMediaSession(preset: MeditationPreset) {
+        releaseMediaSession()
+        val session = runCatching {
+            MediaSession(this, "QuiesceMeditationSession").apply {
+                setCallback(
+                    object : MediaSession.Callback() {
+                        override fun onPlay() {
+                            serviceScope.launch { resumeSession() }
+                        }
+
+                        override fun onPause() {
+                            serviceScope.launch {
+                                autoResumeOnFocusGain = false
+                                pauseSession(pausedByInterruption = false)
+                            }
+                        }
+
+                        override fun onStop() {
+                            serviceScope.launch {
+                                val current = TimerStateHolder.state.value
+                                if (current.phase == TimerPhase.OVERTIME ||
+                                    (current.phase == TimerPhase.PAUSED && wasPausedInOvertime)
+                                ) {
+                                    finishOvertime()
+                                } else {
+                                    stopEarly(logElapsed = true)
+                                }
+                            }
+                        }
+
+                        override fun onCustomAction(action: String, extras: Bundle?) {
+                            if (action == ACTION_STOP_DISCARD) {
+                                serviceScope.launch { stopEarly(logElapsed = false) }
+                            }
+                        }
+
+                        override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                            val event = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                            } ?: return super.onMediaButtonEvent(mediaButtonIntent)
+                            if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
+                                return true
+                            }
+                            return when (event.keyCode) {
+                                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                                KeyEvent.KEYCODE_HEADSETHOOK,
+                                -> {
+                                    serviceScope.launch {
+                                        if (TimerStateHolder.state.value.phase == TimerPhase.PAUSED) {
+                                            resumeSession()
+                                        } else {
+                                            autoResumeOnFocusGain = false
+                                            pauseSession(pausedByInterruption = false)
+                                        }
+                                    }
+                                    true
+                                }
+                                KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                                    onPlay()
+                                    true
+                                }
+                                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                                    onPause()
+                                    true
+                                }
+                                KeyEvent.KEYCODE_MEDIA_STOP -> {
+                                    onStop()
+                                    true
+                                }
+                                else -> super.onMediaButtonEvent(mediaButtonIntent)
+                            }
+                        }
+                    },
+                    Handler(Looper.getMainLooper()),
+                )
+
+                val metadataBuilder = MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, preset.name)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, getString(R.string.app_short_name))
+                if (!preset.isFreeSit && preset.durationSec > 0) {
+                    metadataBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, preset.durationSec * 1000L)
+                }
+                setMetadata(metadataBuilder.build())
+                isActive = true
+            }
+        }.getOrNull()
+        mediaSession = session
+    }
+
+    /**
+     * Publishes playback state strictly on phase transitions (zero per-second Binder IPC).
+     */
+    private fun updateMediaSessionState(phase: TimerPhase, elapsedMs: Long = 0L) {
+        val session = mediaSession ?: return
+        val (pbState, speed, actions) = when (phase) {
+            TimerPhase.WARMUP, TimerPhase.RUNNING, TimerPhase.OVERTIME -> Triple(
+                PlaybackState.STATE_PLAYING,
+                1.0f,
+                PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP,
+            )
+            TimerPhase.PAUSED -> Triple(
+                PlaybackState.STATE_PAUSED,
+                0.0f,
+                PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP,
+            )
+            else -> Triple(PlaybackState.STATE_STOPPED, 0.0f, 0L)
+        }
+        runCatching {
+            val state = PlaybackState.Builder()
+                .setActions(actions)
+                .setState(pbState, elapsedMs.coerceAtLeast(0L), speed, SystemClock.elapsedRealtime())
+                .addCustomAction(
+                    ACTION_STOP_DISCARD,
+                    getString(R.string.shortcut_discard_session_short),
+                    R.drawable.ic_notif_stop,
+                )
+                .build()
+            session.setPlaybackState(state)
+        }
+    }
+
+    private fun releaseMediaSession() {
+        val session = mediaSession ?: return
+        mediaSession = null
+        runCatching {
+            val stopped = PlaybackState.Builder()
+                .setState(PlaybackState.STATE_STOPPED, 0L, 0f, SystemClock.elapsedRealtime())
+                .build()
+            session.setPlaybackState(stopped)
+            session.isActive = false
+            session.release()
+        }
     }
 
     private fun acquireWakeLock() {
@@ -1956,6 +2131,7 @@ class MeditationTimerService : Service() {
         }
         app.audioEngine.fadeOutBells()
         app.audioEngine.stopAmbient()
+        releaseMediaSession()
         abandonAudioFocus()
         app.dndManager.restoreDndIfChanged()
         releaseWakeLock()
@@ -2074,12 +2250,19 @@ class MeditationTimerService : Service() {
 
         const val EXTRA_PRESET_ID = "extra_preset_id"
         const val EXTRA_DURATION_SEC = "extra_duration_sec"
+        const val EXTRA_FORCE_DURATION_OVERRIDE = "extra_force_duration_override"
 
-        fun start(context: Context, presetId: Long, durationOverrideSec: Int = -1) {
+        fun start(
+            context: Context,
+            presetId: Long,
+            durationOverrideSec: Int = -1,
+            forceDurationOverride: Boolean = false,
+        ) {
             val intent = Intent(context, MeditationTimerService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_PRESET_ID, presetId)
                 putExtra(EXTRA_DURATION_SEC, durationOverrideSec)
+                putExtra(EXTRA_FORCE_DURATION_OVERRIDE, forceDurationOverride)
             }
             ContextCompat.startForegroundService(context, intent)
         }

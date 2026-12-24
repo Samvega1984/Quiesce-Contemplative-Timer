@@ -4,14 +4,17 @@ import android.content.Context
 import android.net.Uri
 import com.example.data.local.MeditationPreset
 import com.example.data.local.MeditationSession
+import com.example.data.model.AmbientSound
+import com.example.data.model.BellSound
+import com.example.data.model.IntervalMode
 import com.example.data.preferences.UserPreferences
 import com.example.data.quotes.QuoteTradition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -281,7 +284,7 @@ class BackupManager(private val context: Context) {
     ): Result<ParsedBackup> = withContext(Dispatchers.IO) {
         runCatching {
             val content = context.contentResolver.openInputStream(uri)?.use { input ->
-                BufferedReader(InputStreamReader(input, Charsets.UTF_8)).readText()
+                readBoundedUtf8(input, MAX_IMPORT_BYTES)
             }?.trim() ?: error("Unable to read selected file")
 
             parseImportContent(content, existingSessions, existingPresets)
@@ -385,26 +388,28 @@ class BackupManager(private val context: Context) {
             val durationSec = obj.optInt("duration_sec", 20 * 60)
             val clampedDuration = if (durationSec <= 0) 0 else durationSec.coerceIn(60, 180 * 60)
             list.add(
-                MeditationPreset(
-                    id = 0L,
-                    name = name,
-                    durationSec = clampedDuration,
-                    warmupSec = obj.optInt("warmup_sec", 5).coerceIn(0, 120),
-                    startBell = obj.optString("start_bell", "tibetan_bowl"),
-                    startBellStrikes = obj.optInt("start_bell_strikes", 1).coerceIn(1, 3),
-                    intervalMode = obj.optString("interval_mode", "off"),
-                    intervalSec = obj.optInt("interval_sec", 300).coerceIn(60, 3600),
-                    intervalBell = obj.optString("interval_bell", "tingsha"),
-                    endBell = obj.optString("end_bell", "tibetan_bowl"),
-                    endBellStrikes = obj.optInt("end_bell_strikes", 1).coerceIn(1, 3),
-                    bellStrikeIntervalSec = obj.optInt("bell_strike_interval_sec", 0).coerceIn(0, 30),
-                    preEndBellSec = obj.optInt("pre_end_bell_sec", 0).coerceIn(0, 600),
-                    ambientSound = obj.optString("ambient_sound", "silence"),
-                    autoDnd = obj.optNullableBoolean("auto_dnd"),
-                    overtimeEnabled = obj.optNullableBoolean("overtime_enabled"),
-                    keepScreenAwake = obj.optNullableBoolean("keep_screen_awake"),
-                    stagesJson = obj.optString("stages_json", ""),
-                    sortOrder = obj.optInt("sort_order", i),
+                sanitizeImportedPreset(
+                    MeditationPreset(
+                        id = 0L,
+                        name = name,
+                        durationSec = clampedDuration,
+                        warmupSec = obj.optInt("warmup_sec", 5).coerceIn(0, 120),
+                        startBell = obj.optString("start_bell", "tibetan_bowl"),
+                        startBellStrikes = obj.optInt("start_bell_strikes", 1).coerceIn(1, 3),
+                        intervalMode = obj.optString("interval_mode", "off"),
+                        intervalSec = obj.optInt("interval_sec", 300).coerceIn(60, 3600),
+                        intervalBell = obj.optString("interval_bell", "tingsha"),
+                        endBell = obj.optString("end_bell", "tibetan_bowl"),
+                        endBellStrikes = obj.optInt("end_bell_strikes", 1).coerceIn(1, 3),
+                        bellStrikeIntervalSec = obj.optInt("bell_strike_interval_sec", 0).coerceIn(0, 30),
+                        preEndBellSec = obj.optInt("pre_end_bell_sec", 0).coerceIn(0, 600),
+                        ambientSound = obj.optString("ambient_sound", "silence"),
+                        autoDnd = obj.optNullableBoolean("auto_dnd"),
+                        overtimeEnabled = obj.optNullableBoolean("overtime_enabled"),
+                        keepScreenAwake = obj.optNullableBoolean("keep_screen_awake"),
+                        stagesJson = obj.optString("stages_json", ""),
+                        sortOrder = obj.optInt("sort_order", i),
+                    )
                 )
             )
         }
@@ -533,6 +538,47 @@ class BackupManager(private val context: Context) {
     }
 
     companion object {
+        internal const val MAX_IMPORT_BYTES = 5 * 1024 * 1024 // 5 MB safety cap
+
+        /**
+         * Reads a UTF-8 backup stream with a strict byte ceiling to prevent OOM crashes on
+         * budget devices if a user accidentally selects a large video/archive file.
+         */
+        internal fun readBoundedUtf8(
+            input: InputStream,
+            maxBytes: Int = MAX_IMPORT_BYTES,
+        ): String {
+            require(maxBytes > 0) { "maxBytes must be positive" }
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var totalRead = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                totalRead += read
+                if (totalRead > maxBytes) {
+                    val mb = (maxBytes / (1024 * 1024)).coerceAtLeast(1)
+                    throw IllegalArgumentException("Backup file is too large (max $mb MB)")
+                }
+                out.write(buffer, 0, read)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
+
+        /**
+         * Normalizes imported enum IDs and applies [MeditationPreset.sanitized] so malformed
+         * external JSON cannot introduce invalid pre-end warnings, stages, or unknown sound IDs.
+         */
+        internal fun sanitizeImportedPreset(preset: MeditationPreset): MeditationPreset {
+            return preset.copy(
+                startBell = BellSound.fromId(preset.startBell).id,
+                intervalMode = IntervalMode.fromId(preset.intervalMode).id,
+                intervalBell = BellSound.fromId(preset.intervalBell).id,
+                endBell = BellSound.fromId(preset.endBell).id,
+                ambientSound = AmbientSound.fromId(preset.ambientSound).id,
+            ).sanitized()
+        }
+
         internal fun escapeCsv(value: String): String {
             return if (value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r')) {
                 "\"${value.replace("\"", "\"\"")}\""

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -137,6 +138,9 @@ class AcousticAudioEngine(private val context: Context) {
     private var ambientController: ActiveAmbientController? = null
     private var previewAmbientJob: Job? = null
     private var previewController: ActiveAmbientController? = null
+    // Tracks the most recent ambient or preview job even after stopAmbient()/stopPreviewAmbient()
+    // so rapid pause->resume or stop->preview handoffs can cleanly await/cancel the fading stream.
+    private var lastAmbientStreamJob: Job? = null
 
     private var multiStrikeJob: Job? = null
     private var bellMixerJob: Job? = null
@@ -144,8 +148,7 @@ class AcousticAudioEngine(private val context: Context) {
 
     private val activeBellVoices = CopyOnWriteArrayList<BellVoice>()
     private val mixerLock = Any()
-    private val ambientLock = Any()
-    private val previewLock = Any()
+    private val ambientStreamLock = Any()
 
     private class BellVoice(
         val interleavedStereoPcm: ShortArray,
@@ -327,6 +330,14 @@ class AcousticAudioEngine(private val context: Context) {
         // Gentle -6 dB room-breathing dip while a meditation bell strikes and blooms
         internal const val BELL_DUCK_FLOOR = 0.50f
         private const val BELL_BLOOM_DUCK_SEC = 2.8
+        // Click-free 45 ms exponential time constant for manual stop/pause (~320 ms to -62 dB),
+        // leaving normal 15–60 s session ending fades (driven by ambientEndingFadeMultiplier) untouched.
+        internal const val MANUAL_STOP_FADE_TAU_SEC = 0.045
+        internal const val STOP_SILENCE_THRESHOLD = 0.0008f
+        internal const val MANUAL_STOP_HANDOFF_TIMEOUT_MS = 450L
+
+        internal fun computeExponentialFadeCoeff(tauSec: Double, sampleRate: Int): Float =
+            (1.0 - exp(-1.0 / (tauSec * sampleRate))).toFloat()
 
         private fun resolveNativeSampleRate(context: Context): Int {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -547,7 +558,7 @@ class AcousticAudioEngine(private val context: Context) {
      */
     fun previewAmbient(sound: AmbientSound) {
         refreshOutputRouting()
-        synchronized(previewLock) {
+        synchronized(ambientStreamLock) {
             if (sound == AmbientSound.SILENCE) {
                 previewController?.stopSignal?.set(true)
                 previewController = null
@@ -569,6 +580,8 @@ class AcousticAudioEngine(private val context: Context) {
             }
 
             existing?.stopSignal?.set(true)
+            ambientController?.stopSignal?.set(true)
+            val previousJob = lastAmbientStreamJob ?: existingJob
             val controller = ActiveAmbientController(
                 initialSound = sound,
                 isPreview = true,
@@ -576,28 +589,36 @@ class AcousticAudioEngine(private val context: Context) {
             )
             previewController = controller
             _previewingAmbient.value = sound
-            previewAmbientJob = scope.launch(ambientAudioDispatcher) {
-                if (existingJob != null) {
-                    withTimeoutOrNull(180L) { existingJob.join() }
-                    existingJob.cancel()
+            val job = scope.launch(Dispatchers.Default) {
+                if (previousJob != null && previousJob.isActive) {
+                    withTimeoutOrNull(MANUAL_STOP_HANDOFF_TIMEOUT_MS) { previousJob.join() }
+                    if (previousJob.isActive) {
+                        previousJob.cancel()
+                    }
                 }
                 if (controller.stopSignal.get() || !isActive) return@launch
                 try {
-                    runAmbientStream(controller)
+                    withContext(ambientAudioDispatcher) {
+                        if (controller.stopSignal.get() || !isActive) return@withContext
+                        runAmbientStream(controller)
+                    }
                 } finally {
-                    synchronized(previewLock) {
+                    synchronized(ambientStreamLock) {
                         if (previewController === controller) {
                             previewController = null
+                            previewAmbientJob = null
                             _previewingAmbient.value = null
                         }
                     }
                 }
             }
+            previewAmbientJob = job
+            lastAmbientStreamJob = job
         }
     }
 
     fun stopPreviewAmbient() {
-        synchronized(previewLock) {
+        synchronized(ambientStreamLock) {
             previewController?.stopSignal?.set(true)
             previewController = null
             previewAmbientJob = null
@@ -607,7 +628,7 @@ class AcousticAudioEngine(private val context: Context) {
 
     fun startAmbient(sound: AmbientSound) {
         refreshOutputRouting()
-        synchronized(ambientLock) {
+        synchronized(ambientStreamLock) {
             ambientEndingFadeMultiplier = 1.0f
             if (sound == AmbientSound.SILENCE) {
                 ambientController?.stopSignal?.set(true)
@@ -626,25 +647,46 @@ class AcousticAudioEngine(private val context: Context) {
             }
 
             existing?.stopSignal?.set(true)
+            previewController?.stopSignal?.set(true)
+            previewController = null
+            previewAmbientJob = null
+            _previewingAmbient.value = null
+            val previousJob = lastAmbientStreamJob ?: existingJob
             val controller = ActiveAmbientController(
                 initialSound = sound,
                 isPreview = false,
                 previewDurationMs = null,
             )
             ambientController = controller
-            ambientJob = scope.launch(ambientAudioDispatcher) {
-                if (existingJob != null) {
-                    withTimeoutOrNull(250L) { existingJob.join() }
-                    existingJob.cancel()
+            val job = scope.launch(Dispatchers.Default) {
+                if (previousJob != null && previousJob.isActive) {
+                    withTimeoutOrNull(MANUAL_STOP_HANDOFF_TIMEOUT_MS) { previousJob.join() }
+                    if (previousJob.isActive) {
+                        previousJob.cancel()
+                    }
                 }
                 if (controller.stopSignal.get() || !isActive) return@launch
-                runAmbientStream(controller)
+                try {
+                    withContext(ambientAudioDispatcher) {
+                        if (controller.stopSignal.get() || !isActive) return@withContext
+                        runAmbientStream(controller)
+                    }
+                } finally {
+                    synchronized(ambientStreamLock) {
+                        if (ambientController === controller) {
+                            ambientController = null
+                            ambientJob = null
+                        }
+                    }
+                }
             }
+            ambientJob = job
+            lastAmbientStreamJob = job
         }
     }
 
     fun stopAmbient() {
-        synchronized(ambientLock) {
+        synchronized(ambientStreamLock) {
             ambientController?.stopSignal?.set(true)
             ambientController = null
             ambientJob = null
@@ -728,11 +770,11 @@ class AcousticAudioEngine(private val context: Context) {
             var currentGain = 0f
             var currentBellDuck = 1.0f
             // Sample-rate-invariant gain smoothing time constants
-            val fadeInCoeff = (1.0 - exp(-1.0 / ((if (controller.isPreview) 0.45 else 2.0) * sr))).toFloat()
-            val fadeOutCoeff = (1.0 - exp(-1.0 / ((if (controller.isPreview) 0.55 else 0.85) * sr))).toFloat()
-            val fastStopCoeff = (1.0 - exp(-1.0 / (0.045 * sr))).toFloat()
-            val bellDuckAttackCoeff = (1.0 - exp(-1.0 / (0.22 * sr))).toFloat()
-            val bellDuckReleaseCoeff = (1.0 - exp(-1.0 / (2.20 * sr))).toFloat()
+            val fadeInCoeff = computeExponentialFadeCoeff(if (controller.isPreview) 0.45 else 2.0, sr)
+            val fadeOutCoeff = computeExponentialFadeCoeff(if (controller.isPreview) 0.55 else 0.85, sr)
+            val fastStopCoeff = computeExponentialFadeCoeff(MANUAL_STOP_FADE_TAU_SEC, sr)
+            val bellDuckAttackCoeff = computeExponentialFadeCoeff(0.22, sr)
+            val bellDuckReleaseCoeff = computeExponentialFadeCoeff(2.20, sr)
 
             while (scope.isActive && coroutineContextIsActive()) {
                 // Check for seamless crossfade switch
@@ -769,7 +811,7 @@ class AcousticAudioEngine(private val context: Context) {
                 } else {
                     perceptualVolume * ambientDuckMultiplier * endingFade
                 }
-                val activeFadeOutCoeff = if (controller.isPreview && manualStop) fastStopCoeff else fadeOutCoeff
+                val activeFadeOutCoeff = if (manualStop) fastStopCoeff else fadeOutCoeff
                 val smoothing = if (targetGain < currentGain) activeFadeOutCoeff else fadeInCoeff
 
                 activeStream.renderBlock(bufL, bufR, framesPerChunk)
@@ -823,7 +865,7 @@ class AcousticAudioEngine(private val context: Context) {
                     if (written < 0) break
                 }
 
-                if (isStopping && currentGain < 0.0008f) {
+                if (isStopping && currentGain < STOP_SILENCE_THRESHOLD) {
                     writeSilenceChunk(track, isFloatTrack, floatOut, shortOut)
                     break
                 }

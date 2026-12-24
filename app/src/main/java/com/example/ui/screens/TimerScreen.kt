@@ -96,6 +96,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -567,7 +568,12 @@ fun TimerScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .clip(RoundedCornerShape(24.dp))
-                        .clickable(enabled = !isActive) { showPresetMenu = true }
+                        .clickable(
+                            enabled = !isActive,
+                            role = Role.Button,
+                            onClickLabel = "Switch meditation profile",
+                        ) { showPresetMenu = true }
+                        .semantics(mergeDescendants = true) {}
                         .testTag("preset_selector_pill"),
                 ) {
                     Row(
@@ -1429,6 +1435,10 @@ private fun TouchLockUnlockPill(
                 .clip(RoundedCornerShape(32.dp))
                 .semantics {
                     contentDescription = unlockCd
+                    onClick(label = "Unlock controls") {
+                        onUnlocked()
+                        true
+                    }
                     onLongClick(label = "Unlock controls") {
                         onUnlocked()
                         true

@@ -25,13 +25,20 @@ import com.example.service.TimerSnapshot
 import com.example.service.TimerStateHolder
 import com.example.service.WatchCueEvent
 import com.example.service.WatchNotificationHelper
+import com.example.voice.VoiceCommand
+import com.example.voice.VoiceCommandParser
+import com.example.voice.VoiceDestination
+import com.example.voice.VoiceShortcutPublisher
 import com.example.widget.StillnessWidgetUpdater
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.random.Random
@@ -175,8 +182,24 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             refreshHealthConnectStatusInternal()
         }
         viewModelScope.launch {
-            derivedCoreFlow.collect { core ->
-                if (core.presets.isNotEmpty() && TimerStateHolder.state.value.phase == TimerPhase.IDLE) {
+            var lastSyncedShortcutSig: String? = null
+            val timerPhaseFlow = TimerStateHolder.state
+                .map { it.phase }
+                .distinctUntilChanged()
+            combine(derivedCoreFlow, timerPhaseFlow) { core, phase ->
+                core to phase
+            }.collect { (core, phase) ->
+                if (core.presets.isNotEmpty()) {
+                    val shortcutSig = core.presets.take(6).joinToString("|") { "${it.id}:${it.name.trim()}" }
+                    if (shortcutSig != lastSyncedShortcutSig) {
+                        lastSyncedShortcutSig = shortcutSig
+                        val snapshot = core.presets
+                        viewModelScope.launch(Dispatchers.IO) {
+                            VoiceShortcutPublisher.syncProfileShortcuts(app, snapshot)
+                        }
+                    }
+                }
+                if (core.presets.isNotEmpty() && phase == TimerPhase.IDLE) {
                     val activePreset = core.activePreset
                     val timer = TimerStateHolder.state.value
                     val effectiveDuration = activePreset.effectiveDurationSec
@@ -281,6 +304,112 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
                 ?: return@launch
             audioEngine.stopPreviewAmbient()
             MeditationTimerService.start(app, preset.id, preset.effectiveDurationSec)
+        }
+    }
+
+    /**
+     * Executes a structured [VoiceCommand] parsed from Google Gemini / Google Assistant App Actions,
+     * dynamic profile shortcuts, or `quiesce://` deep links.
+     */
+    fun handleVoiceCommand(
+        command: VoiceCommand,
+        onNavigate: (VoiceDestination) -> Unit,
+    ) {
+        when (command) {
+            is VoiceCommand.StartSession -> {
+                if (TimerStateHolder.state.value.isActiveSession) {
+                    statusMessage.value = "A meditation session is already active"
+                    onNavigate(VoiceDestination.TIMER)
+                    return
+                }
+                viewModelScope.launch {
+                    repository.ensureDefaultPresets()
+                    val allPresets = repository.getAllPresetsOnce()
+                    if (allPresets.isEmpty()) return@launch
+                    val prefs = prefsRepo.getPreferencesOnce()
+                    val activePreset = allPresets.firstOrNull { it.id == prefs.activePresetId }
+                        ?: allPresets.first()
+
+                    val targetPreset = resolveVoiceTargetPreset(
+                        command = command,
+                        allPresets = allPresets,
+                        activePreset = activePreset,
+                    )
+
+                    val explicitProfileRequested = command.presetId != null ||
+                        command.openSession ||
+                        command.presetQuery != null
+                    if (explicitProfileRequested && targetPreset.id != prefs.activePresetId) {
+                        prefsRepo.setActivePresetId(targetPreset.id)
+                        StillnessTileService.requestRefresh(app)
+                    }
+                    audioEngine.stopPreviewAmbient()
+
+                    when {
+                        command.openSession -> {
+                            MeditationTimerService.start(
+                                context = app,
+                                presetId = targetPreset.id,
+                                durationOverrideSec = 0,
+                                forceDurationOverride = true,
+                            )
+                        }
+                        command.durationSec != null -> {
+                            MeditationTimerService.start(
+                                context = app,
+                                presetId = targetPreset.id,
+                                durationOverrideSec = command.durationSec,
+                                forceDurationOverride = true,
+                            )
+                        }
+                        else -> {
+                            MeditationTimerService.start(
+                                context = app,
+                                presetId = targetPreset.id,
+                                durationOverrideSec = targetPreset.effectiveDurationSec,
+                                forceDurationOverride = false,
+                            )
+                        }
+                    }
+                    onNavigate(VoiceDestination.TIMER)
+                }
+            }
+
+            VoiceCommand.PauseSession -> {
+                val timer = TimerStateHolder.state.value
+                if (timer.isActiveSession && timer.phase != TimerPhase.PAUSED) {
+                    pauseTimer()
+                }
+                onNavigate(VoiceDestination.TIMER)
+            }
+
+            VoiceCommand.ResumeSession -> {
+                if (TimerStateHolder.state.value.phase == TimerPhase.PAUSED) {
+                    resumeTimer()
+                }
+                onNavigate(VoiceDestination.TIMER)
+            }
+
+            is VoiceCommand.StopSession -> {
+                val timer = TimerStateHolder.state.value
+                if (timer.isActiveSession) {
+                    if (timer.phase == TimerPhase.OVERTIME && command.logElapsed) {
+                        finishOvertime()
+                    } else {
+                        stopTimerEarly(logElapsed = command.logElapsed)
+                    }
+                }
+                onNavigate(VoiceDestination.TIMER)
+            }
+
+            is VoiceCommand.OpenScreen -> {
+                val dest = if (TimerStateHolder.state.value.isActiveSession) {
+                    VoiceDestination.TIMER
+                } else {
+                    command.destination
+                }
+                onNavigate(dest)
+            }
         }
     }
 
@@ -1088,7 +1217,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
                     if (parsed.presetsToInsert.isNotEmpty()) {
                         var nextOrder = repository.nextPresetSortOrder()
                         parsed.presetsToInsert.forEach { preset ->
-                            repository.savePreset(preset.copy(sortOrder = nextOrder++))
+                            repository.savePreset(preset.copy(sortOrder = nextOrder++).sanitized())
                         }
                     }
                     if (parsed.preferences != null) {
@@ -1147,6 +1276,30 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
                 },
                 onFailure = { "Import failed: ${it.localizedMessage ?: "Invalid file format"}" },
             )
+        }
+    }
+
+    companion object {
+        /**
+         * Resolves which saved profile to launch for a [VoiceCommand.StartSession].
+         * When a timed duration is requested without naming a profile and the currently active
+         * profile is an Open Session (free sit), selects the first timed profile so the session
+         * receives timed ending bells and an accurate session label rather than "Open Session".
+         */
+        internal fun resolveVoiceTargetPreset(
+            command: VoiceCommand.StartSession,
+            allPresets: List<MeditationPreset>,
+            activePreset: MeditationPreset,
+        ): MeditationPreset = when {
+            command.presetId != null ->
+                allPresets.firstOrNull { it.id == command.presetId } ?: activePreset
+            command.openSession ->
+                allPresets.firstOrNull { it.isFreeSit } ?: activePreset
+            command.presetQuery != null ->
+                VoiceCommandParser.matchPreset(command.presetQuery, allPresets) ?: activePreset
+            command.durationSec != null && activePreset.isFreeSit ->
+                allPresets.firstOrNull { !it.isFreeSit } ?: activePreset
+            else -> activePreset
         }
     }
 }
