@@ -72,6 +72,7 @@ import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.MindfulnessSessionRecord
+import com.example.BuildConfig
 import com.example.data.model.BellSound
 import com.example.data.model.BreathCadence
 import com.example.data.model.BreathPreset
@@ -158,6 +159,7 @@ internal fun LazyListScope.appSettingsItems(
     onPreviewBell: (BellSound) -> Unit,
     onReplayOnboarding: () -> Unit,
     onNavigateBack: () -> Unit,
+    onShowMessage: (String) -> Unit,
 ) {
     val prefs = uiState.preferences
 
@@ -2151,6 +2153,14 @@ internal fun LazyListScope.appSettingsItems(
         }
     }
 
+    // 9. About App, Version & GitHub Issue Reporting (Collapsed by Default)
+    item(key = "app_about") {
+        AboutAppSection(
+            context = context,
+            onShowMessage = onShowMessage,
+        )
+    }
+
     // Quiet brand colophon
     item(key = "app_brand_colophon") {
         Column(
@@ -2174,8 +2184,8 @@ internal fun LazyListScope.appSettingsItems(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "CONTEMPLATIVE TIMER · OFFLINE & PRIVATE",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+                text = "CONTEMPLATIVE TIMER · v${BuildConfig.VERSION_NAME} · OFFLINE & PRIVATE",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
             )
         }

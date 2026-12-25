@@ -534,6 +534,11 @@ fun SettingsScreen(
                             onPreviewBell = onPreviewBell,
                             onReplayOnboarding = onReplayOnboarding,
                             onNavigateBack = onNavigateBack,
+                            onShowMessage = { message ->
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(message)
+                                }
+                            },
                         )
                     }
 

@@ -71,4 +71,15 @@
     <string name="cd_unpin_quote">Unpin quote</string>
     <string name="cd_retreat_planner">Open Retreat Rhythm</string>
     <string name="cd_reflection_prompt">Insert or cycle reflection prompt</string>
+    <string name="about_section_title">ABOUT APP</string>
+    <string name="about_section_summary">Version %1$s (Build %2$d) · Report issues &amp; GitHub</string>
+    <string name="about_version_label">Version %1$s</string>
+    <string name="about_build_label">Build %1$d · MIT Open Source</string>
+    <string name="about_privacy_note">Quiesce runs 100%% offline with zero internet permission and no accounts. Links below open in your browser.</string>
+    <string name="about_report_issue">Report an Issue on GitHub</string>
+    <string name="about_github_repo">GitHub Repository</string>
+    <string name="about_website">Philosophy &amp; Docs</string>
+    <string name="cd_copy_version_info">Copy app version and device info</string>
+    <string name="about_copied_version_info">Copied app version and device info</string>
+    <string name="about_browser_unavailable">No web browser found. Visit github.com/Samvega1984/Quiesce-Contemplative-Timer</string>
 </resources>
