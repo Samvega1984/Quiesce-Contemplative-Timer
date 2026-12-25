@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -54,15 +55,20 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.MeditationPreset
 import com.example.data.model.AmbientSound
+import com.example.data.model.BreathCadence
+import com.example.data.model.BreathPhase
 import com.example.service.TimerPhase
 import com.example.service.TimerSnapshot
+import com.example.ui.theme.CormorantFontFamily
 import com.example.ui.theme.HighVisTimerDigitsTextStyle
 import com.example.ui.theme.LocalHighVisibilityMode
 import com.example.ui.theme.TimerDigitsTextStyle
@@ -80,8 +86,7 @@ internal fun TimerDialDisplay(
     reduceMotion: Boolean,
     visualBellPulseAlpha: Float,
     breathPacerEnabled: Boolean,
-    breathInhaleSec: Int,
-    breathExhaleSec: Int,
+    breathCadence: BreathCadence,
     doubleTapPauseEnabled: Boolean,
     silentMode: Boolean = false,
     onTapClock: () -> Unit,
@@ -98,49 +103,62 @@ internal fun TimerDialDisplay(
 
     val isRunning = timer.phase == TimerPhase.RUNNING ||
         timer.phase == TimerPhase.WARMUP ||
-        timer.phase == TimerPhase.OVERTIME
+        timer.phase == TimerPhase.OVERTIME ||
+        timer.phase == TimerPhase.COOLOFF
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.85f else 0.58f)
 
-    // Optional visual breath-pacing halo (active during warmup & running)
+    // Optional 4-phase visual breath-pacing halo (active during warmup & running, suppressed during breaks)
     val showBreathPacer = breathPacerEnabled &&
+        !timer.isRetreatBreak &&
         (timer.phase == TimerPhase.WARMUP || timer.phase == TimerPhase.RUNNING)
+    val latestTimer by rememberUpdatedState(timer)
     var pacerProgress by remember { mutableFloatStateOf(0f) }
-    var pacerIsInhale by remember { mutableStateOf(true) }
+    var pacerPhase by remember { mutableStateOf(BreathPhase.INHALE) }
 
-    LaunchedEffect(showBreathPacer, breathInhaleSec, breathExhaleSec, reduceMotion) {
+    LaunchedEffect(showBreathPacer, timer.phase, breathCadence, reduceMotion) {
         if (!showBreathPacer) {
             pacerProgress = 0f
-            pacerIsInhale = true
+            pacerPhase = BreathPhase.INHALE
             return@LaunchedEffect
         }
-        val inhaleMs = breathInhaleSec.coerceIn(2, 10) * 1000L
-        val exhaleMs = breathExhaleSec.coerceIn(2, 12) * 1000L
-        val cycleMs = inhaleMs + exhaleMs
+        fun authoritativeElapsedMs(): Long {
+            val snap = latestTimer
+            return when (snap.phase) {
+                TimerPhase.WARMUP -> (snap.warmupTotalSec * 1000L - snap.warmupRemainingMillis).coerceAtLeast(0L)
+                TimerPhase.RUNNING -> snap.elapsedMillis.coerceAtLeast(0L)
+                else -> 0L
+            }
+        }
         if (reduceMotion) {
             while (true) {
-                pacerIsInhale = true
-                pacerProgress = 0.85f
-                delay(inhaleMs)
-                pacerIsInhale = false
-                pacerProgress = 0.25f
-                delay(exhaleMs)
+                val sample = breathCadence.evaluateAt(authoritativeElapsedMs())
+                pacerPhase = sample.phase
+                pacerProgress = when (sample.phase) {
+                    BreathPhase.INHALE -> 0.80f
+                    BreathPhase.INHALE_TOP_UP -> 0.96f
+                    BreathPhase.HOLD_IN -> 1.0f
+                    BreathPhase.EXHALE -> 0.28f
+                    BreathPhase.HOLD_OUT -> 0.12f
+                }
+                delay(120L)
             }
         } else {
-            val startNanos = withFrameNanos { it }
+            var anchorServiceMs = authoritativeElapsedMs()
+            var anchorFrameNanos = withFrameNanos { it }
             while (true) {
                 val frameNanos = withFrameNanos { it }
-                val elapsedMs = ((frameNanos - startNanos) / 1_000_000L) % cycleMs
-                if (elapsedMs < inhaleMs) {
-                    pacerIsInhale = true
-                    val t = elapsedMs.toFloat() / inhaleMs.toFloat()
-                    pacerProgress = 0.5f - 0.5f * cos(t * PI).toFloat()
-                } else {
-                    pacerIsInhale = false
-                    val t = (elapsedMs - inhaleMs).toFloat() / exhaleMs.toFloat()
-                    pacerProgress = 0.5f + 0.5f * cos(t * PI).toFloat()
+                val serviceMs = authoritativeElapsedMs()
+                val extrapolatedMs = anchorServiceMs + ((frameNanos - anchorFrameNanos) / 1_000_000L)
+                if (kotlin.math.abs(extrapolatedMs - serviceMs) > 250L) {
+                    anchorServiceMs = serviceMs
+                    anchorFrameNanos = frameNanos
                 }
+                val syncedMs = (anchorServiceMs + ((frameNanos - anchorFrameNanos) / 1_000_000L)).coerceAtLeast(0L)
+                val sample = breathCadence.evaluateAt(syncedMs)
+                pacerPhase = sample.phase
+                pacerProgress = sample.haloProgress
             }
         }
     }
@@ -172,17 +190,27 @@ internal fun TimerDialDisplay(
             val secs = ((timer.warmupRemainingMillis + 999L) / 1000L).coerceAtLeast(0L)
             "00:%02d".format(secs)
         }
+        timer.phase == TimerPhase.COOLOFF -> {
+            val secs = ((timer.cooldownRemainingMillis + 999L) / 1000L).coerceAtLeast(0L)
+            "00:%02d".format(secs)
+        }
         timer.phase == TimerPhase.OVERTIME ->
             "+${formatElapsedMillis(timer.overtimeMillis)}"
         timer.phase == TimerPhase.IDLE && timer.isFreeSit -> "∞"
         timer.isFreeSit -> formatElapsedMillis(timer.elapsedMillis)
+        timer.inOpenEndedFinalStage && (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.PAUSED) ->
+            formatElapsedMillis(timer.stageRemainingMillis)
         else -> formatClockMillis(timer.remainingMillis)
     }
 
     val stageBanner = when {
         timer.hasStages && (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.PAUSED) -> {
             val stageNum = timer.currentStageIndex + 1
-            "Stage $stageNum/${timer.stages.size} · ${timer.currentStageLabel} (${formatClockMillis(timer.stageRemainingMillis)})"
+            if (timer.inOpenEndedFinalStage) {
+                "Stage $stageNum/${timer.stages.size} · ${timer.currentStageLabel} · Open-ended"
+            } else {
+                "Stage $stageNum/${timer.stages.size} · ${timer.currentStageLabel} (${formatClockMillis(timer.stageRemainingMillis)})"
+            }
         }
         timer.hasStages && timer.phase == TimerPhase.IDLE -> {
             "${timer.stages.size} stages · ${timer.stages.joinToString(" → ") { it.label }}"
@@ -190,9 +218,28 @@ internal fun TimerDialDisplay(
         else -> null
     }
 
+    val liveAmbient = remember(timer.activeAmbientSoundId, activePreset.ambientSound) {
+        val soundId = timer.activeAmbientSoundId?.takeIf { it.isNotBlank() }
+            ?: activePreset.ambientSound
+        AmbientSound.fromId(soundId)
+    }
+
+    val currentBreathCycle = remember(timer.targetBreathCycles, timer.elapsedMillis, timer.phase, breathCadence) {
+        if (timer.targetBreathCycles > 0 && timer.phase == TimerPhase.RUNNING) {
+            val cycleMs = (breathCadence.totalCycleTenths * 100L).coerceAtLeast(1_000L)
+            ((timer.elapsedMillis / cycleMs).toInt() + 1).coerceIn(1, timer.targetBreathCycles)
+        } else {
+            0
+        }
+    }
+
     val subtitle = when (timer.phase) {
         TimerPhase.IDLE -> when {
             timer.hasStages -> "Tap to edit stages in Settings"
+            activePreset.hasBreathCycleTarget && activePreset.warmupSec > 0 ->
+                "${activePreset.breathCycleCount} breaths · ~${formatMinutesSeconds(timer.totalDurationSec)} · ${activePreset.warmupSec}s prepare"
+            activePreset.hasBreathCycleTarget ->
+                "${activePreset.breathCycleCount} breaths · ~${formatMinutesSeconds(timer.totalDurationSec)}"
             timer.isFreeSit && activePreset.warmupSec > 0 ->
                 "Open session · ${activePreset.warmupSec}s prepare"
             timer.isFreeSit ->
@@ -203,28 +250,41 @@ internal fun TimerDialDisplay(
                 "Tap digits to adjust"
         }
         TimerPhase.WARMUP -> if (showBreathPacer) {
-            if (pacerIsInhale) "Settle in · Breathe in" else "Settle in · Breathe out"
+            pacerPhase.warmupLabel
         } else {
             "Settle in"
         }
         TimerPhase.RUNNING -> when {
+            showBreathPacer && timer.targetBreathCycles > 0 ->
+                "Breath $currentBreathCycle / ${timer.targetBreathCycles} · ${pacerPhase.label}"
             showBreathPacer ->
-                if (pacerIsInhale) "Breathe in" else "Breathe out"
+                pacerPhase.label
+            timer.isRetreatBreak ->
+                "Mindful break"
+            timer.inOpenEndedFinalStage ->
+                "Open-ended stillness"
             silentMode && timer.isFreeSit ->
                 "Open session · Silent"
             silentMode ->
                 "Silent · Vibe only"
-            activePreset.ambientSoundEnum != AmbientSound.SILENCE ->
-                activePreset.ambientSoundEnum.displayName
+            liveAmbient != AmbientSound.SILENCE ->
+                liveAmbient.displayName
             timer.isFreeSit ->
                 "Open session"
             else ->
                 "In stillness"
         }
         TimerPhase.OVERTIME -> "Overtime"
+        TimerPhase.COOLOFF -> "Gentle re-entry"
         TimerPhase.PAUSED ->
             if (timer.pausedByInterruption) "Paused · Call or audio" else "Paused"
         TimerPhase.COMPLETED -> "Complete"
+    }
+
+    val activeRitualFrameText = when (timer.phase) {
+        TimerPhase.WARMUP -> timer.openingText.trim().takeIf { it.isNotEmpty() }
+        TimerPhase.COOLOFF -> timer.closingText.trim().takeIf { it.isNotEmpty() }
+        else -> null
     }
 
     val clockActionLabel = when {
@@ -236,19 +296,27 @@ internal fun TimerDialDisplay(
     }
 
     val clockAccessibilityText = when {
+        hideClockDigits && timer.targetBreathCycles > 0 && currentBreathCycle > 0 ->
+            "Clock hidden during meditation. Breath $currentBreathCycle of ${timer.targetBreathCycles}, ${pacerPhase.label}."
         hideClockDigits -> "Clock hidden during meditation."
+        timer.phase == TimerPhase.IDLE && activePreset.hasBreathCycleTarget ->
+            "${activePreset.breathCycleCount} breaths session, approximately ${formatSessionDurationReadable(timer.totalDurationSec)}."
         timer.phase == TimerPhase.IDLE && timer.isFreeSit ->
             "Untimed open session. $subtitle"
         timer.phase == TimerPhase.IDLE ->
             "${formatSessionDurationReadable(timer.totalDurationSec)} meditation timer. ${stageBanner.orEmpty()} $subtitle"
         timer.phase == TimerPhase.WARMUP ->
             "Preparing to practice, ${((timer.warmupRemainingMillis + 999L) / 1000L)} seconds."
+        timer.phase == TimerPhase.COOLOFF ->
+            "Gentle re-entry, ${((timer.cooldownRemainingMillis + 999L) / 1000L)} seconds."
         timer.phase == TimerPhase.OVERTIME ->
             "Overtime, plus ${formatMinutesSeconds((timer.overtimeMillis / 1000L).toInt())}."
         timer.phase == TimerPhase.PAUSED ->
             "Paused at $displayText. ${stageBanner.orEmpty()}"
-        timer.isFreeSit ->
+        timer.isFreeSit || timer.inOpenEndedFinalStage ->
             "Open session elapsed, $displayText."
+        timer.targetBreathCycles > 0 && currentBreathCycle > 0 ->
+            "Breath $currentBreathCycle of ${timer.targetBreathCycles}, ${pacerPhase.label}. $displayText remaining."
         else ->
             "$displayText remaining. ${stageBanner.orEmpty()}"
     }
@@ -279,18 +347,30 @@ internal fun TimerDialDisplay(
             val radius = (size.minDimension - strokePx * 4f) / 2f
             val center = Offset(size.width / 2f, size.height / 2f)
 
-            // Optional breath-pacing visual halo OR gentle ambient breath glow
+            // Optional 4-phase breath-pacing visual halo OR gentle ambient breath glow
             if (showBreathPacer) {
                 val pacerRadius = if (reduceMotion) {
                     radius * 0.94f
                 } else {
                     radius * (0.68f + 0.38f * pacerProgress)
                 }
-                val pacerAlpha = 0.12f + 0.24f * pacerProgress
+                val isHoldPhase = pacerPhase == BreathPhase.HOLD_IN || pacerPhase == BreathPhase.HOLD_OUT
+                val ringColor = when (pacerPhase) {
+                    BreathPhase.INHALE_TOP_UP -> primaryColor.copy(alpha = 0.92f)
+                    BreathPhase.HOLD_IN -> primaryColor
+                    BreathPhase.HOLD_OUT -> secondaryColor.copy(alpha = 0.65f)
+                    else -> secondaryColor
+                }
+                val pacerAlpha = when (pacerPhase) {
+                    BreathPhase.INHALE_TOP_UP -> 0.36f
+                    BreathPhase.HOLD_IN -> 0.34f
+                    BreathPhase.HOLD_OUT -> 0.11f
+                    else -> 0.12f + 0.24f * pacerProgress
+                }
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            secondaryColor.copy(alpha = pacerAlpha * 0.85f),
+                            ringColor.copy(alpha = pacerAlpha * 0.85f),
                             primaryColor.copy(alpha = pacerAlpha * 0.4f),
                             Color.Transparent,
                         ),
@@ -301,10 +381,24 @@ internal fun TimerDialDisplay(
                     center = center,
                 )
                 drawCircle(
-                    color = secondaryColor.copy(alpha = (0.28f + 0.45f * pacerProgress).coerceIn(0f, 0.85f)),
+                    color = ringColor.copy(
+                        alpha = when (pacerPhase) {
+                            BreathPhase.INHALE_TOP_UP -> if (highVis) 0.92f else 0.82f
+                            BreathPhase.HOLD_IN -> if (highVis) 0.88f else 0.78f
+                            BreathPhase.HOLD_OUT -> if (highVis) 0.45f else 0.30f
+                            else -> (0.28f + 0.45f * pacerProgress).coerceIn(0f, 0.85f)
+                        }
+                    ),
                     radius = pacerRadius * 0.88f,
                     center = center,
-                    style = Stroke(width = if (highVis) 3.dp.toPx() else 2.dp.toPx()),
+                    style = Stroke(
+                        width = when {
+                            isHoldPhase && highVis -> 3.6.dp.toPx()
+                            isHoldPhase -> 2.6.dp.toPx()
+                            highVis -> 3.dp.toPx()
+                            else -> 2.dp.toPx()
+                        }
+                    ),
                 )
             } else if (isRunning) {
                 drawCircle(
@@ -352,8 +446,10 @@ internal fun TimerDialDisplay(
                 style = Stroke(width = strokePx),
             )
 
-            // Calm full breathing ring for active untimed Open Session
-            if (timer.isFreeSit && (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.PAUSED)) {
+            // Calm full breathing ring for active untimed Open Session or open-ended final stage
+            if ((timer.isFreeSit || timer.inOpenEndedFinalStage) &&
+                (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.PAUSED)
+            ) {
                 val ringAlpha = if (timer.phase == TimerPhase.RUNNING) {
                     (0.32f + breathScale * 2.8f).coerceIn(0.30f, 0.80f)
                 } else {
@@ -368,7 +464,7 @@ internal fun TimerDialDisplay(
             }
 
             // Interval bell & stage transition milestone dots along the ring (timed mode)
-            if (timer.phase != TimerPhase.WARMUP && timer.totalDurationSec > 0) {
+            if (timer.phase != TimerPhase.WARMUP && timer.phase != TimerPhase.COOLOFF && timer.totalDurationSec > 0) {
                 timer.intervalMilestonesSec.forEach { milestoneSec ->
                     val frac = milestoneSec.toFloat() / timer.totalDurationSec.toFloat()
                     val angleRad = (-90.0 + frac * 360.0) * PI / 180.0
@@ -383,9 +479,13 @@ internal fun TimerDialDisplay(
                 }
             }
 
-            // Progress arc (warmup or timed session)
+            // Progress arc (warmup, timed session, or cool-off)
             if (animatedProgress > 0.001f) {
-                val arcColor = if (timer.phase == TimerPhase.WARMUP) secondaryColor else primaryColor
+                val arcColor = if (timer.phase == TimerPhase.WARMUP || timer.phase == TimerPhase.COOLOFF) {
+                    secondaryColor
+                } else {
+                    primaryColor
+                }
                 val topLeft = Offset(center.x - radius, center.y - radius)
                 val arcSize = Size(radius * 2f, radius * 2f)
                 drawArc(
@@ -469,6 +569,25 @@ internal fun TimerDialDisplay(
                         delay(2200L)
                         showTapHint = false
                     }
+                    // Subtle 2-4 px/min OLED pixel-shift while the dim indicator stays on screen
+                    val pixelShiftMinute = ((timer.elapsedMillis + timer.overtimeMillis) / 60_000L).toInt()
+                    val shiftOffsetsPx = remember {
+                        listOf(
+                            IntOffset(0, 0),
+                            IntOffset(3, 2),
+                            IntOffset(6, 0),
+                            IntOffset(3, -3),
+                            IntOffset(0, -6),
+                            IntOffset(-3, -3),
+                            IntOffset(-6, 0),
+                            IntOffset(-3, 3),
+                        )
+                    }
+                    val dotShift = if (reduceMotion) {
+                        IntOffset.Zero
+                    } else {
+                        shiftOffsetsPx[pixelShiftMinute.mod(shiftOffsetsPx.size)]
+                    }
                     val hintAlpha by animateFloatAsState(
                         targetValue = if (showTapHint || highVis) (if (highVis) 0.9f else 0.7f) else 0f,
                         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 700),
@@ -477,6 +596,7 @@ internal fun TimerDialDisplay(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
+                            .offset { dotShift }
                             .padding(vertical = 14.dp)
                             .clearAndSetSemantics {},
                     ) {
@@ -489,9 +609,13 @@ internal fun TimerDialDisplay(
                         if (showBreathPacer) {
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = if (pacerIsInhale) "Breathe in" else "Breathe out",
+                                text = if (timer.targetBreathCycles > 0 && currentBreathCycle > 0) {
+                                    "Breath $currentBreathCycle / ${timer.targetBreathCycles} · ${pacerPhase.label}"
+                                } else {
+                                    pacerPhase.label
+                                },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f),
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f),
                             )
                         }
                         Spacer(modifier = Modifier.height(12.dp))
@@ -520,7 +644,7 @@ internal fun TimerDialDisplay(
                             maxLines = 1,
                             softWrap = false,
                             color = when (timer.phase) {
-                                TimerPhase.WARMUP -> MaterialTheme.colorScheme.secondary
+                                TimerPhase.WARMUP, TimerPhase.COOLOFF -> MaterialTheme.colorScheme.secondary
                                 TimerPhase.OVERTIME -> MaterialTheme.colorScheme.primary
                                 else -> MaterialTheme.colorScheme.onBackground
                             },
@@ -548,6 +672,23 @@ internal fun TimerDialDisplay(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+
+                        if (activeRitualFrameText != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = activeRitualFrameText,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = CormorantFontFamily,
+                                    fontStyle = FontStyle.Italic,
+                                    fontSize = 16.sp,
+                                    lineHeight = 20.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

@@ -1,6 +1,7 @@
 package com.example.service
 
 import com.example.data.local.MeditationPreset
+import com.example.data.model.BreathCadence
 import com.example.data.model.IntervalMode
 import com.example.data.model.SessionStage
 import com.example.data.model.SessionStageCodec
@@ -16,6 +17,7 @@ enum class TimerPhase {
     RUNNING,
     PAUSED,
     OVERTIME,
+    COOLOFF,
     COMPLETED,
 }
 
@@ -25,8 +27,10 @@ data class TimerSnapshot(
     val presetName: String = "Morning Practice",
     val totalDurationSec: Int = 20 * 60,
     val warmupTotalSec: Int = 10,
+    val cooldownTotalSec: Int = 0,
     val remainingMillis: Long = 20 * 60 * 1000L,
     val warmupRemainingMillis: Long = 0L,
+    val cooldownRemainingMillis: Long = 0L,
     val elapsedMillis: Long = 0L,
     val overtimeMillis: Long = 0L,
     val elapsedMeditationSec: Int = 0,
@@ -35,14 +39,28 @@ data class TimerSnapshot(
     val stages: List<SessionStage> = emptyList(),
     val currentStageIndex: Int = 0,
     val stageRemainingMillis: Long = 0L,
+    val inOpenEndedFinalStage: Boolean = false,
+    val openingText: String = "",
+    val closingText: String = "",
     val sessionStartWallMillis: Long = 0L,
     val completedSessionId: Long? = null,
     val completedDurationSec: Int = 0,
     val completedStreak: Int = 0,
+    val completedDaysLast30: Int = 0,
+    val completedDaysLast7: Int = 0,
+    val completedWeeklyTargetDays: Int = 6,
+    val completedGraceDaysRemaining: Int = 1,
     val bellPulseCount: Int = 0,
+    val activeAmbientSoundId: String? = null,
+    val stageBreathPacerOverride: Boolean? = null,
+    val retreatPlanId: Long? = null,
+    val retreatBlockIndex: Int = -1,
+    val isRetreatBreak: Boolean = false,
+    val keepScreenAwakeOverride: Boolean? = null,
+    val targetBreathCycles: Int = 0,
 ) {
     val isFreeSit: Boolean
-        get() = stages.size < 2 && totalDurationSec <= 0
+        get() = stages.size < 2 && targetBreathCycles <= 0 && totalDurationSec <= 0
 
     val hasStages: Boolean
         get() = stages.size >= 2
@@ -50,11 +68,15 @@ data class TimerSnapshot(
     val currentStageLabel: String
         get() = stages.getOrNull(currentStageIndex)?.label.orEmpty()
 
+    val isRetreatSession: Boolean
+        get() = retreatPlanId != null && retreatBlockIndex >= 0
+
     val isActiveSession: Boolean
         get() = phase == TimerPhase.WARMUP ||
             phase == TimerPhase.RUNNING ||
             phase == TimerPhase.PAUSED ||
-            phase == TimerPhase.OVERTIME
+            phase == TimerPhase.OVERTIME ||
+            phase == TimerPhase.COOLOFF
 
     val progressFraction: Float
         get() = when (phase) {
@@ -64,10 +86,11 @@ data class TimerSnapshot(
                 else 1f - (warmupRemainingMillis.toFloat() / (warmupTotalSec * 1000f)).coerceIn(0f, 1f)
             }
             TimerPhase.RUNNING, TimerPhase.PAUSED -> {
-                if (totalDurationSec <= 0) 0f
+                if (inOpenEndedFinalStage) 1f
+                else if (totalDurationSec <= 0) 0f
                 else 1f - (remainingMillis.toFloat() / (totalDurationSec * 1000f)).coerceIn(0f, 1f)
             }
-            TimerPhase.OVERTIME, TimerPhase.COMPLETED -> 1f
+            TimerPhase.OVERTIME, TimerPhase.COOLOFF, TimerPhase.COMPLETED -> 1f
         }
 }
 
@@ -75,9 +98,13 @@ object TimerStateHolder {
     private val _state = MutableStateFlow(TimerSnapshot())
     val state: StateFlow<TimerSnapshot> = _state.asStateFlow()
 
-    fun syncIdlePreset(preset: MeditationPreset) {
+    fun syncIdlePreset(
+        preset: MeditationPreset,
+        breathCadence: BreathCadence = BreathCadence(),
+    ) {
         val stages = preset.stages
-        val effectiveDuration = preset.effectiveDurationSec
+        val effectiveDuration = preset.resolvedDurationSec(breathCadence)
+        val targetCycles = if (preset.hasBreathCycleTarget) preset.breathCycleCount else 0
         _state.update { current ->
             if (current.phase == TimerPhase.IDLE) {
                 current.copy(
@@ -85,15 +112,27 @@ object TimerStateHolder {
                     presetName = preset.name,
                     totalDurationSec = effectiveDuration,
                     warmupTotalSec = preset.warmupSec,
+                    cooldownTotalSec = preset.cooldownSec,
                     remainingMillis = effectiveDuration.coerceAtLeast(0) * 1000L,
                     warmupRemainingMillis = preset.warmupSec * 1000L,
+                    cooldownRemainingMillis = preset.cooldownSec * 1000L,
                     elapsedMillis = 0L,
                     overtimeMillis = 0L,
                     elapsedMeditationSec = 0,
                     pausedByInterruption = false,
                     stages = stages,
                     currentStageIndex = 0,
-                    stageRemainingMillis = (stages.firstOrNull()?.durationSec ?: 0) * 1000L,
+                    stageRemainingMillis = (stages.firstOrNull()?.durationSec?.coerceAtLeast(0) ?: 0) * 1000L,
+                    inOpenEndedFinalStage = false,
+                    openingText = preset.openingText,
+                    closingText = preset.closingText,
+                    activeAmbientSoundId = stages.firstOrNull()?.ambientSoundOverride?.id ?: preset.ambientSound,
+                    stageBreathPacerOverride = if (targetCycles > 0) true else stages.firstOrNull()?.breathPacerEnabled,
+                    retreatPlanId = null,
+                    retreatBlockIndex = -1,
+                    isRetreatBreak = false,
+                    keepScreenAwakeOverride = preset.keepScreenAwake,
+                    targetBreathCycles = targetCycles,
                     intervalMilestonesSec = computeIntervalMilestones(
                         durationSec = effectiveDuration,
                         mode = preset.intervalModeEnum,
@@ -116,11 +155,16 @@ object TimerStateHolder {
         _state.update { it.copy(bellPulseCount = it.bellPulseCount + 1) }
     }
 
-    fun dismissCompletion(preset: MeditationPreset?) {
+    fun dismissCompletion(
+        preset: MeditationPreset?,
+        breathCadence: BreathCadence = BreathCadence(),
+    ) {
         _state.update { current ->
             val stages = preset?.stages ?: current.stages
-            val duration = preset?.effectiveDurationSec ?: current.totalDurationSec
+            val duration = preset?.resolvedDurationSec(breathCadence) ?: current.totalDurationSec
+            val targetCycles = if (preset?.hasBreathCycleTarget == true) preset.breathCycleCount else 0
             val warmup = preset?.warmupSec ?: current.warmupTotalSec
+            val cooldown = preset?.cooldownSec ?: current.cooldownTotalSec
             val milestones = if (preset != null) {
                 computeIntervalMilestones(
                     durationSec = duration,
@@ -138,15 +182,27 @@ object TimerStateHolder {
                 presetName = preset?.name ?: current.presetName,
                 totalDurationSec = duration,
                 warmupTotalSec = warmup,
+                cooldownTotalSec = cooldown,
                 remainingMillis = duration.coerceAtLeast(0) * 1000L,
                 warmupRemainingMillis = warmup * 1000L,
+                cooldownRemainingMillis = cooldown * 1000L,
                 elapsedMillis = 0L,
                 overtimeMillis = 0L,
                 elapsedMeditationSec = 0,
                 pausedByInterruption = false,
                 stages = stages,
                 currentStageIndex = 0,
-                stageRemainingMillis = (stages.firstOrNull()?.durationSec ?: 0) * 1000L,
+                stageRemainingMillis = (stages.firstOrNull()?.durationSec?.coerceAtLeast(0) ?: 0) * 1000L,
+                inOpenEndedFinalStage = false,
+                openingText = preset?.openingText ?: current.openingText,
+                closingText = preset?.closingText ?: current.closingText,
+                activeAmbientSoundId = stages.firstOrNull()?.ambientSoundOverride?.id ?: preset?.ambientSound,
+                stageBreathPacerOverride = if (targetCycles > 0) true else stages.firstOrNull()?.breathPacerEnabled,
+                retreatPlanId = null,
+                retreatBlockIndex = -1,
+                isRetreatBreak = false,
+                keepScreenAwakeOverride = preset?.keepScreenAwake,
+                targetBreathCycles = targetCycles,
                 intervalMilestonesSec = milestones,
             )
         }
@@ -240,7 +296,11 @@ object TimerStateHolder {
         if (stages.size < 2) return 0 to 0L
         var cursorMs = 0L
         for (i in stages.indices) {
-            val stageDurMs = stages[i].durationSec * 1000L
+            val stage = stages[i]
+            if (stage.isOpenEnded) {
+                return i to 0L
+            }
+            val stageDurMs = stage.durationSec.coerceAtLeast(0) * 1000L
             val stageEndMs = cursorMs + stageDurMs
             if (elapsedMs < stageEndMs || i == stages.lastIndex) {
                 return i to (stageEndMs - elapsedMs).coerceAtLeast(0L)

@@ -35,6 +35,9 @@ interface SessionDao {
     @Query("UPDATE sessions SET notes = :notes, tags = :tags WHERE id = :id")
     suspend fun updateNotesAndTagsById(id: Long, notes: String, tags: String)
 
+    @Query("UPDATE sessions SET notes = :notes, tags = :tags, affect_tag = :affectTag WHERE id = :id")
+    suspend fun updateReflectionById(id: Long, notes: String, tags: String, affectTag: String)
+
     @Query("DELETE FROM sessions WHERE id = :id")
     suspend fun deleteById(id: Long)
 }
@@ -66,5 +69,56 @@ interface PresetDao {
     suspend fun updateAll(presets: List<MeditationPreset>)
 
     @Query("DELETE FROM presets WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface PersonalQuoteDao {
+    @Query("SELECT * FROM personal_quotes ORDER BY created_at DESC, id DESC")
+    fun getAllPersonalQuotes(): Flow<List<PersonalQuote>>
+
+    @Query("SELECT * FROM personal_quotes ORDER BY created_at DESC, id DESC")
+    suspend fun getAllPersonalQuotesOnce(): List<PersonalQuote>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(quote: PersonalQuote): Long
+
+    @Update
+    suspend fun update(quote: PersonalQuote)
+
+    @Query("UPDATE personal_quotes SET is_favorite = :isFavorite WHERE id = :id")
+    suspend fun setFavorite(id: Long, isFavorite: Boolean)
+
+    @Query("DELETE FROM personal_quotes WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface RetreatPlanDao {
+    @Query("SELECT * FROM retreat_plans ORDER BY is_active DESC, id ASC")
+    fun getAllRetreatPlans(): Flow<List<RetreatPlan>>
+
+    @Query("SELECT * FROM retreat_plans ORDER BY is_active DESC, id ASC")
+    suspend fun getAllRetreatPlansOnce(): List<RetreatPlan>
+
+    @Query("SELECT * FROM retreat_plans WHERE is_active = 1 LIMIT 1")
+    fun getActiveRetreatPlan(): Flow<RetreatPlan?>
+
+    @Query("SELECT * FROM retreat_plans WHERE is_active = 1 LIMIT 1")
+    suspend fun getActiveRetreatPlanOnce(): RetreatPlan?
+
+    @Query("SELECT * FROM retreat_plans WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): RetreatPlan?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(plan: RetreatPlan): Long
+
+    @Update
+    suspend fun update(plan: RetreatPlan)
+
+    @Query("UPDATE retreat_plans SET is_active = 0")
+    suspend fun deactivateAll()
+
+    @Query("DELETE FROM retreat_plans WHERE id = :id")
     suspend fun deleteById(id: Long)
 }

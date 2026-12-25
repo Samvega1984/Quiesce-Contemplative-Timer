@@ -52,8 +52,11 @@ import com.example.service.TimerPhase
 import com.example.ui.ScreenBrightnessHelper
 import com.example.ui.StillnessAccessibility
 import com.example.ui.StillnessViewModel
+import com.example.ui.screens.GroundingScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.QuoteSanctuaryScreen
+import com.example.ui.screens.RetreatScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TimerScreen
 import com.example.ui.theme.StillnessTheme
@@ -64,6 +67,9 @@ import com.example.voice.VoiceDestination
 private const val ROUTE_TIMER = "timer"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_HISTORY = "history"
+private const val ROUTE_RETREAT = "retreat"
+private const val ROUTE_QUOTE_SANCTUARY = "quote_sanctuary"
+private const val ROUTE_GROUNDING = "grounding"
 
 class MainActivity : ComponentActivity() {
 
@@ -114,6 +120,7 @@ class MainActivity : ComponentActivity() {
                             isActivityResumed = true
                             viewModel.refreshCurrentDay()
                             viewModel.refreshDndPermission()
+                            viewModel.refreshBatteryOptimizationStatus()
                             viewModel.refreshHealthConnectStatus()
                             viewModel.ensureReminderScheduledIfEnabled()
                         }
@@ -146,12 +153,15 @@ class MainActivity : ComponentActivity() {
             // Keep screen awake during active sessions. When High Visibility Mode is enabled,
             // keep the screen awake at normal readable brightness rather than dimming to 4%.
             // Unregister ambient light sensor & brightness observers whenever backgrounded.
-            val effectiveKeepScreenAwake = uiState.activePreset.effectiveKeepScreenAwake(
-                uiState.preferences.keepScreenAwake
-            )
+            val effectiveKeepScreenAwake = if (uiState.timer.isActiveSession) {
+                uiState.timer.keepScreenAwakeOverride ?: uiState.preferences.keepScreenAwake
+            } else {
+                uiState.activePreset.effectiveKeepScreenAwake(uiState.preferences.keepScreenAwake)
+            }
             val keepScreenOn = effectiveKeepScreenAwake && (
                 uiState.timer.phase == TimerPhase.RUNNING ||
                     uiState.timer.phase == TimerPhase.WARMUP ||
+                    uiState.timer.phase == TimerPhase.COOLOFF ||
                     uiState.timer.phase == TimerPhase.OVERTIME
                 )
             val shouldDimScreen = keepScreenOn &&
@@ -286,6 +296,7 @@ class MainActivity : ComponentActivity() {
                             initialKeepScreenAwake = uiState.preferences.keepScreenAwake,
                             initialVisualBellCue = uiState.preferences.visualBellCue,
                             pureBlackBackground = uiState.preferences.pureBlackBackground,
+                            isBatteryOptimizationIgnored = uiState.isBatteryOptimizationIgnored,
                             statusMessage = uiState.statusMessage,
                             onClearStatusMessage = viewModel::clearStatusMessage,
                             onRestoreBackup = viewModel::importBackupFromOnboarding,
@@ -327,6 +338,7 @@ class MainActivity : ComponentActivity() {
                             MeditationTimerService.resume(this)
                         } else if (phase == TimerPhase.RUNNING ||
                             phase == TimerPhase.WARMUP ||
+                            phase == TimerPhase.COOLOFF ||
                             phase == TimerPhase.OVERTIME
                         ) {
                             StillnessAccessibility.hapticPause(this)
@@ -411,6 +423,15 @@ private fun StillnessAppNav(
             VoiceDestination.SETTINGS -> {
                 navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
             }
+            VoiceDestination.RETREAT -> {
+                navController.navigate(ROUTE_RETREAT) { launchSingleTop = true }
+            }
+            VoiceDestination.QUOTES -> {
+                navController.navigate(ROUTE_QUOTE_SANCTUARY) { launchSingleTop = true }
+            }
+            VoiceDestination.GROUNDING -> {
+                navController.navigate(ROUTE_GROUNDING) { launchSingleTop = true }
+            }
         }
     }
     val context = LocalContext.current
@@ -445,6 +466,12 @@ private fun StillnessAppNav(
                     settingsScrollTarget = "multi_stage"
                     navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
                 },
+                onNavigateRetreat = {
+                    navController.navigate(ROUTE_RETREAT) { launchSingleTop = true }
+                },
+                onNavigateQuoteSanctuary = {
+                    navController.navigate(ROUTE_QUOTE_SANCTUARY) { launchSingleTop = true }
+                },
                 onSelectPreset = viewModel::selectPreset,
                 onReorderPresets = viewModel::reorderPresets,
                 onUpdateDuration = viewModel::updateActiveDuration,
@@ -471,6 +498,10 @@ private fun StillnessAppNav(
                 onPauseTimer = viewModel::pauseTimer,
                 onResumeTimer = viewModel::resumeTimer,
                 onStopEarly = viewModel::stopTimerEarly,
+                onSwitchToGrounding = {
+                    viewModel.switchToGroundingFromSession()
+                    navController.navigate(ROUTE_GROUNDING) { launchSingleTop = true }
+                },
                 onFinishOvertime = viewModel::finishOvertime,
                 onDismissCompletion = viewModel::dismissCompletion,
                 onSitAgain = viewModel::sitAgainFromCompletion,
@@ -484,9 +515,13 @@ private fun StillnessAppNav(
                 onSetHighVisibilityMode = viewModel::setHighVisibilityMode,
                 onSetSilentMode = viewModel::setSilentMode,
                 onTogglePresetOvertime = viewModel::toggleActivePresetOvertime,
-                onSetBreathPacerEnabled = viewModel::setBreathPacerEnabled,
+                onTogglePresetBreathPacer = viewModel::toggleActivePresetBreathPacer,
                 onRefreshDndPermission = viewModel::refreshDndPermission,
                 onNextQuote = viewModel::nextQuote,
+                onToggleFavoriteQuote = viewModel::toggleFavoriteQuote,
+                onTogglePinQuote = viewModel::togglePinQuote,
+                onAddCustomTag = viewModel::addCustomPracticeTag,
+                onClearStatusMessage = viewModel::clearStatusMessage,
                 onModalOpenChanged = onModalOpenChanged,
             )
         }
@@ -516,6 +551,10 @@ private fun StillnessAppNav(
                 onSetAmbientBreathModulation = viewModel::setAmbientBreathModulation,
                 onSetAutoDnd = viewModel::setAutoDnd,
                 onRefreshDndPermission = viewModel::refreshDndPermission,
+                onRefreshBatteryOptimizationStatus = viewModel::refreshBatteryOptimizationStatus,
+                onSetGentleBellOnset = viewModel::setGentleBellOnset,
+                onSetUseAlarmAudioStream = viewModel::setUseAlarmAudioStream,
+                onSetOpenSessionWakeLockCapHours = viewModel::setOpenSessionWakeLockCapHours,
                 onSetPauseOnInterruption = viewModel::setPauseOnInterruption,
                 onSetOvertimeEnabled = viewModel::setOvertimeEnabled,
                 onSetKeepScreenAwake = viewModel::setKeepScreenAwake,
@@ -535,9 +574,19 @@ private fun StillnessAppNav(
                 onSetPureBlackBackground = viewModel::setPureBlackBackground,
                 onSetHighVisibilityMode = viewModel::setHighVisibilityMode,
                 onSetVisualBellCue = viewModel::setVisualBellCue,
-                onSetHideStreak = viewModel::setHideStreak,
+                onSetConsistencyDisplayMode = viewModel::setConsistencyDisplayMode,
+                onSetWeeklyGraceDays = viewModel::setWeeklyGraceDays,
                 onSetBreathPacerEnabled = viewModel::setBreathPacerEnabled,
                 onSetBreathCadence = viewModel::setBreathCadence,
+                onApplyBreathPreset = viewModel::applyBreathPreset,
+                onSetBreathHapticCuesEnabled = viewModel::setBreathHapticCuesEnabled,
+                onSetBreathHarmonicToneEnabled = viewModel::setBreathHarmonicToneEnabled,
+                onNavigateRetreat = {
+                    navController.navigate(ROUTE_RETREAT) { launchSingleTop = true }
+                },
+                onNavigateQuoteSanctuary = {
+                    navController.navigate(ROUTE_QUOTE_SANCTUARY) { launchSingleTop = true }
+                },
                 onSetVolumeKeyControls = viewModel::setVolumeKeyControls,
                 onSetHealthConnectEnabled = viewModel::setHealthConnectEnabled,
                 onRefreshHealthConnectStatus = viewModel::refreshHealthConnectStatus,
@@ -546,11 +595,15 @@ private fun StillnessAppNav(
                 onSetReminderEnabled = viewModel::setReminderEnabled,
                 onSetReminderTime = viewModel::setReminderTime,
                 onSetReminderMessage = viewModel::setReminderMessage,
+                onSetReminderRoutineAnchor = viewModel::setReminderRoutineAnchor,
                 onSetReminderSkipIfGoalMet = viewModel::setReminderSkipIfGoalMet,
                 onSetMindfulnessBellEnabled = viewModel::setMindfulnessBellEnabled,
                 onSetMindfulnessBellIntervalMin = viewModel::setMindfulnessBellIntervalMin,
+                onSetMindfulnessBellRandomMode = viewModel::setMindfulnessBellRandomMode,
                 onSetMindfulnessBellWindow = viewModel::setMindfulnessBellWindow,
                 onSetMindfulnessBellSound = viewModel::setMindfulnessBellSound,
+                onImportCustomBell = viewModel::importCustomBell,
+                onRemoveCustomBell = viewModel::removeCustomBell,
                 onExportJson = viewModel::exportJson,
                 onExportCsv = viewModel::exportCsv,
                 onImportBackup = viewModel::importBackup,
@@ -567,7 +620,63 @@ private fun StillnessAppNav(
                 onUpdateSession = viewModel::updateSession,
                 onDeleteSession = viewModel::deleteSession,
                 onUndoDeleteSession = viewModel::undoDeleteSession,
+                onAddCustomTag = viewModel::addCustomPracticeTag,
+                onRemoveCustomTag = viewModel::removeCustomPracticeTag,
                 onClearStatusMessage = viewModel::clearStatusMessage,
+            )
+        }
+
+        composable(ROUTE_RETREAT) {
+            RetreatScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onStartTemplate = viewModel::startRetreatFromTemplate,
+                onStartPlan = { planId ->
+                    uiState.retreatPlans.firstOrNull { it.id == planId }?.let(viewModel::startRetreatPlan)
+                },
+                onSavePlan = viewModel::saveRetreatPlan,
+                onDeletePlan = viewModel::deleteRetreatPlan,
+                onLaunchBlock = { plan, index ->
+                    viewModel.launchRetreatBlock(plan, index)
+                    navController.popBackStack(ROUTE_TIMER, inclusive = false)
+                },
+                onMarkBlockDone = { plan, index ->
+                    viewModel.markRetreatBlockDone(plan.id, index)
+                },
+                onSelectBlock = { plan, index ->
+                    viewModel.selectRetreatBlock(plan.id, index)
+                },
+                onEndActiveRetreat = viewModel::endActiveRetreat,
+                onClearStatusMessage = viewModel::clearStatusMessage,
+            )
+        }
+
+        composable(ROUTE_QUOTE_SANCTUARY) {
+            QuoteSanctuaryScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onToggleFavorite = viewModel::toggleFavoriteQuote,
+                onTogglePin = viewModel::togglePinQuote,
+                onClearPin = viewModel::clearPinnedQuote,
+                onSetSourceMode = viewModel::setQuoteSourceMode,
+                onSavePersonalQuote = { id, text, source, isFavorite ->
+                    viewModel.savePersonalQuote(
+                        id = id ?: 0L,
+                        text = text,
+                        source = source,
+                        isFavorite = isFavorite,
+                    )
+                },
+                onDeletePersonalQuote = viewModel::deletePersonalQuote,
+                onClearStatusMessage = viewModel::clearStatusMessage,
+            )
+        }
+
+        composable(ROUTE_GROUNDING) {
+            GroundingScreen(
+                onReturnToTimer = {
+                    navController.popBackStack(ROUTE_TIMER, inclusive = false)
+                },
             )
         }
     }

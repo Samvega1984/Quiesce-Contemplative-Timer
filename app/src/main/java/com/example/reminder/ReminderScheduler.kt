@@ -93,9 +93,37 @@ class ReminderScheduler(private val context: Context) {
     companion object {
         const val CHANNEL_ID = "stillness_daily_reminder"
         const val NOTIFICATION_ID = 2002
+        const val ACTION_REMINDER_DISMISSED = "com.example.action.REMINDER_DISMISSED"
         private const val REQUEST_CODE = 2002
+        const val DISMISS_REQUEST_CODE = 2004
+        const val BEGIN_ACTION_REQUEST_CODE = 2005
         internal const val INTERACTIVE_LEAD_MS = 15_000L
         internal const val POST_FIRE_LEAD_MS = 15 * 60_000L
+
+        /**
+         * Formats an implementation-intention ("If-Then") routine anchor prompt
+         * (e.g., `"After I pour coffee, I will sit 10 min"`), or returns [fallbackMessage]
+         * when no routine anchor has been configured.
+         */
+        fun formatRoutineCue(
+            routineAnchor: String,
+            fallbackMessage: String,
+            sitDurationLabel: String,
+        ): String {
+            val cleanAnchor = routineAnchor.trim().trimEnd('.', ',', ';')
+            if (cleanAnchor.isEmpty()) return fallbackMessage
+            val normalizedLead = when {
+                cleanAnchor.startsWith("after i ", ignoreCase = true) -> cleanAnchor
+                cleanAnchor.startsWith("after ", ignoreCase = true) -> cleanAnchor
+                cleanAnchor.startsWith("when i ", ignoreCase = true) -> cleanAnchor
+                cleanAnchor.startsWith("before i ", ignoreCase = true) -> cleanAnchor
+                else -> "After I $cleanAnchor"
+            }
+            val capitalized = normalizedLead.replaceFirstChar { ch ->
+                if (ch.isLowerCase()) ch.titlecase() else ch.toString()
+            }
+            return "$capitalized, I will sit $sitDurationLabel."
+        }
 
         internal fun computeNextTriggerMillis(
             now: Calendar,

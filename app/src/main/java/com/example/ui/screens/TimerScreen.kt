@@ -25,9 +25,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +45,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -69,6 +72,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -115,9 +122,11 @@ import com.example.R
 import com.example.audio.AudioRoutingHelper
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
+import com.example.data.model.BreathCadence
+import com.example.data.model.ConsistencyDisplayMode
 import com.example.data.model.IntervalMode
-import com.example.data.quotes.ContemplativeQuote
-import com.example.data.quotes.ContemplativeQuotes
+import com.example.data.quotes.ResolvedQuote
+import com.example.data.quotes.SanctuaryQuote
 import com.example.service.TimerPhase
 import com.example.ui.StillnessAccessibility
 import com.example.ui.StillnessUiState
@@ -135,6 +144,8 @@ fun TimerScreen(
     onNavigateHistory: () -> Unit,
     onNavigateSettings: () -> Unit,
     onNavigateSettingsToStages: () -> Unit = onNavigateSettings,
+    onNavigateRetreat: () -> Unit = {},
+    onNavigateQuoteSanctuary: () -> Unit = {},
     onSelectPreset: (Long) -> Unit,
     onReorderPresets: (List<Long>) -> Unit,
     onUpdateDuration: (Int) -> Unit,
@@ -143,24 +154,30 @@ fun TimerScreen(
     onResumeTimer: () -> Unit,
     onStopEarly: (Boolean) -> Unit,
     onFinishOvertime: () -> Unit,
-    onDismissCompletion: (String, List<String>) -> Unit,
-    onSitAgain: (String, List<String>) -> Unit,
+    onSwitchToGrounding: () -> Unit = {},
+    onDismissCompletion: (String, List<String>, String) -> Unit,
+    onSitAgain: (String, List<String>, String) -> Unit,
     onTogglePresetAutoDnd: () -> Unit,
     onEnablePresetAutoDnd: () -> Unit,
     onTogglePresetKeepScreenAwake: () -> Unit,
     onSetHighVisibilityMode: (Boolean) -> Unit,
     onSetSilentMode: (Boolean) -> Unit,
     onTogglePresetOvertime: () -> Unit,
-    onSetBreathPacerEnabled: (Boolean) -> Unit,
+    onTogglePresetBreathPacer: () -> Unit = {},
     onRefreshDndPermission: () -> Unit,
     onNextQuote: () -> Unit,
+    onToggleFavoriteQuote: (SanctuaryQuote) -> Unit = {},
+    onTogglePinQuote: (SanctuaryQuote) -> Unit = {},
+    onAddCustomTag: (String) -> Unit = {},
+    onClearStatusMessage: () -> Unit = {},
     onModalOpenChanged: (Boolean) -> Unit = {},
 ) {
     val timer = uiState.timer
     val isActive = timer.isActiveSession
     val isRunning = timer.phase == TimerPhase.RUNNING ||
         timer.phase == TimerPhase.WARMUP ||
-        timer.phase == TimerPhase.OVERTIME
+        timer.phase == TimerPhase.OVERTIME ||
+        timer.phase == TimerPhase.COOLOFF
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -171,20 +188,25 @@ fun TimerScreen(
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
+    val bellVolumeStream = if (uiState.preferences.useAlarmAudioStream) {
+        AudioManager.STREAM_ALARM
+    } else {
+        AudioManager.STREAM_MUSIC
+    }
     var reduceMotion by remember { mutableStateOf(StillnessAccessibility.isReduceMotionEnabled(context)) }
-    var isDeviceMediaMuted by remember {
-        mutableStateOf((audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) == 0)
+    var isDeviceMediaMuted by remember(bellVolumeStream) {
+        mutableStateOf((audioManager?.getStreamVolume(bellVolumeStream) ?: 1) == 0)
     }
     var areHeadphonesConnected by remember {
         mutableStateOf(audioManager?.let { AudioRoutingHelper.isHeadphonesConnected(it) } ?: false)
     }
 
-    DisposableEffect(lifecycleOwner, audioManager) {
+    DisposableEffect(lifecycleOwner, audioManager, bellVolumeStream) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 onRefreshDndPermission()
                 reduceMotion = StillnessAccessibility.isReduceMotionEnabled(context)
-                isDeviceMediaMuted = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) == 0
+                isDeviceMediaMuted = (audioManager?.getStreamVolume(bellVolumeStream) ?: 1) == 0
                 areHeadphonesConnected = audioManager?.let { AudioRoutingHelper.isHeadphonesConnected(it) } ?: false
             }
         }
@@ -219,10 +241,10 @@ fun TimerScreen(
         }
     }
 
-    DisposableEffect(context, audioManager) {
+    DisposableEffect(context, audioManager, bellVolumeStream) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                isDeviceMediaMuted = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) == 0
+                isDeviceMediaMuted = (audioManager?.getStreamVolume(bellVolumeStream) ?: 1) == 0
             }
         }
         val registered = runCatching {
@@ -245,6 +267,7 @@ fun TimerScreen(
 
     var showDurationSheet by remember { mutableStateOf(false) }
     var showQuickOptionsSheet by remember { mutableStateOf(false) }
+    var showQuoteActionSheet by remember { mutableStateOf(false) }
     var showDndRationaleDialog by remember { mutableStateOf(false) }
     var showEarlyStopDialog by remember { mutableStateOf(false) }
     var pendingEnableDndAfterSettings by remember { mutableStateOf(false) }
@@ -252,12 +275,8 @@ fun TimerScreen(
     var hideClockDigits by remember { mutableStateOf(false) }
     var isControlsLocked by remember { mutableStateOf(false) }
     var isFaceDownBlackout by remember { mutableStateOf(false) }
-    val quoteTraditions = uiState.preferences.quoteTraditions
-    val activeQuotes = remember(quoteTraditions) { ContemplativeQuotes.quotesFor(quoteTraditions) }
-    val quoteOffset = uiState.preferences.effectiveQuoteOffset(uiState.today)
-    val quoteIndex = remember(uiState.today, quoteTraditions, quoteOffset) {
-        ContemplativeQuotes.indexForDay(quoteTraditions, uiState.today, offset = quoteOffset)
-    }
+    val resolvedQuote = uiState.resolvedQuote
+    val activeRetreat = uiState.activeRetreatPlan
 
     // Face-Down Blackout: gently turns screen pure black while resting face-down during active sits
     val monitorFaceDown = uiState.preferences.faceDownBlackout && isRunning
@@ -328,7 +347,10 @@ fun TimerScreen(
         val p = uiState.activePreset
         p.startBellEnum != BellSound.NONE ||
             p.endBellEnum != BellSound.NONE ||
-            (p.intervalModeEnum != IntervalMode.OFF && p.intervalBellEnum != BellSound.NONE)
+            (p.intervalModeEnum != IntervalMode.OFF && p.intervalBellEnum != BellSound.NONE) ||
+            p.stages.drop(1).any { stage ->
+                stage.transitionBellOverride != null && stage.transitionBellOverride != BellSound.NONE
+            }
     }
     val isAppBellMuted = uiState.preferences.bellVolume <= 0.01f
     val mutedByHeadphonesSafety = uiState.preferences.headphonesOnlyAudio && !areHeadphonesConnected
@@ -360,6 +382,7 @@ fun TimerScreen(
 
     val hasModalOpen = showQuickOptionsSheet ||
         showDurationSheet ||
+        showQuoteActionSheet ||
         showDndRationaleDialog ||
         showEarlyStopDialog ||
         isControlsLocked ||
@@ -383,12 +406,26 @@ fun TimerScreen(
             showEarlyStopDialog = false
         } else {
             showQuickOptionsSheet = false
+            showQuoteActionSheet = false
             pendingEnableDndAfterSettings = false
             isControlsLocked = uiState.preferences.walkingTouchLock
         }
     }
 
-    val effectiveKeepAwake = uiState.activePreset.effectiveKeepScreenAwake(uiState.preferences.keepScreenAwake)
+    val effectiveKeepAwake = if (isActive) {
+        timer.keepScreenAwakeOverride ?: uiState.preferences.keepScreenAwake
+    } else {
+        uiState.activePreset.effectiveKeepScreenAwake(uiState.preferences.keepScreenAwake)
+    }
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(
+            message = msg,
+            duration = SnackbarDuration.Short,
+        )
+        onClearStatusMessage()
+    }
 
     val chromeAlpha by animateFloatAsState(
         targetValue = if (isRunning) (if (highVis) 0.90f else 0.58f) else 1f,
@@ -433,111 +470,119 @@ fun TimerScreen(
                     )
                 }
 
-                // Subtle streak (or compassionate consistency) + daily goal check + total minutes display
-                val hideStreak = uiState.preferences.hideStreak
-                val statsSummaryCd = buildString {
-                    if (hideStreak) {
-                        append("Practiced ${uiState.stats.daysLast7} of the last 7 days. ")
-                    } else {
-                        append("${uiState.stats.currentStreak} day meditation streak. ")
+                // Subtle consistency & total minutes display (honors Presence & Grace default, Classic Streak, or Hide All Stats)
+                val consistencyMode = uiState.preferences.consistencyDisplayMode
+                if (consistencyMode != ConsistencyDisplayMode.HIDE_ALL_STATS) {
+                    val statsSummaryCd = buildString {
+                        when (consistencyMode) {
+                            ConsistencyDisplayMode.PRESENCE_AND_GRACE -> {
+                                append("Practiced ${uiState.stats.daysLast30} of the last 30 days. ")
+                            }
+                            ConsistencyDisplayMode.CLASSIC_STREAK -> {
+                                append("${uiState.stats.currentStreak} day meditation streak. ")
+                            }
+                            ConsistencyDisplayMode.HIDE_ALL_STATS -> Unit
+                        }
+                        if (dailyGoalMet) append("Daily goal met. ")
+                        append("${formatTotalMinutesCompact(uiState.stats.totalMinutes)} total meditation.")
                     }
-                    if (dailyGoalMet) append("Daily goal met. ")
-                    append("${formatTotalMinutesCompact(uiState.stats.totalMinutes)} total meditation.")
-                }
-                Row(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(20.dp))
-                        .then(
-                            if (dailyGoalMet) {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.65f else 0.35f),
-                                    shape = RoundedCornerShape(20.dp),
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .clickable(
-                            enabled = !isActive,
-                            role = Role.Button,
-                            onClickLabel = "Open history and statistics",
-                            onClick = onNavigateHistory,
-                        )
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = statsSummaryCd
-                        }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .testTag("top_stats_summary"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (hideStreak) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (dailyGoalMet) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .size(14.dp)
-                                        .testTag("top_daily_goal_met_icon"),
-                                )
-                            }
-                            Text(
-                                text = "${uiState.stats.daysLast7}/7d",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.LocalFireDepartment,
-                                contentDescription = null,
-                                tint = if (uiState.stats.currentStreak > 0) {
-                                    MaterialTheme.colorScheme.primary
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(20.dp))
+                            .then(
+                                if (dailyGoalMet) {
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.65f else 0.35f),
+                                        shape = RoundedCornerShape(20.dp),
+                                    )
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(16.dp),
+                                    Modifier
+                                }
                             )
-                            Text(
-                                text = "${uiState.stats.currentStreak}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            .clickable(
+                                enabled = !isActive,
+                                role = Role.Button,
+                                onClickLabel = "Open history and statistics",
+                                onClick = onNavigateHistory,
                             )
-                            if (dailyGoalMet) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .size(14.dp)
-                                        .testTag("top_daily_goal_met_icon"),
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = statsSummaryCd
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("top_stats_summary"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (consistencyMode == ConsistencyDisplayMode.PRESENCE_AND_GRACE) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (dailyGoalMet) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .testTag("top_daily_goal_met_icon"),
+                                    )
+                                }
+                                Text(
+                                    text = "${uiState.stats.daysLast30}/30d",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = if (uiState.stats.currentStreak > 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "${uiState.stats.currentStreak}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (dailyGoalMet) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .testTag("top_daily_goal_met_icon"),
+                                    )
+                                }
+                            }
                         }
+
+                        Text(
+                            text = "·",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+
+                        Text(
+                            text = formatTotalMinutesCompact(uiState.stats.totalMinutes),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-
-                    Text(
-                        text = "·",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
-
-                    Text(
-                        text = formatTotalMinutesCompact(uiState.stats.totalMinutes),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                } else {
+                    Spacer(modifier = Modifier.width(48.dp))
                 }
 
                 IconButton(
@@ -557,6 +602,46 @@ fun TimerScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            // Quiet pill ONLY while a Retreat Day is actively in progress and timer is idle
+            AnimatedVisibility(
+                visible = !isActive && activeRetreat != null,
+                enter = fadeIn(tween(if (reduceMotion) 0 else 280)),
+                exit = fadeOut(tween(if (reduceMotion) 0 else 200)),
+            ) {
+                if (activeRetreat != null) {
+                    Surface(
+                        onClick = onNavigateRetreat,
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .padding(bottom = 8.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("active_retreat_home_pill"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Spa,
+                                contentDescription = stringResource(R.string.cd_retreat_planner),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "Retreat · ${activeRetreat.name} (${activeRetreat.completedCount}/${activeRetreat.blocks.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
             // Preset selector pill
             Box(
                 modifier = Modifier.alpha(if (isActive) 0.68f else 1f),
@@ -567,6 +652,7 @@ fun TimerScreen(
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(24.dp))
                         .clickable(
                             enabled = !isActive,
@@ -576,17 +662,31 @@ fun TimerScreen(
                         .semantics(mergeDescendants = true) {}
                         .testTag("preset_selector_pill"),
                 ) {
+                    val livePillName = if (isActive) timer.presetName else uiState.activePreset.name
+                    val livePillAmbient = if (isActive) {
+                        AmbientSound.fromId(timer.activeAmbientSoundId ?: AmbientSound.SILENCE.id)
+                    } else {
+                        uiState.activePreset.ambientSoundEnum
+                    }
+                    val livePillHasIntervals = if (isActive) {
+                        !timer.isRetreatBreak && timer.intervalMilestonesSec.isNotEmpty()
+                    } else {
+                        uiState.activePreset.intervalModeEnum != IntervalMode.OFF
+                    }
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = uiState.activePreset.name,
+                            text = livePillName,
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (uiState.activePreset.ambientSoundEnum != AmbientSound.SILENCE && !uiState.preferences.silentMode) {
+                        if (livePillAmbient != AmbientSound.SILENCE && !uiState.preferences.silentMode) {
                             Icon(
                                 imageVector = AppIcons.GraphicEq,
                                 contentDescription = null,
@@ -594,7 +694,7 @@ fun TimerScreen(
                                 modifier = Modifier.size(14.dp),
                             )
                         }
-                        if (uiState.activePreset.intervalModeEnum != IntervalMode.OFF) {
+                        if (livePillHasIntervals) {
                             Icon(
                                 imageVector = AppIcons.NotificationsActive,
                                 contentDescription = null,
@@ -685,17 +785,17 @@ fun TimerScreen(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         if (isDeviceMediaMuted && audioManager != null) {
-                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                            val maxVol = audioManager.getStreamMaxVolume(bellVolumeStream)
                             val targetVol = (maxVol * 0.5f).toInt().coerceAtLeast(1)
                             runCatching {
                                 audioManager.setStreamVolume(
-                                    AudioManager.STREAM_MUSIC,
+                                    bellVolumeStream,
                                     targetVol,
                                     AudioManager.FLAG_SHOW_UI,
                                 )
                             }
                             isDeviceMediaMuted =
-                                (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) == 0
+                                (audioManager.getStreamVolume(bellVolumeStream)) == 0
                         } else {
                             onNavigateSettings()
                         }
@@ -740,6 +840,15 @@ fun TimerScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 val ringDiameter = min(maxWidth * 0.80f, maxHeight * 0.82f).coerceIn(200.dp, 316.dp)
+                val effectiveBreathEnabled = !timer.isRetreatBreak && (
+                    timer.targetBreathCycles > 0 ||
+                        uiState.activePreset.hasBreathCycleTarget ||
+                        BreathCadence.resolveEffectiveEnabled(
+                            globalEnabled = uiState.preferences.breathPacerEnabled,
+                            profileOverride = uiState.activePreset.breathPacerEnabled,
+                            stageOverride = timer.stageBreathPacerOverride,
+                        )
+                    )
                 TimerDialDisplay(
                     ringDiameter = ringDiameter,
                     timer = timer,
@@ -748,9 +857,8 @@ fun TimerScreen(
                         (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.OVERTIME),
                     reduceMotion = reduceMotion,
                     visualBellPulseAlpha = visualBellPulseAlpha.value,
-                    breathPacerEnabled = uiState.preferences.breathPacerEnabled,
-                    breathInhaleSec = uiState.preferences.breathInhaleSec,
-                    breathExhaleSec = uiState.preferences.breathExhaleSec,
+                    breathPacerEnabled = effectiveBreathEnabled,
+                    breathCadence = uiState.preferences.breathCadence,
                     doubleTapPauseEnabled = uiState.preferences.volumeKeyControls && !isControlsLocked,
                     silentMode = uiState.preferences.silentMode,
                     onTapClock = {
@@ -780,18 +888,27 @@ fun TimerScreen(
                 )
             }
 
-            // Quiet contemplative quote from user's chosen tradition(s) (hidden during active meditation or when none selected)
+            // Quiet contemplative quote from user's chosen pool or pinned quote (tap to cycle, long-press for Sanctuary)
             AnimatedVisibility(
-                visible = !isActive && activeQuotes.isNotEmpty() && quoteTraditions.isNotEmpty(),
+                visible = !isActive && resolvedQuote != null,
                 enter = fadeIn(tween(if (reduceMotion) 0 else 450)),
                 exit = fadeOut(tween(if (reduceMotion) 0 else 300)),
             ) {
-                if (activeQuotes.isNotEmpty()) {
+                if (resolvedQuote != null) {
                     HomeContemplativeQuote(
-                        quotes = activeQuotes,
-                        quoteIndex = quoteIndex,
+                        resolvedQuote = resolvedQuote,
                         reduceMotion = reduceMotion,
-                        onNextQuote = onNextQuote,
+                        onTap = {
+                            if (resolvedQuote.isPinned) {
+                                showQuoteActionSheet = true
+                            } else {
+                                onNextQuote()
+                            }
+                        },
+                        onLongPress = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            showQuoteActionSheet = true
+                        },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
@@ -867,7 +984,7 @@ fun TimerScreen(
                                 isControlsLocked = false
                             },
                         )
-                    } else if (timer.phase == TimerPhase.OVERTIME) {
+                    } else if (timer.phase == TimerPhase.OVERTIME || timer.phase == TimerPhase.COOLOFF) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Button(
                                 onClick = {
@@ -886,13 +1003,21 @@ fun TimerScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Finish & Log",
+                                    text = if (timer.phase == TimerPhase.COOLOFF) {
+                                        "Finish Now"
+                                    } else {
+                                        "Finish & Log"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Logs full ${formatSessionDurationReadable(timer.elapsedMeditationSec)}",
+                                text = if (timer.phase == TimerPhase.COOLOFF) {
+                                    "Gentle re-entry · logs ${formatSessionDurationReadable(timer.elapsedMeditationSec)}"
+                                } else {
+                                    "Logs full ${formatSessionDurationReadable(timer.elapsedMeditationSec)}"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -918,7 +1043,7 @@ fun TimerScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             ActiveSessionControls(
                                 isPaused = timer.phase == TimerPhase.PAUSED,
-                                isFreeSit = timer.isFreeSit,
+                                isFreeSit = timer.isFreeSit || timer.inOpenEndedFinalStage,
                                 isDimmedAlwaysOn = effectiveKeepAwake,
                                 reduceMotion = reduceMotion,
                                 onTogglePause = {
@@ -934,8 +1059,23 @@ fun TimerScreen(
                                     showEarlyStopDialog = true
                                 },
                             )
+                            if (timer.phase == TimerPhase.PAUSED && !timer.isRetreatBreak) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                TextButton(
+                                    onClick = onSwitchToGrounding,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("switch_to_grounding_button"),
+                                ) {
+                                    Text(
+                                        text = "Switch to Grounding",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                    )
+                                }
+                            }
                             if (uiState.preferences.walkingTouchLock) {
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 TextButton(
                                     onClick = { isControlsLocked = true },
                                     modifier = Modifier
@@ -966,12 +1106,29 @@ fun TimerScreen(
             exit = fadeOut(tween(if (reduceMotion) 0 else 300)),
         ) {
             CompletionOverlay(
+                sessionId = timer.completedSessionId,
                 durationSec = timer.completedDurationSec,
                 streakCount = timer.completedStreak,
                 hideStreak = uiState.preferences.hideStreak,
+                consistencyDisplayMode = uiState.preferences.consistencyDisplayMode,
+                daysLast30 = timer.completedDaysLast30.takeIf { it > 0 } ?: uiState.stats.daysLast30,
+                daysLast7 = timer.completedDaysLast7.takeIf { it > 0 } ?: uiState.stats.daysLast7,
+                weeklyTargetDays = timer.completedWeeklyTargetDays.takeIf { it > 0 } ?: uiState.stats.weeklyTargetDays,
                 presetName = timer.presetName,
+                initialTags = if (timer.isRetreatSession) listOf("Retreat") else emptyList(),
+                isRetreatSession = timer.isRetreatSession,
+                customPracticeTags = uiState.preferences.customPracticeTags,
+                onAddCustomTag = onAddCustomTag,
                 onDismiss = onDismissCompletion,
                 onSitAgain = onSitAgain,
+                onReturnToRetreat = if (timer.isRetreatSession) {
+                    { note, tags, affect ->
+                        onDismissCompletion(note, tags, affect)
+                        onNavigateRetreat()
+                    }
+                } else {
+                    null
+                },
             )
         }
 
@@ -1005,6 +1162,22 @@ fun TimerScreen(
                     .testTag("face_down_blackout_overlay"),
             )
         }
+
+        if (!isFaceDownBlackout) {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
     }
 
     if (showDurationSheet) {
@@ -1016,7 +1189,7 @@ fun TimerScreen(
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             QuickDurationPickerSheet(
-                currentDurationSec = uiState.activePreset.effectiveDurationSec,
+                currentDurationSec = uiState.activePreset.resolvedDurationSec(uiState.preferences.breathCadence),
                 onConfirmDuration = { sec ->
                     onUpdateDuration(sec)
                     showDurationSheet = false
@@ -1058,7 +1231,7 @@ fun TimerScreen(
                     onTogglePresetOvertime()
                 },
                 onToggleBreathPacer = {
-                    onSetBreathPacerEnabled(!uiState.preferences.breathPacerEnabled)
+                    onTogglePresetBreathPacer()
                 },
                 onOpenAllSettings = {
                     showQuickOptionsSheet = false
@@ -1068,17 +1241,108 @@ fun TimerScreen(
         }
     }
 
+    if (showQuoteActionSheet && resolvedQuote != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showQuoteActionSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "“${resolvedQuote.quote.text}”",
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontFamily = CormorantFontFamily,
+                        fontStyle = FontStyle.Italic,
+                        fontSize = 19.sp,
+                        lineHeight = 25.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "— ${resolvedQuote.quote.source} · ${resolvedQuote.quote.traditionLabel}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        onToggleFavoriteQuote(resolvedQuote.quote)
+                        showQuoteActionSheet = false
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("quote_sheet_bookmark_button"),
+                ) {
+                    Icon(
+                        imageVector = if (resolvedQuote.isFavorite) AppIcons.Bookmark else AppIcons.BookmarkBorder,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (resolvedQuote.isFavorite) "Remove from Favorites" else "Bookmark to Favorites")
+                }
+                OutlinedButton(
+                    onClick = {
+                        onTogglePinQuote(resolvedQuote.quote)
+                        showQuoteActionSheet = false
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("quote_sheet_pin_button"),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.PushPin,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (resolvedQuote.isPinned) "Unpin from Timer & Widget" else "Pin to Timer & Widget")
+                }
+                TextButton(
+                    onClick = {
+                        showQuoteActionSheet = false
+                        onNavigateQuoteSanctuary()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("quote_sheet_open_sanctuary_button"),
+                ) {
+                    Text("Open Quote Sanctuary")
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+    }
+
     if (showEarlyStopDialog && isActive) {
         val inWarmup = timer.phase == TimerPhase.WARMUP
-        val canLog = !inWarmup && timer.elapsedMeditationSec >= 30
+        val isRetreatBreak = timer.isRetreatBreak
+        val canLog = !inWarmup && (isRetreatBreak || timer.elapsedMeditationSec >= 30)
+        val elapsedReadable = formatSessionDurationReadable(timer.elapsedMeditationSec)
         val titleText = when {
+            isRetreatBreak -> "End mindful break?"
             inWarmup -> "Cancel warm-up?"
-            timer.isFreeSit -> "End open session?"
-            else -> "End session early?"
+            timer.isFreeSit || timer.inOpenEndedFinalStage -> "End open session?"
+            canLog -> "Log $elapsedReadable?"
+            else -> "End session?"
         }
         val bodyText = when {
-            inWarmup -> "Meditation hasn't started yet. You can discard quietly or return to settle in."
-            canLog -> "You've practiced ${formatSessionDurationReadable(timer.elapsedMeditationSec)}. Finish & Log rings the ending bell and saves this sit; Discard ends silently."
+            isRetreatBreak -> "Complete Break marks this break done so you can continue your retreat. Cancel Break returns without marking it done."
+            inWarmup -> "Practice hasn't started yet. You can discard quietly or return to settle in."
+            canLog -> "Every minute counts. Logging saves your $elapsedReadable sit and rings the closing bell; Switch to Grounding logs silently and opens a calm eyes-open anchor."
             else -> "Elapsed time (${timer.elapsedMeditationSec}s) is under 30 seconds and won't be logged to history."
         }
         AlertDialog(
@@ -1111,7 +1375,7 @@ fun TimerScreen(
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("early_stop_finish_button"),
                         ) {
-                            Text("Finish & Log")
+                            Text(if (isRetreatBreak) "Complete Break" else "Log $elapsedReadable")
                         }
                     }
                     OutlinedButton(
@@ -1127,9 +1391,26 @@ fun TimerScreen(
                             .testTag("early_stop_discard_button"),
                     ) {
                         Text(
-                            text = "Discard Quietly",
+                            text = if (isRetreatBreak) "Cancel Break" else "Discard Quietly",
                             color = MaterialTheme.colorScheme.onSurface,
                         )
+                    }
+                    if (!isRetreatBreak) {
+                        TextButton(
+                            onClick = {
+                                showEarlyStopDialog = false
+                                onSwitchToGrounding()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("early_stop_grounding_button"),
+                        ) {
+                            Text(
+                                text = "Switch to Grounding",
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
                     }
                     TextButton(
                         onClick = { showEarlyStopDialog = false },
@@ -1312,28 +1593,29 @@ private fun ActiveSessionControls(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeContemplativeQuote(
-    quotes: List<ContemplativeQuote>,
-    quoteIndex: Int,
+    resolvedQuote: ResolvedQuote,
     reduceMotion: Boolean,
-    onNextQuote: () -> Unit,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (quotes.isEmpty()) return
     val highVis = LocalHighVisibilityMode.current
     val fontScale = LocalDensity.current.fontScale
     val cleanSansQuote = highVis || fontScale >= 1.3f
-    val quote = quotes[((quoteIndex % quotes.size) + quotes.size) % quotes.size]
     Column(
         modifier = modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(
+            .combinedClickable(
                 role = Role.Button,
-                onClickLabel = "Show next quote",
-                onClick = onNextQuote,
+                onClickLabel = if (resolvedQuote.isPinned) "Quote options" else "Show next quote",
+                onLongClickLabel = "Open quote options",
+                onClick = onTap,
+                onLongClick = onLongPress,
             )
             .semantics(mergeDescendants = true) {}
             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -1341,13 +1623,13 @@ private fun HomeContemplativeQuote(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Crossfade(
-            targetState = quote,
+            targetState = resolvedQuote,
             animationSpec = tween(durationMillis = if (reduceMotion) 0 else 420),
             label = "pali_quote_fade",
         ) { current ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "“${current.text}”",
+                    text = "“${current.quote.text}”",
                     style = if (cleanSansQuote) {
                         MaterialTheme.typography.bodyLarge.copy(
                             fontFamily = FontFamily.SansSerif,
@@ -1369,12 +1651,25 @@ private fun HomeContemplativeQuote(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "— ${current.source}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (current.isPinned) {
+                        Icon(
+                            imageVector = AppIcons.PushPin,
+                            contentDescription = "Pinned quote",
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                    Text(
+                        text = "— ${current.quote.source}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }

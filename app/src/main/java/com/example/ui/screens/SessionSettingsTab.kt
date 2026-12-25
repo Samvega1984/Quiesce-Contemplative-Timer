@@ -31,16 +31,20 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +86,9 @@ internal fun LazyListScope.sessionSettingsItems(
     onSetAmbientAutoStopMin: (Int) -> Unit,
     onSetAmbientSpeakerOptimization: (Boolean) -> Unit,
     onSetAmbientBreathModulation: (Boolean) -> Unit,
+    onLaunchImportCustomBell: () -> Unit,
+    onRemoveCustomBell: () -> Unit,
+    onNavigateRetreat: () -> Unit,
 ) {
     val preset = uiState.activePreset
     val prefs = uiState.preferences
@@ -194,7 +201,15 @@ internal fun LazyListScope.sessionSettingsItems(
             )
             Text(
                 text = if (preset.hasStages) {
-                    "Currently using ${preset.stages.size} timed stages (${preset.effectiveDurationSec / 60}m total). Tap a duration below to switch back to a single-stage session."
+                    val totalLabel = if (preset.hasOpenEndedFinalStage) {
+                        "${preset.effectiveDurationSec / 60}m + open"
+                    } else {
+                        "${preset.effectiveDurationSec / 60}m total"
+                    }
+                    "Currently using ${preset.stages.size} stages ($totalLabel). Tap a duration below to switch back to a single-stage session."
+                } else if (preset.hasBreathCycleTarget) {
+                    val estSec = preset.resolvedDurationSec(prefs.breathCadence)
+                    "Set to ${preset.breathCycleCount} breaths (~${formatMinutesSeconds(estSec)} at your current breath cadence)."
                 } else {
                     "Saved to \"${preset.name}\". Changes apply each time you select this profile."
                 },
@@ -207,8 +222,12 @@ internal fun LazyListScope.sessionSettingsItems(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(
-                    selected = !preset.hasStages && preset.isFreeSit,
-                    onClick = { onUpdatePreset(preset.copy(durationSec = 0, stagesJson = "")) },
+                    selected = !preset.hasStages && !preset.hasBreathCycleTarget && preset.isFreeSit,
+                    onClick = {
+                        onUpdatePreset(
+                            preset.copy(durationSec = 0, stagesJson = "", breathCycleCount = 0)
+                        )
+                    },
                     label = { Text("Open") },
                     leadingIcon = {
                         Icon(
@@ -226,8 +245,12 @@ internal fun LazyListScope.sessionSettingsItems(
                 )
                 listOf(5, 10, 15, 20, 30, 45, 60).forEach { mins ->
                     FilterChip(
-                        selected = !preset.hasStages && preset.durationSec == mins * 60,
-                        onClick = { onUpdatePreset(preset.copy(durationSec = mins * 60, stagesJson = "")) },
+                        selected = !preset.hasStages && !preset.hasBreathCycleTarget && preset.durationSec == mins * 60,
+                        onClick = {
+                            onUpdatePreset(
+                                preset.copy(durationSec = mins * 60, stagesJson = "", breathCycleCount = 0)
+                            )
+                        },
                         label = { Text("${mins}m") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -237,7 +260,7 @@ internal fun LazyListScope.sessionSettingsItems(
                     )
                 }
             }
-            if (!preset.isFreeSit && !preset.hasStages) {
+            if (!preset.isFreeSit && !preset.hasStages && !preset.hasBreathCycleTarget) {
                 val curMins = (preset.durationSec / 60).coerceIn(1, 180)
                 val dec5Cd = stringResource(R.string.cd_decrease_5_min)
                 val inc5Cd = stringResource(R.string.cd_increase_5_min)
@@ -250,7 +273,7 @@ internal fun LazyListScope.sessionSettingsItems(
                     TextButton(
                         onClick = {
                             val next = (curMins - 5).coerceAtLeast(1)
-                            onUpdatePreset(preset.copy(durationSec = next * 60, stagesJson = ""))
+                            onUpdatePreset(preset.copy(durationSec = next * 60, stagesJson = "", breathCycleCount = 0))
                         },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -259,7 +282,7 @@ internal fun LazyListScope.sessionSettingsItems(
                     IconButton(
                         onClick = {
                             val next = (curMins - 1).coerceAtLeast(1)
-                            onUpdatePreset(preset.copy(durationSec = next * 60, stagesJson = ""))
+                            onUpdatePreset(preset.copy(durationSec = next * 60, stagesJson = "", breathCycleCount = 0))
                         },
                         modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
@@ -274,7 +297,7 @@ internal fun LazyListScope.sessionSettingsItems(
                     IconButton(
                         onClick = {
                             val next = (curMins + 1).coerceAtMost(180)
-                            onUpdatePreset(preset.copy(durationSec = next * 60, stagesJson = ""))
+                            onUpdatePreset(preset.copy(durationSec = next * 60, stagesJson = "", breathCycleCount = 0))
                         },
                         modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
@@ -283,12 +306,60 @@ internal fun LazyListScope.sessionSettingsItems(
                     TextButton(
                         onClick = {
                             val next = (curMins + 5).coerceAtMost(180)
-                            onUpdatePreset(preset.copy(durationSec = next * 60, stagesJson = ""))
+                            onUpdatePreset(preset.copy(durationSec = next * 60, stagesJson = "", breathCycleCount = 0))
                         },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .semantics { contentDescription = inc5Cd },
                     ) { Text("+5") }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Or target breath cycles",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            val cadenceBpm = 600.0 / prefs.breathCadence.totalCycleTenths.coerceAtLeast(10)
+            Text(
+                text = if (preset.hasBreathCycleTarget) {
+                    val estSec = preset.resolvedDurationSec(prefs.breathCadence)
+                    "${preset.breathCycleCount} breaths · ~${formatMinutesSeconds(estSec)} at %.1f bpm (enables breath pacer automatically).".format(java.util.Locale.US, cadenceBpm)
+                } else {
+                    "End automatically after a set number of paced breath cycles instead of minutes (%.1f bpm).".format(java.util.Locale.US, cadenceBpm)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(0, 10, 20, 30, 60).forEach { cycles ->
+                    FilterChip(
+                        selected = !preset.hasStages && preset.breathCycleCount == cycles,
+                        onClick = {
+                            if (cycles == 0) {
+                                onUpdatePreset(preset.copy(breathCycleCount = 0))
+                            } else {
+                                onUpdatePreset(
+                                    preset.copy(
+                                        breathCycleCount = cycles,
+                                        stagesJson = "",
+                                        breathPacerEnabled = true,
+                                    )
+                                )
+                            }
+                        },
+                        label = { Text(if (cycles == 0) "Off" else "$cycles breaths") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                        ),
+                        modifier = Modifier.testTag("preset_breath_cycles_$cycles"),
+                    )
                 }
             }
         }
@@ -336,6 +407,10 @@ internal fun LazyListScope.sessionSettingsItems(
                     onUpdatePreset(preset.copy(startBell = bell.id))
                     onPreviewBell(bell)
                 },
+                hasCustomBell = uiState.hasCustomBell,
+                customBellName = prefs.customBellName,
+                onImportCustomBell = onLaunchImportCustomBell,
+                onRemoveCustomBell = onRemoveCustomBell,
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -345,7 +420,10 @@ internal fun LazyListScope.sessionSettingsItems(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 listOf(1, 2, 3).forEach { count ->
                     FilterChip(
                         selected = preset.startBellStrikes == count,
@@ -371,6 +449,8 @@ internal fun LazyListScope.sessionSettingsItems(
                     onUpdatePreset(preset.copy(endBell = bell.id))
                     onPreviewBell(bell)
                 },
+                hasCustomBell = uiState.hasCustomBell,
+                customBellName = prefs.customBellName,
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -380,7 +460,10 @@ internal fun LazyListScope.sessionSettingsItems(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 listOf(1, 2, 3).forEach { count ->
                     FilterChip(
                         selected = preset.endBellStrikes == count,
@@ -542,7 +625,7 @@ internal fun LazyListScope.sessionSettingsItems(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     preEndOptionsSec.forEach { sec ->
-                        val enabled = sec == 0 || preset.effectiveDurationSec > sec
+                        val enabled = sec == 0 || preset.resolvedDurationSec(prefs.breathCadence) > sec
                         val label = if (sec == 0) "Off" else "${sec / 60}m before"
                         FilterChip(
                             selected = preset.preEndBellSec == sec,
@@ -706,6 +789,8 @@ internal fun LazyListScope.sessionSettingsItems(
                         onUpdatePreset(preset.copy(intervalBell = bell.id))
                         onPreviewBell(bell)
                     },
+                    hasCustomBell = uiState.hasCustomBell,
+                    customBellName = prefs.customBellName,
                 )
             }
         }
@@ -740,7 +825,7 @@ internal fun LazyListScope.sessionSettingsItems(
 
     // 5. Per-Profile Session Behavior Overrides (inherit App Default unless overridden)
     item(key = "session_behavior_overrides") {
-        var behaviorExpanded by remember(preset.id, preset.hasBehaviorOverrides) {
+        var behaviorExpanded by remember(preset.id) {
             mutableStateOf(preset.hasBehaviorOverrides)
         }
         val dndSummary = when (preset.autoDnd) {
@@ -759,8 +844,13 @@ internal fun LazyListScope.sessionSettingsItems(
             preset.overtimeEnabled -> "Overtime: On"
             else -> "Overtime: Off"
         }
+        val breathSummary = when (preset.breathPacerEnabled) {
+            null -> "Breath: Default"
+            true -> "Breath: On"
+            false -> "Breath: Off"
+        }
         val summaryLine = if (preset.hasBehaviorOverrides) {
-            listOfNotNull(dndSummary, overtimeSummary, awakeSummary).joinToString(" · ")
+            listOfNotNull(dndSummary, overtimeSummary, awakeSummary, breathSummary).joinToString(" · ")
         } else {
             "Using App defaults · Tap to customize for \"${preset.name}\""
         }
@@ -850,6 +940,184 @@ internal fun LazyListScope.sessionSettingsItems(
                             onSelect = { onUpdatePreset(preset.copy(keepScreenAwake = it)) },
                             testTagPrefix = "override_awake",
                         )
+
+                        SectionDivider()
+                        ProfileBehaviorOverrideRow(
+                            title = "Breath-Pacing Halo",
+                            appDefault = prefs.breathPacerEnabled,
+                            overrideValue = preset.breathPacerEnabled,
+                            onSelect = { onUpdatePreset(preset.copy(breathPacerEnabled = it)) },
+                            testTagPrefix = "override_breath",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 5b. Re-Entry Cool-Off & Optional Opening / Closing Silent Text Frames
+    item(key = "reentry_ritual_frames") {
+        var ritualExpanded by remember(preset.id) {
+            mutableStateOf(preset.hasRitualFrames)
+        }
+        var openingDraft by remember(preset.id, preset.openingText) {
+            mutableStateOf(preset.openingText)
+        }
+        var closingDraft by remember(preset.id, preset.closingText) {
+            mutableStateOf(preset.closingText)
+        }
+        LaunchedEffect(openingDraft) {
+            if (openingDraft != preset.openingText) {
+                delay(400L)
+                onUpdatePreset(preset.copy(openingText = openingDraft.take(160)))
+            }
+        }
+        LaunchedEffect(closingDraft) {
+            if (closingDraft != preset.closingText) {
+                delay(400L)
+                onUpdatePreset(preset.copy(closingText = closingDraft.take(160)))
+            }
+        }
+
+        val ritualSummary = buildList {
+            if (preset.cooldownSec > 0) add("${preset.cooldownSec}s cool-off")
+            if (preset.openingText.isNotBlank()) add("Opening text")
+            if (preset.closingText.isNotBlank()) add("Closing text")
+        }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+            ?: "Optional · Post-bell cool-off & brief silent opening/closing text"
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (ritualExpanded) "Collapse re-entry and ritual frames" else "Expand re-entry and ritual frames",
+                        ) { ritualExpanded = !ritualExpanded }
+                        .semantics {
+                            stateDescription = if (ritualExpanded) "Expanded" else "Collapsed"
+                        }
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .testTag("ritual_frames_disclosure_header"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "RE-ENTRY & RITUAL FRAMES",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = ritualSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (ritualExpanded) {
+                            Icons.Rounded.KeyboardArrowUp
+                        } else {
+                            Icons.Rounded.KeyboardArrowDown
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                AnimatedVisibility(visible = ritualExpanded) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "Post-Bell Cool-Off",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (preset.isFreeSit || preset.hasOpenEndedFinalStage) {
+                                "Cool-off applies to timed sessions with a fixed closing bell."
+                            } else {
+                                "Unrushed silent re-entry window after the closing bell before your completion summary appears."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(0, 15, 30, 60).forEach { sec ->
+                                FilterChip(
+                                    selected = preset.cooldownSec == sec,
+                                    enabled = sec == 0 || (!preset.isFreeSit && !preset.hasOpenEndedFinalStage),
+                                    onClick = { onUpdatePreset(preset.copy(cooldownSec = sec)) },
+                                    label = { Text(if (sec == 0) "Off" else "${sec}s") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                    modifier = Modifier.testTag("cooldown_chip_${sec}s"),
+                                )
+                            }
+                        }
+
+                        SectionDivider()
+
+                        Text(
+                            text = "Silent Opening Text",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Shown quietly beneath the dial during warm-up before the screen dims.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = openingDraft,
+                            onValueChange = { openingDraft = it.take(160) },
+                            placeholder = { Text("Optional intention, verse, or opening prayer") },
+                            maxLines = 3,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("preset_opening_text_input"),
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Text(
+                            text = "Silent Closing Text",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Shown softly during your post-bell cool-off window as you re-enter the room.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = closingDraft,
+                            onValueChange = { closingDraft = it.take(160) },
+                            placeholder = { Text("Optional closing dedication or reflection") },
+                            maxLines = 3,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("preset_closing_text_input"),
+                        )
                     }
                 }
             }
@@ -858,8 +1126,11 @@ internal fun LazyListScope.sessionSettingsItems(
 
     // 6. Collapsible Multi-Stage Sequence (progressive disclosure for advanced users)
     item(key = "multi_stage_section") {
-        var stagesExpanded by remember(preset.id, preset.hasStages, initialExpandMultiStage) {
+        var stagesExpanded by remember(preset.id) {
             mutableStateOf(preset.hasStages || initialExpandMultiStage)
+        }
+        androidx.compose.runtime.LaunchedEffect(initialExpandMultiStage) {
+            if (initialExpandMultiStage) stagesExpanded = true
         }
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -895,9 +1166,14 @@ internal fun LazyListScope.sessionSettingsItems(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = if (preset.hasStages) {
-                                "${preset.stages.size} stages · ${preset.effectiveDurationSec / 60}m total"
+                                val totalLabel = if (preset.hasOpenEndedFinalStage) {
+                                    "${preset.effectiveDurationSec / 60}m + open"
+                                } else {
+                                    "${preset.effectiveDurationSec / 60}m total"
+                                }
+                                "${preset.stages.size} stages · $totalLabel"
                             } else {
-                                "Optional · Chain timed phases (e.g., Breath → Stillness → Open Awareness)"
+                                "Optional · Chain timed or open-ended phases (e.g., Breath → Stillness)"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -920,8 +1196,68 @@ internal fun LazyListScope.sessionSettingsItems(
                         MultiStageEditorContent(
                             preset = preset,
                             onUpdatePreset = onUpdatePreset,
+                            onPreviewBell = onPreviewBell,
+                            hasCustomBell = uiState.hasCustomBell,
+                            customBellName = prefs.customBellName,
                         )
                     }
+                }
+            }
+        }
+    }
+
+    // 7. Quiet Retreat Rhythm entry (opt-in half-day / full-day practice sequence)
+    item(key = "retreat_rhythm_section") {
+        val activeRetreat = uiState.activeRetreatPlan
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (activeRetreat != null) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                },
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text(
+                    text = "RETREAT RHYTHM",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (activeRetreat != null) {
+                        "Active: ${activeRetreat.name} · ${activeRetreat.completedCount} of ${activeRetreat.blocks.size} blocks complete."
+                    } else {
+                        "Optional · Link multiple sits and mindful walking breaks into a gentle half-day or full-day retreat schedule."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onNavigateRetreat,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("open_retreat_rhythm_button"),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Spa,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (activeRetreat != null) "Resume Retreat Rhythm" else "Open Retreat Rhythm",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
             }
         }

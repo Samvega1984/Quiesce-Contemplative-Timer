@@ -4,11 +4,27 @@ All notable changes to **Quiesce — Contemplative Timer** are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] - 2026-12-24
+## [35.0] - 2026-12-25
+
+### Added
+- **Eyes-Free 0.1 Hz Somatic Breath Pacer & Cycle-Count Targets:** Added fixed **Resonance 0.1 Hz** (`4.5s / 5.5s`), **Cyclic Sighing** (`3.0s + 1.5s / 6.0s` double-crest), **Box** (`4-4-4-4`), **4-7-8**, and a **0.1-second precision custom breath editor** with three eyes-free cues: amplitude-modulated haptic waves (with crisp 12 ms fallback taps on devices without amplitude control), soft harmonic tone swells, and an ultra-dim OLED breathing halo. Sessions can also target a **breath-cycle count** (`10–60 breaths`) instead of a fixed clock duration.
+- **Startle-Free Acoustics, Alarm Stream & Local Custom Bell Import:** Added **Gentle Bell Onset** (30–60 ms half-cosine attack ramp, enabled by default to prevent acoustic startle), optional **Alarm Audio Stream** routing (so bells still ring when media volume is muted), and local `.wav` / `.ogg` / `.flac` custom bell import via Android Storage Access Framework (zero storage permissions required).
+- **Multi-Stage Ritual Frames, Cool-Off & Open-Ended Final Stages:** Added optional 15–60 s post-end silent **Cool-Off / Re-Entry** phases (signaled by a half-strength soft transition chime), optional silent **Opening & Closing text frames** displayed briefly before screen dim, open-ended final stages (`durationSec = -1`) inside multi-stage rituals, and a configurable **Wake-Lock safety cap** (`1–8 hours`, default 4 h) to protect overnight battery life.
+- **Non-Punitive Consistency Engine & 12-Week Presence Heatmap:** Replaced rigid zero-day streaks as the default metric with **Rolling 30-Day Presence** (`X of 30 days`), **Weekly Rhythm with 1–2 Grace Days**, a low-contrast monochrome **12-Week Presence Heatmap** (timezone-safe civil dates, never red for empty days), opt-in classic streaks, and a master **Hide All Statistics** toggle.
+- **Routine-Anchored If–Then Cues & Random Mindfulness Bell:** Added 1-line implementation-intention **Routine Anchors** (*"After I [routine], I will sit [X min / breaths]"*) with a direct 1-tap **"Begin [Preset]"** notification action, automatic cue backoff after 3 consecutive un-sat dismissals, and randomized daytime **Bell of Mindfulness** chimes (`1–6` chimes/day inside your quiet window).
+- **Trauma-Informed Grounding, Neutral Affect Tags & Insight Timer Migration:** Added a 2-tap (and hands-free voice) **Eyes-Open Grounding** screen (4 s / 6 s Sage Mist exhale wave + exteroceptive sensory anchors), guilt-free early exit (*"Log X min?"* with zero *"Incomplete"* or *"Failed"* labels), optional 1-tap neutral post-sit **Affect Tags** (*Settled*, *Restless*, *Clear*, *Heavy*, *Grateful*), a 1-tap **Insight Timer CSV** migration importer, and full-fidelity JSON/CSV backup including civil dates, affect tags, rituals, and retreats.
+- **Retreat Planner & Personal Quote Sanctuary:** Added multi-block **Retreat Schedules**, personal custom quotes, quote pinning, and favorites alongside the 11 curated contemplative traditions.
+
+### Fixed
+- **Cold-Start Audio & Schedule Restoration:** Restored 0.1 s breath cadence, Gentle Bell Onset, Alarm audio stream routing, and randomized Bell of Mindfulness schedules reliably on cold launch from app, widgets, Quick Settings tile, and `BOOT_COMPLETED`.
+- **Custom Bell Tail & Reminder Dismissal:** Ensured imported custom bells ring out through their full natural decay tail without clipping, and auto-dismissed the Daily Practice Reminder notification when tapping its direct **"Begin [Preset]"** action.
+- **Smartwatch, Accessibility & Older-API Hardening:** Passed resolved durations (including breath-cycle targets) to `MediaSession` metadata for smartwatch progress bars, added full TalkBack live-region/heading semantics and 200% font-scale scrollability to the Grounding screen, and guarded Android API 24–25 haptic amplitude and notification channel settings for zero Lint errors.
+
+## [34.0] - 2026-12-24
 
 ### Added
 - **Hands-Free Voice Assistant & Google Gemini Compatibility:** Added Android App Actions (`shortcuts.xml` capabilities for `START_EXERCISE`, `PAUSE_EXERCISE`, `RESUME_EXERCISE`, `STOP_EXERCISE`, and `OPEN_APP_FEATURE`), dynamic per-profile Google Assistant shortcuts via `androidx.core:core-google-shortcuts`, a `quiesce://` deep-link router, and active-session `MediaSession` transport controls for voice and Bluetooth headsets. Saying *"Stop"* finishes and logs the session by default, while explicit phrases like *"Stop and discard"* or *"Stop without logging"* discard quietly. Generic `SET_TIMER` intents are intentionally omitted so cooking or kitchen timers are never intercepted.
-- **Offline Regression Test Suites:** Added `VoiceAssistantTest` and `AuditFixesTest` pure-JVM suites verifying voice parsing, ambient fade handoff timing, ringer-mode gating, concurrent profile seeding, bounded backup imports, and watch DND diagnostics without requiring network access.
+- **Offline Regression Test Suites:** Added `VoiceAssistantTest`, `AuditFixesTest`, `PowerFeaturesTest`, and `Tier1And2FeaturesTest` pure-JVM suites verifying voice parsing, 0.1 Hz breath timing, non-punitive consistency, Insight Timer CSV import, ambient fade handoff timing, ringer-mode gating, concurrent profile seeding, bounded backup imports, and watch DND diagnostics without requiring network access.
 
 ### Fixed
 - **Ambient Audio Pause/Resume & Preview Handoff:** Switched manual ambient stops to a smooth, click-free 45 ms exponential fade (~320 ms to silence, leaving 15–60 s session ending fades untouched) and moved cross-stream handoff coordination off the single-threaded ambient audio dispatcher so rapid pause/resume or preview transitions start immediately.

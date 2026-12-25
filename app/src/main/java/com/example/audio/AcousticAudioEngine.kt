@@ -14,8 +14,11 @@ import android.os.Process
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.annotation.RequiresApi
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
+import com.example.data.model.BreathCadence
+import com.example.data.model.BreathPhase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,7 +74,13 @@ class AcousticAudioEngine(private val context: Context) {
         }, "QuiesceAmbientAudio").apply { isDaemon = true }
     }.asCoroutineDispatcher()
 
-    private val bellCache = ConcurrentHashMap<BellSound, ShortArray>()
+    private val bellCache = ConcurrentHashMap<Pair<BellSound, Boolean>, ShortArray>()
+
+    @Volatile
+    private var gentleBellOnsetEnabled: Boolean = true
+
+    @Volatile
+    private var useAlarmAudioStream: Boolean = false
 
     @Volatile
     private var bellVolume: Float = 0.70f
@@ -93,6 +102,14 @@ class AcousticAudioEngine(private val context: Context) {
 
     @Volatile
     private var ambientBreathRateHz: Double = 0.10
+
+    @Volatile
+    private var breathHarmonicToneEnabled: Boolean = false
+
+    @Volatile
+    private var breathHarmonicCadence: BreathCadence = BreathCadence()
+
+    private val breathHarmonicResetSignal = AtomicBoolean(false)
 
     private val _outputRoute = MutableStateFlow(AudioRoutingHelper.classifyOutputRoute(context))
     val outputRoute: StateFlow<AudioOutputRoute> = _outputRoute.asStateFlow()
@@ -124,6 +141,7 @@ class AcousticAudioEngine(private val context: Context) {
         initialSound: AmbientSound,
         val isPreview: Boolean,
         previewDurationMs: Long?,
+        val keepAliveInSilence: Boolean = false,
     ) {
         val stopSignal = AtomicBoolean(false)
         val pendingSound = AtomicReference<AmbientSound?>(null)
@@ -167,6 +185,14 @@ class AcousticAudioEngine(private val context: Context) {
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
         .build()
 
+    private val alarmBellAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ALARM)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+
+    private fun currentBellAudioAttributes(alarmStream: Boolean = useAlarmAudioStream): AudioAttributes =
+        if (alarmStream) alarmBellAudioAttributes else audioAttributes
+
     private fun buildCurrentDspConfig(): AmbientDspConfig = AmbientDspConfig(
         phoneSpeakerMode = ambientSpeakerOptimizationEnabled &&
             _outputRoute.value == AudioOutputRoute.PHONE_SPEAKER,
@@ -193,6 +219,27 @@ class AcousticAudioEngine(private val context: Context) {
         bellVolume = volume.coerceIn(0f, 1f)
     }
 
+    fun setGentleBellOnset(enabled: Boolean) {
+        gentleBellOnsetEnabled = enabled
+    }
+
+    fun setUseAlarmAudioStream(enabled: Boolean) {
+        useAlarmAudioStream = enabled
+    }
+
+    fun invalidateCustomBellCache() {
+        bellCache.remove(BellSound.CUSTOM to true)
+        bellCache.remove(BellSound.CUSTOM to false)
+    }
+
+    fun bellDurationSec(sound: BellSound): Double {
+        if (sound == BellSound.CUSTOM) {
+            val customDur = CustomBellAudioStore.durationSec(context)
+            return if (customDur > 0.1) customDur else BellSynthesizer.durationSec(BellSound.TIBETAN_BOWL)
+        }
+        return BellSynthesizer.durationSec(sound)
+    }
+
     fun setAmbientVolume(volume: Float) {
         ambientVolume = volume.coerceIn(0f, 1f)
         refreshDspConfig()
@@ -203,11 +250,40 @@ class AcousticAudioEngine(private val context: Context) {
         refreshOutputRouting()
     }
 
-    fun setAmbientBreathModulation(enabled: Boolean, inhaleSec: Int = 4, exhaleSec: Int = 6) {
+    fun setAmbientBreathModulation(
+        enabled: Boolean,
+        cadence: BreathCadence,
+    ) {
         ambientBreathModulationEnabled = enabled
-        val cycleSec = (inhaleSec + exhaleSec).coerceIn(6, 20).toDouble()
-        ambientBreathRateHz = (1.0 / cycleSec).coerceIn(0.05, 0.15)
+        val cycleSec = cadence.cycleDurationSec.coerceIn(4.0, 36.0)
+        ambientBreathRateHz = (1.0 / cycleSec).coerceIn(0.05, 0.25)
         refreshDspConfig()
+    }
+
+    fun setAmbientBreathModulation(
+        enabled: Boolean,
+        inhaleSec: Int = 4,
+        exhaleSec: Int = 6,
+        holdInSec: Int = 0,
+        holdOutSec: Int = 0,
+    ) {
+        ambientBreathModulationEnabled = enabled
+        val cycleSec = (inhaleSec + holdInSec + exhaleSec + holdOutSec).coerceIn(6, 36).toDouble()
+        ambientBreathRateHz = (1.0 / cycleSec).coerceIn(0.05, 0.25)
+        refreshDspConfig()
+    }
+
+    /**
+     * Enables or disables the eyes-closed soft harmonic breath swell blended into the active
+     * session audio stream (audible even when ambient soundscape is set to Silence).
+     */
+    fun setBreathHarmonicTone(enabled: Boolean, cadence: BreathCadence) {
+        val changedOn = enabled && !breathHarmonicToneEnabled
+        breathHarmonicCadence = cadence.sanitized()
+        breathHarmonicToneEnabled = enabled
+        if (changedOn) {
+            breathHarmonicResetSignal.set(true)
+        }
     }
 
     fun setAmbientDucked(ducked: Boolean) {
@@ -303,7 +379,15 @@ class AcousticAudioEngine(private val context: Context) {
         }
 
         multiStrikeJob = scope.launch {
-            val pcm = bellCache.getOrPut(sound) { BellSynthesizer.synthesizeStereo(sound) }
+            val gentle = gentleBellOnsetEnabled
+            val pcm = bellCache.getOrPut(sound to gentle) {
+                if (sound == BellSound.CUSTOM) {
+                    CustomBellAudioStore.loadStereoPcm(context, gentleOnset = gentle)
+                        ?: BellSynthesizer.synthesizeStereo(BellSound.TIBETAN_BOWL, gentleOnset = gentle)
+                } else {
+                    BellSynthesizer.synthesizeStereo(sound, gentleOnset = gentle)
+                }
+            }
             if (pcm.isEmpty()) return@launch
             repeat(clampedStrikes) { index ->
                 if (!isActive) return@launch
@@ -363,6 +447,7 @@ class AcousticAudioEngine(private val context: Context) {
                 BellSound.TINGSHA -> 2100L
                 BellSound.TIBETAN_BOWL -> 2600L
                 BellSound.ZEN_GONG -> 3000L
+                BellSound.CUSTOM -> 2600L
                 BellSound.NONE -> 650L
             }
         }
@@ -406,11 +491,12 @@ class AcousticAudioEngine(private val context: Context) {
             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
             .build()
 
+        val activeAlarmStream = useAlarmAudioStream
         var track: AudioTrack? = null
         var exitedWithError = false
         try {
             track = AudioTrack.Builder()
-                .setAudioAttributes(audioAttributes)
+                .setAudioAttributes(currentBellAudioAttributes(activeAlarmStream))
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(bufferSizeBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
@@ -446,7 +532,7 @@ class AcousticAudioEngine(private val context: Context) {
             while (scope.isActive && coroutineContextIsActive()) {
                 val hasVoices = activeBellVoices.isNotEmpty()
                 if (!hasVoices) {
-                    if (silentChunksRemaining <= 0) {
+                    if (useAlarmAudioStream != activeAlarmStream || silentChunksRemaining <= 0) {
                         val shouldStop = synchronized(mixerLock) {
                             if (activeBellVoices.isEmpty()) {
                                 mixerRunning = false
@@ -626,11 +712,11 @@ class AcousticAudioEngine(private val context: Context) {
         }
     }
 
-    fun startAmbient(sound: AmbientSound) {
+    fun startAmbient(sound: AmbientSound, keepAliveInSilence: Boolean = false) {
         refreshOutputRouting()
         synchronized(ambientStreamLock) {
             ambientEndingFadeMultiplier = 1.0f
-            if (sound == AmbientSound.SILENCE) {
+            if (sound == AmbientSound.SILENCE && !keepAliveInSilence) {
                 ambientController?.stopSignal?.set(true)
                 ambientController = null
                 ambientJob = null
@@ -639,7 +725,11 @@ class AcousticAudioEngine(private val context: Context) {
 
             val existing = ambientController
             val existingJob = ambientJob
-            if (existing != null && existingJob?.isActive == true && !existing.stopSignal.get()) {
+            if (existing != null &&
+                existingJob?.isActive == true &&
+                !existing.stopSignal.get() &&
+                existing.keepAliveInSilence == keepAliveInSilence
+            ) {
                 if (existing.currentSound != sound) {
                     existing.pendingSound.set(sound)
                 }
@@ -656,6 +746,7 @@ class AcousticAudioEngine(private val context: Context) {
                 initialSound = sound,
                 isPreview = false,
                 previewDurationMs = null,
+                keepAliveInSilence = keepAliveInSilence,
             )
             ambientController = controller
             val job = scope.launch(Dispatchers.Default) {
@@ -687,6 +778,7 @@ class AcousticAudioEngine(private val context: Context) {
 
     fun stopAmbient() {
         synchronized(ambientStreamLock) {
+            breathHarmonicToneEnabled = false
             ambientController?.stopSignal?.set(true)
             ambientController = null
             ambientJob = null
@@ -697,6 +789,7 @@ class AcousticAudioEngine(private val context: Context) {
     fun stopAll() {
         multiStrikeJob?.cancel()
         activeBellVoices.forEach { it.fadingOut = true }
+        cancelBreathHaptic()
         stopPreviewAmbient()
         stopAmbient()
     }
@@ -726,6 +819,140 @@ class AcousticAudioEngine(private val context: Context) {
             }
         } catch (_: Throwable) {
             // Gracefully ignore on devices without vibration support
+        }
+    }
+
+    private fun resolveVibrator(): Vibrator? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            manager?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
+
+    /**
+     * Immediately stops any ongoing amplitude-modulated breath haptic wave (called on pause/stop).
+     */
+    fun cancelBreathHaptic() {
+        runCatching { resolveVibrator()?.cancel() }
+    }
+
+    /**
+     * Somatic eyes-free tactile breath pacer:
+     * - On devices with amplitude control (API 26+ `hasAmplitudeControl()`), renders a continuous
+     *   amplitude-modulated waveform ramping 20 -> 135 on inhale, a distinct rising double-crest
+     *   on cyclic sigh top-up, a soft 15 ms tick on holds, and a smooth 115 -> 15 fall on exhale.
+     * - On non-amplitude motors, uses crisp 12 ms transition taps so hardware never buzzes harshly.
+     */
+    fun triggerBreathPhaseHaptic(
+        phase: BreathPhase,
+        phaseDurationMs: Long = 0L,
+        isCyclicSigh: Boolean = false,
+    ) {
+        try {
+            val vibrator = resolveVibrator() ?: return
+            if (!vibrator.hasVibrator()) return
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val hasAmp = vibrator.hasAmplitudeControl()
+                val effect = if (hasAmp && phaseDurationMs >= 500L) {
+                    buildAmplitudeBreathWaveform(phase, phaseDurationMs, isCyclicSigh)
+                } else if (hasAmp) {
+                    when (phase) {
+                        BreathPhase.INHALE -> VibrationEffect.createWaveform(
+                            longArrayOf(0L, 24L, 60L, 36L),
+                            intArrayOf(0, 48, 0, 88),
+                            -1,
+                        )
+                        BreathPhase.INHALE_TOP_UP -> VibrationEffect.createWaveform(
+                            longArrayOf(0L, 28L, 45L, 42L),
+                            intArrayOf(0, 90, 0, 145),
+                            -1,
+                        )
+                        BreathPhase.HOLD_IN -> VibrationEffect.createOneShot(15L, 45)
+                        BreathPhase.EXHALE -> VibrationEffect.createWaveform(
+                            longArrayOf(0L, 34L, 60L, 20L),
+                            intArrayOf(0, 82, 0, 38),
+                            -1,
+                        )
+                        BreathPhase.HOLD_OUT -> VibrationEffect.createOneShot(15L, 32)
+                    }
+                } else {
+                    // Non-amplitude motor fallback: crisp 12 ms transition taps (no harsh buzzing)
+                    when (phase) {
+                        BreathPhase.INHALE_TOP_UP -> VibrationEffect.createWaveform(
+                            longArrayOf(0L, 12L, 70L, 14L),
+                            -1,
+                        )
+                        BreathPhase.INHALE, BreathPhase.EXHALE -> VibrationEffect.createOneShot(
+                            12L,
+                            VibrationEffect.DEFAULT_AMPLITUDE,
+                        )
+                        BreathPhase.HOLD_IN, BreathPhase.HOLD_OUT -> VibrationEffect.createOneShot(
+                            10L,
+                            VibrationEffect.DEFAULT_AMPLITUDE,
+                        )
+                    }
+                }
+                vibrator.vibrate(effect)
+            } else {
+                val legacyMs = when (phase) {
+                    BreathPhase.INHALE, BreathPhase.INHALE_TOP_UP -> 14L
+                    BreathPhase.EXHALE -> 12L
+                    BreathPhase.HOLD_IN, BreathPhase.HOLD_OUT -> 10L
+                }
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(legacyMs)
+            }
+        } catch (_: Throwable) {
+            // Gracefully ignore on devices without vibration support
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun buildAmplitudeBreathWaveform(
+        phase: BreathPhase,
+        phaseDurationMs: Long,
+        isCyclicSigh: Boolean,
+    ): VibrationEffect {
+        return when (phase) {
+            BreathPhase.INHALE -> {
+                val activeMs = (phaseDurationMs - 140L).coerceIn(360L, 5200L)
+                val steps = 10
+                val stepMs = (activeMs / steps).coerceAtLeast(35L)
+                val timings = LongArray(steps) { stepMs }
+                val peakAmp = if (isCyclicSigh) 110 else 135
+                val amps = IntArray(steps) { idx ->
+                    val t = idx.toFloat() / (steps - 1).coerceAtLeast(1)
+                    (20 + ((peakAmp - 20) * t)).toInt().coerceIn(1, 255)
+                }
+                VibrationEffect.createWaveform(timings, amps, -1)
+            }
+            BreathPhase.INHALE_TOP_UP -> {
+                // Distinct 120 ms double-crest rising pulse for cyclic sigh second inhale
+                val tailMs = (phaseDurationMs - 240L).coerceIn(180L, 1400L)
+                val halfTail = (tailMs / 2L).coerceAtLeast(90L)
+                VibrationEffect.createWaveform(
+                    longArrayOf(0L, 60L, 55L, halfTail, halfTail),
+                    intArrayOf(0, 95, 25, 130, 155),
+                    -1,
+                )
+            }
+            BreathPhase.HOLD_IN -> VibrationEffect.createOneShot(15L, 45)
+            BreathPhase.EXHALE -> {
+                val activeMs = (phaseDurationMs - 160L).coerceIn(420L, 6400L)
+                val steps = 12
+                val stepMs = (activeMs / steps).coerceAtLeast(35L)
+                val timings = LongArray(steps) { stepMs }
+                val amps = IntArray(steps) { idx ->
+                    val t = idx.toFloat() / (steps - 1).coerceAtLeast(1)
+                    (115 - (100 * t)).toInt().coerceIn(12, 255)
+                }
+                VibrationEffect.createWaveform(timings, amps, -1)
+            }
+            BreathPhase.HOLD_OUT -> VibrationEffect.createOneShot(15L, 32)
         }
     }
 
@@ -769,18 +996,25 @@ class AcousticAudioEngine(private val context: Context) {
 
             var currentGain = 0f
             var currentBellDuck = 1.0f
+            var currentHarmonicGain = 0f
+            var harmonicElapsedFrames = 0L
+            var harmonicPhase1 = 0.0
+            var harmonicPhase2 = 0.0
+            val harmonicOmega1 = 2.0 * PI * 174.0 / sr.toDouble()
+            val harmonicOmega2 = 2.0 * PI * 261.0 / sr.toDouble()
             // Sample-rate-invariant gain smoothing time constants
             val fadeInCoeff = computeExponentialFadeCoeff(if (controller.isPreview) 0.45 else 2.0, sr)
             val fadeOutCoeff = computeExponentialFadeCoeff(if (controller.isPreview) 0.55 else 0.85, sr)
             val fastStopCoeff = computeExponentialFadeCoeff(MANUAL_STOP_FADE_TAU_SEC, sr)
             val bellDuckAttackCoeff = computeExponentialFadeCoeff(0.22, sr)
             val bellDuckReleaseCoeff = computeExponentialFadeCoeff(2.20, sr)
+            val harmonicSmoothCoeff = computeExponentialFadeCoeff(0.18, sr)
 
             while (scope.isActive && coroutineContextIsActive()) {
                 // Check for seamless crossfade switch
                 val requestedNext = controller.pendingSound.getAndSet(null)
                 if (requestedNext != null && requestedNext != controller.currentSound) {
-                    if (requestedNext == AmbientSound.SILENCE) {
+                    if (requestedNext == AmbientSound.SILENCE && !controller.keepAliveInSilence) {
                         controller.stopSignal.set(true)
                     } else {
                         crossfadingFrom = activeStream
@@ -806,7 +1040,7 @@ class AcousticAudioEngine(private val context: Context) {
 
                 val endingFade = if (controller.isPreview) 1.0f else ambientEndingFadeMultiplier
                 val perceptualVolume = computePerceptualAmbientGain(ambientVolume) * AMBIENT_MONITOR_MAKEUP
-                val targetGain = if (isStopping) {
+                val targetGain = if (isStopping || controller.currentSound == AmbientSound.SILENCE) {
                     0f
                 } else {
                     perceptualVolume * ambientDuckMultiplier * endingFade
@@ -835,18 +1069,51 @@ class AcousticAudioEngine(private val context: Context) {
                 val targetBellDuck = if (isBellActivelyBlooming()) BELL_DUCK_FLOOR else 1.0f
                 val bellDuckCoeff = if (targetBellDuck < currentBellDuck) bellDuckAttackCoeff else bellDuckReleaseCoeff
 
+                // Soft eyes-closed harmonic breath swell (174 Hz + gentle fifth 261 Hz)
+                val harmonicActive = !controller.isPreview && !isStopping && breathHarmonicToneEnabled
+                if (breathHarmonicResetSignal.getAndSet(false)) {
+                    harmonicElapsedFrames = 0L
+                }
+                val targetHarmonicGain = if (harmonicActive) {
+                    val elapsedMs = (harmonicElapsedFrames * 1000L) / sr.toLong()
+                    val breathSample = breathHarmonicCadence.evaluateAt(elapsedMs)
+                    val swell = 0.20f + 0.80f * breathSample.haloProgress
+                    val baseLevel = 0.085f * computePerceptualAmbientGain(ambientVolume.coerceAtLeast(0.45f))
+                    baseLevel * swell * ambientDuckMultiplier * endingFade
+                } else {
+                    0f
+                }
+                val renderHarmonic = harmonicActive || currentHarmonicGain > 0.0002f
+                if (harmonicActive) {
+                    harmonicElapsedFrames += framesPerChunk.toLong()
+                }
+
                 var g = currentGain
                 var bd = currentBellDuck
+                var hg = currentHarmonicGain
                 if (isFloatTrack) {
                     for (i in 0 until framesPerChunk) {
                         g += (targetGain - g) * smoothing
                         bd += (targetBellDuck - bd) * bellDuckCoeff
                         val combinedGain = g * bd
-                        floatOut[i * 2] = softCeiling((bufL[i] * combinedGain).toFloat())
-                        floatOut[i * 2 + 1] = softCeiling((bufR[i] * combinedGain).toFloat())
+                        var sampleL = (bufL[i] * combinedGain).toFloat()
+                        var sampleR = (bufR[i] * combinedGain).toFloat()
+                        if (renderHarmonic) {
+                            hg += (targetHarmonicGain - hg) * harmonicSmoothCoeff
+                            val tone = (sin(harmonicPhase1) * 0.72 + sin(harmonicPhase2) * 0.28).toFloat() * hg * bd
+                            harmonicPhase1 += harmonicOmega1
+                            harmonicPhase2 += harmonicOmega2
+                            if (harmonicPhase1 > 2.0 * PI) harmonicPhase1 -= 2.0 * PI
+                            if (harmonicPhase2 > 2.0 * PI) harmonicPhase2 -= 2.0 * PI
+                            sampleL += tone
+                            sampleR += tone
+                        }
+                        floatOut[i * 2] = softCeiling(sampleL)
+                        floatOut[i * 2 + 1] = softCeiling(sampleR)
                     }
                     currentGain = g
                     currentBellDuck = bd
+                    currentHarmonicGain = hg
                     val written = track.write(floatOut, 0, floatOut.size, AudioTrack.WRITE_BLOCKING)
                     if (written < 0) break
                 } else {
@@ -854,18 +1121,31 @@ class AcousticAudioEngine(private val context: Context) {
                         g += (targetGain - g) * smoothing
                         bd += (targetBellDuck - bd) * bellDuckCoeff
                         val combinedGain = g * bd
-                        val sL = softCeiling((bufL[i] * combinedGain).toFloat()) * 32767.0 + ditherRng.nextTpdfDither()
-                        val sR = softCeiling((bufR[i] * combinedGain).toFloat()) * 32767.0 + ditherRng.nextTpdfDither()
+                        var sampleL = (bufL[i] * combinedGain).toFloat()
+                        var sampleR = (bufR[i] * combinedGain).toFloat()
+                        if (renderHarmonic) {
+                            hg += (targetHarmonicGain - hg) * harmonicSmoothCoeff
+                            val tone = (sin(harmonicPhase1) * 0.72 + sin(harmonicPhase2) * 0.28).toFloat() * hg * bd
+                            harmonicPhase1 += harmonicOmega1
+                            harmonicPhase2 += harmonicOmega2
+                            if (harmonicPhase1 > 2.0 * PI) harmonicPhase1 -= 2.0 * PI
+                            if (harmonicPhase2 > 2.0 * PI) harmonicPhase2 -= 2.0 * PI
+                            sampleL += tone
+                            sampleR += tone
+                        }
+                        val sL = softCeiling(sampleL) * 32767.0 + ditherRng.nextTpdfDither()
+                        val sR = softCeiling(sampleR) * 32767.0 + ditherRng.nextTpdfDither()
                         shortOut[i * 2] = sL.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                         shortOut[i * 2 + 1] = sR.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                     }
                     currentGain = g
                     currentBellDuck = bd
+                    currentHarmonicGain = hg
                     val written = track.write(shortOut, 0, shortOut.size)
                     if (written < 0) break
                 }
 
-                if (isStopping && currentGain < STOP_SILENCE_THRESHOLD) {
+                if (isStopping && currentGain < STOP_SILENCE_THRESHOLD && currentHarmonicGain < STOP_SILENCE_THRESHOLD) {
                     writeSilenceChunk(track, isFloatTrack, floatOut, shortOut)
                     break
                 }

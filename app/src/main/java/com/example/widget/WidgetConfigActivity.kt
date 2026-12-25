@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.StillnessApplication
 import com.example.data.local.MeditationSession
+import com.example.data.model.ConsistencyDisplayMode
 import com.example.data.quotes.ContemplativeQuotes
 import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.StreakCalculator
@@ -121,7 +122,8 @@ class WidgetConfigActivity : ComponentActivity() {
             var dailyGoalSeconds by remember { mutableIntStateOf(10 * 60) }
             var highVisibilityMode by remember { mutableStateOf(false) }
             var pureBlackBackground by remember { mutableStateOf(true) }
-            var hideStreak by remember { mutableStateOf(false) }
+            var consistencyMode by remember { mutableStateOf(ConsistencyDisplayMode.PRESENCE_AND_GRACE) }
+            var weeklyGraceDays by remember { mutableIntStateOf(1) }
             var quoteTraditions by remember { mutableStateOf<Set<QuoteTradition>>(emptySet()) }
             var quoteOffset by remember { mutableIntStateOf(0) }
             var allSessions by remember { mutableStateOf<List<MeditationSession>>(emptyList()) }
@@ -133,13 +135,18 @@ class WidgetConfigActivity : ComponentActivity() {
                 dailyGoalSeconds = prefs.dailyGoalSeconds
                 highVisibilityMode = prefs.highVisibilityMode
                 pureBlackBackground = prefs.pureBlackBackground
-                hideStreak = prefs.hideStreak
+                consistencyMode = prefs.consistencyDisplayMode
+                weeklyGraceDays = prefs.weeklyGraceDays
                 quoteTraditions = prefs.quoteTraditions
                 quoteOffset = prefs.effectiveQuoteOffset()
             }
 
-            val previewSnapshot = remember(allSessions, dailyGoalSeconds) {
-                StillnessWidgetUpdater.computeSnapshotForSeconds(allSessions, dailyGoalSeconds)
+            val previewSnapshot = remember(allSessions, dailyGoalSeconds, weeklyGraceDays) {
+                StillnessWidgetUpdater.computeSnapshotForSeconds(
+                    sessions = allSessions,
+                    dailyGoalSeconds = dailyGoalSeconds,
+                    weeklyGraceDays = weeklyGraceDays,
+                )
             }
 
             StillnessTheme(
@@ -152,7 +159,7 @@ class WidgetConfigActivity : ComponentActivity() {
                     dailyGoalSeconds = dailyGoalSeconds,
                     quoteTraditions = quoteTraditions,
                     quoteOffset = quoteOffset,
-                    hideStreak = hideStreak,
+                    consistencyMode = consistencyMode,
                     snapshot = previewSnapshot,
                     onSelectSurface = { surfaceStyle = it },
                     onSelectMode = { displayMode = it },
@@ -198,7 +205,7 @@ private fun WidgetConfigScreen(
     dailyGoalSeconds: Int,
     quoteTraditions: Set<QuoteTradition>,
     quoteOffset: Int,
-    hideStreak: Boolean,
+    consistencyMode: ConsistencyDisplayMode,
     snapshot: WidgetSnapshot,
     onSelectSurface: (WidgetSurfaceStyle) -> Unit,
     onSelectMode: (WidgetDisplayMode) -> Unit,
@@ -250,7 +257,7 @@ private fun WidgetConfigScreen(
                 WidgetPreviewCard(
                     surfaceStyle = surfaceStyle,
                     showQuote = displayMode != WidgetDisplayMode.COMPACT,
-                    hideStreak = hideStreak,
+                    consistencyMode = consistencyMode,
                     snapshot = snapshot,
                     quoteText = sampleQuote?.text,
                     quoteSource = sampleQuote?.source,
@@ -384,11 +391,12 @@ private fun WidgetConfigScreen(
 private fun WidgetPreviewCard(
     surfaceStyle: WidgetSurfaceStyle,
     showQuote: Boolean,
-    hideStreak: Boolean,
+    consistencyMode: ConsistencyDisplayMode,
     snapshot: WidgetSnapshot,
     quoteText: String?,
     quoteSource: String?,
 ) {
+    val showFlame = consistencyMode == ConsistencyDisplayMode.CLASSIC_STREAK
     val bgColor = when (surfaceStyle) {
         WidgetSurfaceStyle.PURE_BLACK -> PureBlack
         WidgetSurfaceStyle.DEEP_CHARCOAL -> DeepCharcoal
@@ -419,9 +427,9 @@ private fun WidgetPreviewCard(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (hideStreak) Arrangement.End else Arrangement.SpaceBetween,
+                        horizontalArrangement = if (!showFlame) Arrangement.End else Arrangement.SpaceBetween,
                     ) {
-                        if (!hideStreak) {
+                        if (showFlame) {
                             Icon(
                                 AppIcons.LocalFireDepartment,
                                 contentDescription = null,
@@ -441,12 +449,16 @@ private fun WidgetPreviewCard(
                         )
                     }
                     Text(
-                        text = if (hideStreak) "${snapshot.daysLast7}/7" else "${snapshot.currentStreak}",
+                        text = when (consistencyMode) {
+                            ConsistencyDisplayMode.CLASSIC_STREAK -> "${snapshot.currentStreak}"
+                            ConsistencyDisplayMode.PRESENCE_AND_GRACE -> "${snapshot.daysLast30}/30"
+                            ConsistencyDisplayMode.HIDE_ALL_STATS -> "Sit"
+                        },
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!hideStreak) {
+                        if (showFlame) {
                             Icon(
                                 AppIcons.EmojiEvents,
                                 contentDescription = null,
@@ -456,7 +468,11 @@ private fun WidgetPreviewCard(
                             Spacer(modifier = Modifier.width(3.dp))
                         }
                         Text(
-                            text = if (hideStreak) "${snapshot.todayMinutes}m" else "${snapshot.longestStreak}",
+                            text = when (consistencyMode) {
+                                ConsistencyDisplayMode.CLASSIC_STREAK -> "${snapshot.longestStreak}"
+                                ConsistencyDisplayMode.PRESENCE_AND_GRACE -> "${snapshot.daysLast7}/7w"
+                                ConsistencyDisplayMode.HIDE_ALL_STATS -> "Quiesce"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -470,7 +486,7 @@ private fun WidgetPreviewCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (!hideStreak) {
+                            if (showFlame) {
                                 Icon(
                                     AppIcons.LocalFireDepartment,
                                     contentDescription = null,
@@ -480,12 +496,16 @@ private fun WidgetPreviewCard(
                                 Spacer(modifier = Modifier.width(4.dp))
                             }
                             Text(
-                                text = if (hideStreak) "${snapshot.daysLast7}/7d" else "${snapshot.currentStreak}d",
+                                text = when (consistencyMode) {
+                                    ConsistencyDisplayMode.CLASSIC_STREAK -> "${snapshot.currentStreak}d"
+                                    ConsistencyDisplayMode.PRESENCE_AND_GRACE -> "${snapshot.daysLast30}/30d"
+                                    ConsistencyDisplayMode.HIDE_ALL_STATS -> "Quiesce"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onBackground,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            if (!hideStreak) {
+                            if (showFlame) {
                                 Icon(
                                     AppIcons.EmojiEvents,
                                     contentDescription = null,
@@ -495,13 +515,19 @@ private fun WidgetPreviewCard(
                                 Spacer(modifier = Modifier.width(3.dp))
                             }
                             Text(
-                                text = if (hideStreak) "Past 7 days" else "Best ${snapshot.longestStreak}d",
+                                text = when (consistencyMode) {
+                                    ConsistencyDisplayMode.CLASSIC_STREAK -> "Best ${snapshot.longestStreak}d"
+                                    ConsistencyDisplayMode.PRESENCE_AND_GRACE -> "${snapshot.daysLast7}/7 this wk"
+                                    ConsistencyDisplayMode.HIDE_ALL_STATS -> "Quiet Practice"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Text(
                             text = when {
+                                consistencyMode == ConsistencyDisplayMode.HIDE_ALL_STATS ->
+                                    if (snapshot.dailyGoalMet) "Practiced" else "Open"
                                 snapshot.dailyGoalMet -> "✓ Goal met"
                                 else -> StreakCalculator.formatGoalProgress(
                                     todaySeconds = snapshot.todaySeconds,

@@ -47,6 +47,8 @@ class StillnessApplication : Application() {
         repository = MeditationRepository(
             sessionDao = database.sessionDao(),
             presetDao = database.presetDao(),
+            personalQuoteDao = database.personalQuoteDao(),
+            retreatPlanDao = database.retreatPlanDao(),
         )
         preferencesRepository = UserPreferencesRepository(this)
         audioEngine = AcousticAudioEngine(this)
@@ -66,10 +68,11 @@ class StillnessApplication : Application() {
             audioEngine.setBellVolume(prefs.bellVolume)
             audioEngine.setAmbientVolume(prefs.ambientVolume)
             audioEngine.setAmbientSpeakerOptimization(prefs.ambientSpeakerOptimization)
+            audioEngine.setGentleBellOnset(prefs.gentleBellOnset)
+            audioEngine.setUseAlarmAudioStream(prefs.useAlarmAudioStream)
             audioEngine.setAmbientBreathModulation(
                 enabled = prefs.ambientBreathModulation,
-                inhaleSec = prefs.breathInhaleSec,
-                exhaleSec = prefs.breathExhaleSec,
+                cadence = prefs.breathCadence,
             )
             if (prefs.reminderEnabled) {
                 reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
@@ -79,6 +82,8 @@ class StillnessApplication : Application() {
                     intervalMin = prefs.mindfulnessBellIntervalMin,
                     startHour = prefs.mindfulnessBellStartHour,
                     endHour = prefs.mindfulnessBellEndHour,
+                    randomEnabled = prefs.mindfulnessBellRandomEnabled,
+                    randomCountPerDay = prefs.mindfulnessBellRandomCountPerDay,
                 )
             }
             StillnessWidgetUpdater.updateAllBlocking(this@StillnessApplication)

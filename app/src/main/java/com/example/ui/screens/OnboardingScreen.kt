@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -121,6 +123,7 @@ fun OnboardingScreen(
     initialKeepScreenAwake: Boolean,
     initialVisualBellCue: Boolean,
     pureBlackBackground: Boolean,
+    isBatteryOptimizationIgnored: Boolean = true,
     statusMessage: String?,
     onClearStatusMessage: () -> Unit,
     onRestoreBackup: (Uri) -> Unit,
@@ -447,6 +450,7 @@ fun OnboardingScreen(
                                 keepScreenAwake = keepScreenAwake,
                                 visualBellCue = visualBellCue,
                                 cleanSans = cleanSans,
+                                isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
                                 onSelectWarmup = { selectedWarmupSec = it },
                                 onToggleHighVisibility = { highVisibility = it },
                                 onToggleKeepAwake = { keepScreenAwake = it },
@@ -992,11 +996,13 @@ private fun OnboardingComfortStep(
     keepScreenAwake: Boolean,
     visualBellCue: Boolean,
     cleanSans: Boolean,
+    isBatteryOptimizationIgnored: Boolean,
     onSelectWarmup: (Int) -> Unit,
     onToggleHighVisibility: (Boolean) -> Unit,
     onToggleKeepAwake: (Boolean) -> Unit,
     onToggleVisualBellCue: (Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
     Spacer(modifier = Modifier.height(10.dp))
 
     Text(
@@ -1126,6 +1132,62 @@ private fun OnboardingComfortStep(
                 onCheckedChange = onToggleVisualBellCue,
                 testTag = "onboarding_toggle_visual_bell",
             )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    // Optional zero-permission Background Reliability Check
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = "BACKGROUND TIMER RELIABILITY",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (isBatteryOptimizationIgnored) {
+                    "Unrestricted — Android will not pause Quiesce during long locked-screen sits."
+                } else {
+                    "Optional: on some devices, setting Quiesce to Unrestricted in Battery Settings keeps long locked-screen bells punctual."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!isBatteryOptimizationIgnored) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            )
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null),
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("onboarding_battery_settings_button"),
+                ) {
+                    Text("Check Battery Settings")
+                }
+            }
         }
     }
 }

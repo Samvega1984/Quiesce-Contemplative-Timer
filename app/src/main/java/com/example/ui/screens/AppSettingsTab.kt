@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,18 +28,23 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Refresh
 import com.example.ui.theme.AppIcons
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,12 +68,18 @@ import androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.MindfulnessSessionRecord
 import com.example.data.model.BellSound
+import com.example.data.model.BreathCadence
+import com.example.data.model.BreathPreset
+import com.example.data.model.ConsistencyDisplayMode
 import com.example.data.model.WatchBridgeMode
+import java.util.Locale
 import com.example.data.quotes.ContemplativeQuotes
+import com.example.data.quotes.QuoteResolver
 import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.StreakCalculator
 import com.example.health.HealthConnectAvailability
 import com.example.health.HealthConnectStatus
+import com.example.reminder.ReminderScheduler
 import com.example.service.WatchNotificationDiagnostics
 import com.example.service.WatchNotificationHelper
 import com.example.ui.StillnessUiState
@@ -93,6 +106,9 @@ internal fun LazyListScope.appSettingsItems(
     onLaunchExportCsv: () -> Unit,
     onLaunchImportBackup: () -> Unit,
     onSetAutoDnd: (Boolean) -> Unit,
+    onSetGentleBellOnset: (Boolean) -> Unit,
+    onSetUseAlarmAudioStream: (Boolean) -> Unit,
+    onSetOpenSessionWakeLockCapHours: (Int) -> Unit,
     onSetPauseOnInterruption: (Boolean) -> Unit,
     onSetOvertimeEnabled: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
@@ -112,9 +128,14 @@ internal fun LazyListScope.appSettingsItems(
     onSetPureBlackBackground: (Boolean) -> Unit,
     onSetHighVisibilityMode: (Boolean) -> Unit,
     onSetVisualBellCue: (Boolean) -> Unit,
-    onSetHideStreak: (Boolean) -> Unit,
+    onSetConsistencyDisplayMode: (ConsistencyDisplayMode) -> Unit,
+    onSetWeeklyGraceDays: (Int) -> Unit,
     onSetBreathPacerEnabled: (Boolean) -> Unit,
-    onSetBreathCadence: (Int, Int) -> Unit,
+    onSetBreathCadence: (BreathCadence) -> Unit,
+    onApplyBreathPreset: (BreathPreset) -> Unit,
+    onSetBreathHapticCuesEnabled: (Boolean) -> Unit,
+    onSetBreathHarmonicToneEnabled: (Boolean) -> Unit,
+    onNavigateQuoteSanctuary: () -> Unit,
     onSetVolumeKeyControls: (Boolean) -> Unit,
     onSetHealthConnectEnabled: (Boolean) -> Unit,
     onRefreshHealthConnectStatus: () -> Unit,
@@ -122,9 +143,11 @@ internal fun LazyListScope.appSettingsItems(
     onSetDailyGoalSeconds: (Int) -> Unit,
     onSetReminderEnabled: (Boolean) -> Unit,
     onSetReminderMessage: (String) -> Unit,
+    onSetReminderRoutineAnchor: (String) -> Unit,
     onSetReminderSkipIfGoalMet: (Boolean) -> Unit,
     onSetMindfulnessBellEnabled: (Boolean) -> Unit,
     onSetMindfulnessBellIntervalMin: (Int) -> Unit,
+    onSetMindfulnessBellRandomMode: (Boolean, Int?) -> Unit,
     onSetMindfulnessBellWindow: (Int, Int) -> Unit,
     onSetMindfulnessBellSound: (BellSound) -> Unit,
     onPreviewBell: (BellSound) -> Unit,
@@ -217,6 +240,105 @@ internal fun LazyListScope.appSettingsItems(
                 testTag = "toggle_wake_lock",
             )
 
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Gentle Bell Onset",
+                subtitle = "Applies a soft 32–55 ms acoustic fade-in on opening and closing bells to prevent abrupt startle reflexes.",
+                checked = prefs.gentleBellOnset,
+                onCheckedChange = onSetGentleBellOnset,
+                testTag = "toggle_gentle_bell_onset",
+            )
+
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Play Bells on Alarm Stream",
+                subtitle = "Routes bells through Android's Alarm channel so chimes still ring when Media volume is muted.",
+                checked = prefs.useAlarmAudioStream,
+                onCheckedChange = onSetUseAlarmAudioStream,
+                testTag = "toggle_alarm_audio_stream",
+            )
+
+            SectionDivider()
+
+            Text(
+                text = "Open Session Safety Cap",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "Maximum time background WakeLock stays active during Open Sessions or Overtime to protect overnight battery.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(2, 4, 6, 8).forEach { hours ->
+                    FilterChip(
+                        selected = prefs.openSessionWakeLockCapHours == hours,
+                        onClick = { onSetOpenSessionWakeLockCapHours(hours) },
+                        label = { Text("${hours}h") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("wakelock_cap_${hours}h"),
+                    )
+                }
+            }
+
+            SectionDivider()
+
+            Text(
+                text = "Background Timer Reliability",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = if (uiState.isBatteryOptimizationIgnored) {
+                    "Unrestricted — protected from Android Doze throttling during long locked-screen sits."
+                } else {
+                    "Battery optimization is active. Setting Quiesce to Unrestricted in Android Battery Settings helps keep long locked-screen bells punctual."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        )
+                    }.onFailure {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null),
+                                )
+                            )
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("battery_reliability_check_button"),
+            ) {
+                Text(
+                    if (uiState.isBatteryOptimizationIgnored) {
+                        "Battery Settings (Unrestricted)"
+                    } else {
+                        "Open Battery Settings"
+                    }
+                )
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = "Auto DND, Overtime, and Keep Screen Awake can also be customized per profile in Session Settings.",
@@ -271,48 +393,299 @@ internal fun LazyListScope.appSettingsItems(
 
             SettingsSwitchRow(
                 title = "Breath-Pacing Halo",
-                subtitle = "Silent visual breathing ring during settle-in and active sessions.",
+                subtitle = "Silent visual breathing ring and optional eyes-closed haptic cues during settle-in and active sessions.",
                 checked = prefs.breathPacerEnabled,
                 onCheckedChange = onSetBreathPacerEnabled,
                 testTag = "toggle_breath_pacer",
             )
 
-            if (prefs.breathPacerEnabled) {
-                Spacer(modifier = Modifier.height(10.dp))
-                val cadences = listOf(
-                    Triple(4, 6, "4s / 6s Calm"),
-                    Triple(4, 4, "4s / 4s Even"),
-                    Triple(5, 7, "5s / 7s Deep"),
-                    Triple(4, 8, "4s / 8s Unwind"),
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            val cadence = prefs.breathCadence
+            var showAdvancedBreathConfig by remember { mutableStateOf(false) }
+
+            if (!prefs.breathPacerEnabled) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    onClick = { showAdvancedBreathConfig = !showAdvancedBreathConfig },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("toggle_breath_advanced_config"),
                 ) {
-                    cadences.forEach { (inhale, exhale, label) ->
-                        FilterChip(
-                            selected = prefs.breathInhaleSec == inhale && prefs.breathExhaleSec == exhale,
-                            onClick = { onSetBreathCadence(inhale, exhale) },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.secondary,
-                            ),
-                            modifier = Modifier.testTag("breath_cadence_${inhale}_${exhale}"),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Cadence & Haptic Pacing (${cadence.compactLabel})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Applies when enabled per profile or per stage",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showAdvancedBreathConfig) {
+                                Icons.Rounded.KeyboardArrowUp
+                            } else {
+                                Icons.Rounded.KeyboardArrowDown
+                            },
+                            contentDescription = if (showAdvancedBreathConfig) "Collapse breath cadence" else "Expand breath cadence",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
 
+            AnimatedVisibility(visible = prefs.breathPacerEnabled || showAdvancedBreathConfig) {
+                var fineStepMode by remember { mutableStateOf(false) }
+                val stepTenths = if (fineStepMode) 1 else 5
+                Column {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BreathPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = cadence.matchingPreset == preset,
+                                onClick = { onApplyBreathPreset(preset) },
+                                label = { Text(preset.displayName) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                                ),
+                                modifier = Modifier.testTag("breath_preset_${preset.name.lowercase()}"),
+                            )
+                        }
+                    }
+
+                    cadence.matchingPreset?.let { matched ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = matched.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val bpmLabel = String.format(Locale.getDefault(), "%.1f", cadence.breathsPerMinute)
+                        Text(
+                            text = "Rhythm · ${cadence.compactLabel} (${BreathCadence.formatTenths(cadence.totalCycleTenths)} · $bpmLabel bpm)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        FilterChip(
+                            selected = fineStepMode,
+                            onClick = { fineStepMode = !fineStepMode },
+                            label = { Text(if (fineStepMode) "0.1s step" else "0.5s step") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier.testTag("breath_step_mode_chip"),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BreathPhaseStepperCell(
+                            label = "Inhale",
+                            tenths = cadence.safeInhaleTenths,
+                            minTenths = BreathCadence.MIN_ACTIVE_TENTHS,
+                            maxTenths = BreathCadence.MAX_PHASE_TENTHS,
+                            stepTenths = stepTenths,
+                            onChange = { next ->
+                                onSetBreathCadence(cadence.copy(inhaleTenths = next))
+                            },
+                            testTagPrefix = "breath_inhale",
+                            modifier = Modifier.weight(1f),
+                        )
+                        BreathPhaseStepperCell(
+                            label = "Top-Up Inhale",
+                            tenths = cadence.safeInhaleTopUpTenths,
+                            minTenths = 0,
+                            maxTenths = BreathCadence.MAX_TOP_UP_TENTHS,
+                            stepTenths = stepTenths,
+                            onChange = { next ->
+                                onSetBreathCadence(cadence.copy(inhaleTopUpTenths = next))
+                            },
+                            testTagPrefix = "breath_top_up",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BreathPhaseStepperCell(
+                            label = "Hold",
+                            tenths = cadence.safeHoldInTenths,
+                            minTenths = 0,
+                            maxTenths = BreathCadence.MAX_PHASE_TENTHS,
+                            stepTenths = stepTenths,
+                            onChange = { next ->
+                                onSetBreathCadence(cadence.copy(holdInTenths = next))
+                            },
+                            testTagPrefix = "breath_hold_in",
+                            modifier = Modifier.weight(1f),
+                        )
+                        BreathPhaseStepperCell(
+                            label = "Exhale",
+                            tenths = cadence.safeExhaleTenths,
+                            minTenths = BreathCadence.MIN_ACTIVE_TENTHS,
+                            maxTenths = BreathCadence.MAX_PHASE_TENTHS,
+                            stepTenths = stepTenths,
+                            onChange = { next ->
+                                onSetBreathCadence(cadence.copy(exhaleTenths = next))
+                            },
+                            testTagPrefix = "breath_exhale",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BreathPhaseStepperCell(
+                            label = "Rest",
+                            tenths = cadence.safeHoldOutTenths,
+                            minTenths = 0,
+                            maxTenths = BreathCadence.MAX_PHASE_TENTHS,
+                            stepTenths = stepTenths,
+                            onChange = { next ->
+                                onSetBreathCadence(cadence.copy(holdOutTenths = next))
+                            },
+                            testTagPrefix = "breath_hold_out",
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SettingsSwitchRow(
+                        title = "Eyes-Closed Haptic Wave",
+                        subtitle = "Amplitude-modulated tactile swell (with crisp 12 ms fallback) at each breath phase so you can pace pocketed or eyes-closed.",
+                        checked = prefs.breathHapticCuesEnabled,
+                        onCheckedChange = onSetBreathHapticCuesEnabled,
+                        testTag = "toggle_breath_haptics",
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsSwitchRow(
+                        title = "Soft Harmonic Breath Tone",
+                        subtitle = "Warm 174 Hz acoustic swell following inhale and exhale for eyes-closed silence pacing without spoken voice.",
+                        checked = prefs.breathHarmonicToneEnabled,
+                        onCheckedChange = onSetBreathHarmonicToneEnabled,
+                        testTag = "toggle_breath_harmonic_tone",
+                    )
+                }
+            }
+
             SectionDivider()
 
-            SettingsSwitchRow(
-                title = "Hide Streak Counters",
-                subtitle = "Compassionate tracking — replaces streak flames with calm weekly and monthly consistency.",
-                checked = prefs.hideStreak,
-                onCheckedChange = onSetHideStreak,
-                testTag = "toggle_hide_streak",
+            Text(
+                text = "Consistency Display",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
             )
+            Text(
+                text = prefs.consistencyDisplayMode.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ConsistencyDisplayMode.entries.forEach { mode ->
+                    val isSelected = prefs.consistencyDisplayMode == mode
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSetConsistencyDisplayMode(mode) },
+                        label = { Text(mode.displayName) },
+                        leadingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("consistency_mode_${mode.id}"),
+                    )
+                }
+            }
+
+            if (prefs.consistencyDisplayMode == ConsistencyDisplayMode.PRESENCE_AND_GRACE) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Weekly Grace Days",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Emergency rest days per week before your weekly rhythm shifts (e.g., 1 grace day = 6 of 7 days).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(0, 1, 2).forEach { days ->
+                        FilterChip(
+                            selected = prefs.weeklyGraceDays == days,
+                            onClick = { onSetWeeklyGraceDays(days) },
+                            label = {
+                                Text(
+                                    when (days) {
+                                        0 -> "None (7/7)"
+                                        1 -> "1 grace day (6/7)"
+                                        else -> "2 grace days (5/7)"
+                                    }
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                            ),
+                            modifier = Modifier.testTag("grace_days_$days"),
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -322,12 +695,42 @@ internal fun LazyListScope.appSettingsItems(
         val fontScale = LocalDensity.current.fontScale
         val cleanSansQuote = highVis || fontScale >= 1.3f
         val selectedTraditions = prefs.quoteTraditions
-        var sampleOffset by remember(selectedTraditions) { mutableIntStateOf(0) }
-        val blendedQuotes = remember(selectedTraditions) {
-            ContemplativeQuotes.quotesFor(selectedTraditions)
+        var sampleOffset by remember(
+            selectedTraditions,
+            prefs.quoteSourceMode,
+            prefs.pinnedQuoteKey,
+            uiState.personalQuotes,
+            prefs.favoriteBuiltInQuoteKeys,
+        ) { mutableIntStateOf(0) }
+        val activePool = remember(
+            selectedTraditions,
+            prefs.quoteSourceMode,
+            uiState.personalQuotes,
+            prefs.favoriteBuiltInQuoteKeys,
+        ) {
+            QuoteResolver.activeRotationPool(
+                traditions = selectedTraditions,
+                sourceMode = prefs.quoteSourceMode,
+                personalQuotes = uiState.personalQuotes,
+                favoriteBuiltInKeys = prefs.favoriteBuiltInQuoteKeys,
+            )
         }
-        val sampleQuote = remember(selectedTraditions, sampleOffset) {
-            ContemplativeQuotes.sampleQuote(selectedTraditions, offset = sampleOffset)
+        val resolvedSample = remember(
+            selectedTraditions,
+            prefs.quoteSourceMode,
+            uiState.personalQuotes,
+            prefs.favoriteBuiltInQuoteKeys,
+            prefs.pinnedQuoteKey,
+            sampleOffset,
+        ) {
+            QuoteResolver.resolveDisplayQuote(
+                traditions = selectedTraditions,
+                sourceMode = prefs.quoteSourceMode,
+                personalQuotes = uiState.personalQuotes,
+                favoriteBuiltInKeys = prefs.favoriteBuiltInQuoteKeys,
+                pinnedQuoteKey = prefs.pinnedQuoteKey,
+                offset = sampleOffset,
+            )
         }
         val allSelected = selectedTraditions.size == QuoteTradition.selectableTraditions.size
         val noneSelected = selectedTraditions.isEmpty()
@@ -430,7 +833,8 @@ internal fun LazyListScope.appSettingsItems(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    if (sampleQuote != null) {
+                    if (resolvedSample != null) {
+                        val sampleQuote = resolvedSample.quote
                         Column(modifier = Modifier.semantics(mergeDescendants = true) {}) {
                             Text(
                                 text = "“${sampleQuote.text}”",
@@ -451,12 +855,16 @@ internal fun LazyListScope.appSettingsItems(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "— ${sampleQuote.source}",
+                                text = if (resolvedSample.isPinned) {
+                                    "— ${sampleQuote.source} · Pinned"
+                                } else {
+                                    "— ${sampleQuote.source}"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                        if (blendedQuotes.size > 1) {
+                        if (!resolvedSample.isPinned && activePool.size > 1) {
                             Spacer(modifier = Modifier.height(4.dp))
                             TextButton(
                                 onClick = { sampleOffset += 1 },
@@ -481,6 +889,52 @@ internal fun LazyListScope.appSettingsItems(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+            }
+            if (resolvedSample != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Tip: long-press any quote on the timer screen to bookmark or pin it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            val favoriteCount = remember(prefs.favoriteBuiltInQuoteKeys, uiState.personalQuotes) {
+                QuoteResolver.allFavorites(prefs.favoriteBuiltInQuoteKeys, uiState.personalQuotes).size
+            }
+            val personalCount = uiState.personalQuotes.size
+            val sanctuaryHint = buildList {
+                add(prefs.quoteSourceMode.displayName)
+                if (favoriteCount > 0) add("$favoriteCount saved")
+                if (personalCount > 0) add("$personalCount personal")
+                if (!prefs.pinnedQuoteKey.isNullOrBlank()) add("1 pinned")
+            }.joinToString(" · ")
+            OutlinedButton(
+                onClick = onNavigateQuoteSanctuary,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("open_quote_sanctuary_button"),
+            ) {
+                Icon(
+                    imageVector = AppIcons.Bookmark,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Open Quote Sanctuary",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Text(
+                        text = sanctuaryHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -547,17 +1001,27 @@ internal fun LazyListScope.appSettingsItems(
         var reminderTextDraft by remember(prefs.reminderMessage) {
             mutableStateOf(prefs.reminderMessage)
         }
+        var routineAnchorDraft by remember(prefs.reminderRoutineAnchor) {
+            mutableStateOf(prefs.reminderRoutineAnchor)
+        }
         LaunchedEffect(reminderTextDraft) {
             if (reminderTextDraft != prefs.reminderMessage) {
                 delay(400L)
                 onSetReminderMessage(reminderTextDraft)
             }
         }
+        LaunchedEffect(routineAnchorDraft) {
+            if (routineAnchorDraft != prefs.reminderRoutineAnchor) {
+                delay(400L)
+                onSetReminderRoutineAnchor(routineAnchorDraft)
+            }
+        }
 
-        val reminderPart = if (prefs.reminderEnabled) {
-            "Daily ${formatReminderTime(prefs.reminderHour, prefs.reminderMinute, is24HourFormat)}"
-        } else {
-            "Reminder off"
+        val reminderPart = when {
+            prefs.reminderEnabled ->
+                "Daily ${formatReminderTime(prefs.reminderHour, prefs.reminderMinute, is24HourFormat)}"
+            prefs.reminderAutoPausedByBackoff -> "Reminder paused"
+            else -> "Reminder off"
         }
         val bellShortCadence = when (prefs.mindfulnessBellIntervalMin) {
             30 -> "30m"
@@ -565,10 +1029,11 @@ internal fun LazyListScope.appSettingsItems(
             120 -> "2h"
             else -> "${prefs.mindfulnessBellIntervalMin}m"
         }
-        val bellPart = if (prefs.mindfulnessBellEnabled) {
-            "Bell every $bellShortCadence"
-        } else {
-            "Bell off"
+        val bellPart = when {
+            prefs.mindfulnessBellEnabled && prefs.mindfulnessBellRandomEnabled ->
+                "Bell ${prefs.mindfulnessBellRandomCountPerDay}× random"
+            prefs.mindfulnessBellEnabled -> "Bell every $bellShortCadence"
+            else -> "Bell off"
         }
 
         CollapsibleSettingsSectionCard(
@@ -580,9 +1045,9 @@ internal fun LazyListScope.appSettingsItems(
             SettingsSwitchRow(
                 title = "Daily Practice Reminder",
                 subtitle = if (prefs.reminderSkipIfGoalMet) {
-                    "Single daily notification, skipped automatically once today's practice goal is met."
+                    "Single daily cue with a direct Begin button, skipped once today's goal is met. Auto-pauses if dismissed 3 times in a row."
                 } else {
-                    "Single daily notification at your chosen time every day."
+                    "Single daily cue at your chosen time with a direct Begin button. Auto-pauses if dismissed 3 times in a row."
                 },
                 checked = prefs.reminderEnabled,
                 onCheckedChange = { enabled ->
@@ -600,6 +1065,37 @@ internal fun LazyListScope.appSettingsItems(
                 },
                 testTag = "toggle_daily_reminder",
             )
+
+            if (prefs.reminderAutoPausedByBackoff && !prefs.reminderEnabled) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Paused after 3 dismissed reminders so Quiesce never nags.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        TextButton(
+                            onClick = { onSetReminderEnabled(true) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("resume_backoff_reminder_button"),
+                        ) {
+                            Text("Resume")
+                        }
+                    }
+                }
+            }
 
             if (prefs.reminderEnabled) {
                 Spacer(modifier = Modifier.height(14.dp))
@@ -655,9 +1151,46 @@ internal fun LazyListScope.appSettingsItems(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedTextField(
+                    value = routineAnchorDraft,
+                    onValueChange = { routineAnchorDraft = it.take(80) },
+                    label = { Text("Routine anchor (If–Then cue)") },
+                    placeholder = { Text("e.g., pour morning coffee") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reminder_routine_anchor_input"),
+                )
+
+                val previewDurationLabel = when {
+                    uiState.activePreset.hasBreathCycleTarget ->
+                        "${uiState.activePreset.breathCycleCount} breaths"
+                    uiState.activePreset.isFreeSit ->
+                        "in stillness"
+                    else -> {
+                        val mins = (uiState.activePreset.resolvedDurationSec(prefs.breathCadence) / 60).coerceAtLeast(1)
+                        "$mins min"
+                    }
+                }
+                val cuePreview = ReminderScheduler.formatRoutineCue(
+                    routineAnchor = routineAnchorDraft,
+                    fallbackMessage = reminderTextDraft,
+                    sitDurationLabel = previewDurationLabel,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Cue preview: “$cuePreview”",
+                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
                     value = reminderTextDraft,
                     onValueChange = { reminderTextDraft = it },
-                    label = { Text("Reminder text") },
+                    label = { Text("Fallback reminder text") },
                     singleLine = true,
                     leadingIcon = {
                         Icon(
@@ -681,12 +1214,19 @@ internal fun LazyListScope.appSettingsItems(
                 120 -> "2 hours"
                 else -> "${prefs.mindfulnessBellIntervalMin} minutes"
             }
+            val windowLabel = "${formatMindfulnessHour(prefs.mindfulnessBellStartHour, is24HourFormat)} – ${formatMindfulnessHour(prefs.mindfulnessBellEndHour, is24HourFormat)}"
             SettingsSwitchRow(
                 title = "Bell of Mindfulness",
-                subtitle = if (prefs.mindfulnessBellEnabled) {
-                    "Quiet chime every $intervalReadable (${formatMindfulnessHour(prefs.mindfulnessBellStartHour, is24HourFormat)} – ${formatMindfulnessHour(prefs.mindfulnessBellEndHour, is24HourFormat)}). Automatically skips active sessions, phone calls, and Do Not Disturb."
-                } else {
-                    "Occasional gentle chime outside sessions to pause and take a single breath. Skips active sessions, calls, and Do Not Disturb."
+                subtitle = when {
+                    prefs.mindfulnessBellEnabled && prefs.mindfulnessBellRandomEnabled -> {
+                        val n = prefs.mindfulnessBellRandomCountPerDay
+                        val noun = if (n == 1) "random chime" else "random chimes"
+                        "$n quiet $noun per day ($windowLabel). Automatically skips active sessions, phone calls, and Do Not Disturb."
+                    }
+                    prefs.mindfulnessBellEnabled ->
+                        "Quiet chime every $intervalReadable ($windowLabel). Automatically skips active sessions, phone calls, and Do Not Disturb."
+                    else ->
+                        "Occasional gentle chime outside sessions to pause and take a single breath. Skips active sessions, calls, and Do Not Disturb."
                 },
                 checked = prefs.mindfulnessBellEnabled,
                 onCheckedChange = { enabled ->
@@ -719,7 +1259,7 @@ internal fun LazyListScope.appSettingsItems(
                 ) {
                     listOf(30 to "Every 30m", 60 to "Every 1h", 120 to "Every 2h").forEach { (mins, label) ->
                         FilterChip(
-                            selected = prefs.mindfulnessBellIntervalMin == mins,
+                            selected = !prefs.mindfulnessBellRandomEnabled && prefs.mindfulnessBellIntervalMin == mins,
                             onClick = { onSetMindfulnessBellIntervalMin(mins) },
                             label = { Text(label) },
                             colors = FilterChipDefaults.filterChipColors(
@@ -728,6 +1268,43 @@ internal fun LazyListScope.appSettingsItems(
                             ),
                             modifier = Modifier.testTag("mindfulness_interval_${mins}m"),
                         )
+                    }
+                    FilterChip(
+                        selected = prefs.mindfulnessBellRandomEnabled,
+                        onClick = { onSetMindfulnessBellRandomMode(true, null) },
+                        label = { Text("Random") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("mindfulness_cadence_random"),
+                    )
+                }
+
+                if (prefs.mindfulnessBellRandomEnabled) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Random Chimes Per Day",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        (1..6).forEach { count ->
+                            FilterChip(
+                                selected = prefs.mindfulnessBellRandomCountPerDay == count,
+                                onClick = { onSetMindfulnessBellRandomMode(true, count) },
+                                label = { Text("$count/day") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                                ),
+                                modifier = Modifier.testTag("mindfulness_random_count_$count"),
+                            )
+                        }
                     }
                 }
 
@@ -770,18 +1347,26 @@ internal fun LazyListScope.appSettingsItems(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
+                val mindfulnessSounds = buildList {
+                    add(BellSound.CHIME)
+                    add(BellSound.TIBETAN_BOWL)
+                    add(BellSound.TINGSHA)
+                    add(BellSound.WOODBLOCK)
+                    if (uiState.hasCustomBell || prefs.mindfulnessBellSoundEnum == BellSound.CUSTOM) {
+                        add(BellSound.CUSTOM)
+                    }
+                    add(BellSound.NONE)
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf(
-                        BellSound.CHIME,
-                        BellSound.TIBETAN_BOWL,
-                        BellSound.TINGSHA,
-                        BellSound.WOODBLOCK,
-                        BellSound.NONE,
-                    ).forEach { sound ->
-                        val label = if (sound == BellSound.NONE) "Silent (Notification only)" else sound.displayName
+                    mindfulnessSounds.forEach { sound ->
+                        val label = when (sound) {
+                            BellSound.NONE -> "Silent (Notification only)"
+                            BellSound.CUSTOM -> prefs.customBellName.ifBlank { sound.displayName }
+                            else -> sound.displayName
+                        }
                         FilterChip(
                             selected = prefs.mindfulnessBellSoundEnum == sound,
                             onClick = {
@@ -1057,7 +1642,7 @@ internal fun LazyListScope.appSettingsItems(
                     }
                 } else if (
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                    prefs.autoDndEnabled &&
+                    (prefs.autoDndEnabled || uiState.presets.any { it.autoDnd == true }) &&
                     uiState.hasDndPermission &&
                     !watchDiagnostics.isDndBypassConfiguredFor(activeWatchMode)
                 ) {
@@ -1212,12 +1797,13 @@ internal fun LazyListScope.appSettingsItems(
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Quiesce bridges through Android notifications — no separate watch app or Health permission is required. Make sure Quiesce is enabled under Notifications in your watch companion app.",
+                    text = "Quiesce bridges through Android notifications — no separate watch app or Health permission is required. Make sure Quiesce is enabled under Notifications in your watch companion app. Works offline in Airplane Mode as long as Bluetooth remains on.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                if (prefs.keepScreenAwake) {
+                val anyKeepAwakeEnabled = prefs.keepScreenAwake || uiState.presets.any { it.keepScreenAwake == true }
+                if (anyKeepAwakeEnabled) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Pixel Watch tip: tap Test in 5s and lock your phone. If 'Mute notifications when using phone' is on in the Watch app, wrist alerts stay quiet while Keep Screen Dimly Awake is enabled.",
@@ -1226,7 +1812,8 @@ internal fun LazyListScope.appSettingsItems(
                     )
                 }
 
-                if (prefs.autoDndEnabled) {
+                val anyAutoDndEnabled = prefs.autoDndEnabled || uiState.presets.any { it.autoDnd == true }
+                if (anyAutoDndEnabled) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Note: if your watch syncs Do Not Disturb from your phone, Watch DND may silence wrist taps during sessions.",
@@ -1287,7 +1874,66 @@ internal fun LazyListScope.appSettingsItems(
         }
     }
 
-    // 7. Health Connect, Backup & Setup Guide (Collapsed by Default)
+    // 7. Voice & Hands-Free Commands (Collapsed by Default)
+    item(key = "app_voice_commands") {
+        val sampleProfile = uiState.activePreset.name
+        CollapsibleSettingsSectionCard(
+            title = "VOICE & HANDS-FREE COMMANDS",
+            summary = "Google Assistant, Gemini & shortcuts",
+            headerTestTag = "section_voice_commands_header",
+            initiallyExpanded = false,
+        ) {
+            Text(
+                text = "Start, pause, resume, or finish a sit with your voice — without ever intercepting your normal kitchen or alarm timers.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            val voiceGroups = listOf(
+                "START A SIT" to listOf(
+                    "\"Start a 15-minute meditation in Quiesce\"",
+                    "\"Start $sampleProfile in Quiesce\"",
+                    "\"Start an open session in Quiesce\"",
+                ),
+                "DURING PRACTICE" to listOf(
+                    "\"Pause meditation in Quiesce\"",
+                    "\"Resume meditation in Quiesce\"",
+                    "\"Stop meditation in Quiesce\" (logs elapsed)",
+                    "\"Stop and discard session in Quiesce\"",
+                ),
+                "OPEN SCREENS" to listOf(
+                    "\"Open Retreat in Quiesce\"",
+                    "\"Open Quote Sanctuary in Quiesce\"",
+                    "\"Open practice history in Quiesce\"",
+                ),
+            )
+            voiceGroups.forEachIndexed { idx, (heading, phrases) ->
+                if (idx > 0) Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = heading,
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                phrases.forEach { phrase ->
+                    Text(
+                        text = "• $phrase",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(vertical = 1.5.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "All command parsing and profile shortcuts run locally on your device. Launcher long-press shortcuts and the Quick Settings tile work completely offline in Airplane Mode.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    // 8. Health Connect, Backup & Setup Guide (Collapsed by Default)
     item(key = "app_health_backup") {
         val backupSummary = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val hcPart = when {
@@ -1322,13 +1968,13 @@ internal fun LazyListScope.appSettingsItems(
             }
 
             Text(
-                text = "Portable Backup",
+                text = "Portable Backup & Migration",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Automatic Android Backup is enabled for your session history, reflection notes, profiles, and settings when Google Backup is active on your device. You can also export or restore a portable JSON/CSV file anytime.",
+                text = "Automatic Android Backup is enabled for your session history, reflection notes, profiles, and settings. Export or restore a portable JSON/CSV file offline — or import an Insight Timer CSV export directly.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1385,7 +2031,7 @@ internal fun LazyListScope.appSettingsItems(
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Import JSON or CSV Backup")
+                Text("Import Backup or Insight Timer CSV")
             }
 
             SectionDivider()
@@ -1550,3 +2196,81 @@ private fun formatMindfulnessHour(hour24: Int, is24Hour: Boolean): String {
     }
     return "$h12 $amPm"
 }
+
+@Composable
+private fun BreathPhaseStepperCell(
+    label: String,
+    tenths: Int,
+    minTenths: Int,
+    maxTenths: Int,
+    stepTenths: Int = 5,
+    onChange: (Int) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                IconButton(
+                    onClick = {
+                        val next = (tenths - stepTenths).coerceAtLeast(minTenths)
+                        if (next != tenths) onChange(next)
+                    },
+                    enabled = tenths > minTenths,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("${testTagPrefix}_dec"),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Remove,
+                        contentDescription = "Decrease $label duration",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Text(
+                    text = if (tenths == 0) "Off" else BreathCadence.formatTenths(tenths),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (tenths == 0) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                )
+                IconButton(
+                    onClick = {
+                        val next = (tenths + stepTenths).coerceAtMost(maxTenths)
+                        if (next != tenths) onChange(next)
+                    },
+                    enabled = tenths < maxTenths,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("${testTagPrefix}_inc"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Increase $label duration",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+

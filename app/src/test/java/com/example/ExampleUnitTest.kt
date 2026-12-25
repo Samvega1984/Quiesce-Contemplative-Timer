@@ -1050,6 +1050,7 @@ class ExampleUnitTest {
         BellSound.WOODBLOCK -> 0.18
         BellSound.CHIME -> 0.28
         BellSound.TINGSHA -> 0.45
+        BellSound.CUSTOM -> 0.12
         BellSound.NONE -> 0.0
       }
       assertTrue(

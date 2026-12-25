@@ -193,4 +193,51 @@ class VoiceAssistantTest {
         assertNull(VoiceCommandParser.matchPreset("yoga", presets))
         assertEquals("preset_10", VoiceShortcutPublisher.shortcutIdForPreset(10L))
     }
+
+    @Test
+    fun `parses spoken English number word durations offline`() {
+        assertEquals(5 * 60, VoiceCommandParser.parseDurationSeconds("five minutes"))
+        assertEquals(10 * 60, VoiceCommandParser.parseDurationSeconds("ten minute meditation"))
+        assertEquals(15 * 60, VoiceCommandParser.parseDurationSeconds("fifteen mins"))
+        assertEquals(25 * 60, VoiceCommandParser.parseDurationSeconds("twenty-five minutes"))
+        assertEquals(45 * 60, VoiceCommandParser.parseDurationSeconds("forty five minute sit"))
+        assertEquals(90 * 60, VoiceCommandParser.parseDurationSeconds("one hour and a half"))
+        assertEquals(90 * 60, VoiceCommandParser.parseDurationSeconds("one and a half hours"))
+        assertEquals(150 * 60, VoiceCommandParser.parseDurationSeconds("two and a half hours"))
+        assertEquals(75 * 60, VoiceCommandParser.parseDurationSeconds("one hour fifteen minutes"))
+        assertEquals(120 * 60, VoiceCommandParser.parseDurationSeconds("two hours"))
+        assertEquals(120 * 60, VoiceCommandParser.parseDurationSeconds("one hundred twenty minutes"))
+    }
+
+    @Test
+    fun `routes retreat and quote sanctuary destinations and ignores spoken numbers in profile matching`() {
+        assertEquals(
+            VoiceCommand.OpenScreen(VoiceDestination.RETREAT),
+            VoiceCommandParser.parseComponents(
+                host = VoiceCommandParser.HOST_OPEN,
+                featureText = "retreat planner",
+            ),
+        )
+        assertEquals(
+            VoiceCommand.OpenScreen(VoiceDestination.QUOTES),
+            VoiceCommandParser.parseComponents(
+                host = VoiceCommandParser.HOST_OPEN,
+                featureText = "quote sanctuary",
+            ),
+        )
+        assertEquals(VoiceDestination.QUOTES, VoiceCommandParser.parseDestination("daily wisdom"))
+
+        assertTrue(VoiceCommandParser.isRetreatNavigationQuery("retreat"))
+        assertTrue(VoiceCommandParser.isRetreatNavigationQuery("my retreat day"))
+        assertTrue(VoiceCommandParser.isRetreatNavigationQuery("retreat planner"))
+        assertFalse(VoiceCommandParser.isRetreatNavigationQuery("Forest Retreat"))
+        assertFalse(VoiceCommandParser.isRetreatNavigationQuery("Morning Practice"))
+
+        val presets = listOf(
+            MeditationPreset(id = 1L, name = "Morning Practice", durationSec = 20 * 60),
+            MeditationPreset(id = 2L, name = "Attention Focus", durationSec = 10 * 60),
+        )
+        assertNull(VoiceCommandParser.matchPreset("ten minute meditation", presets))
+        assertEquals(1L, VoiceCommandParser.matchPreset("twenty-five minute morning practice", presets)?.id)
+    }
 }

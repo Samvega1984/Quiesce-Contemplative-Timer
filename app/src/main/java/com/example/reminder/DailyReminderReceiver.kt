@@ -29,6 +29,20 @@ class DailyReminderReceiver : BroadcastReceiver() {
             return
         }
 
+        if (intent?.action == ReminderScheduler.ACTION_REMINDER_DISMISSED) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val autoPaused = app.preferencesRepository.recordReminderDismissalAndCheckBackoff()
+                    if (autoPaused) {
+                        app.reminderScheduler.cancel()
+                    }
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+            return
+        }
+
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val prefs = app.preferencesRepository.getPreferencesOnce()
@@ -40,11 +54,29 @@ class DailyReminderReceiver : BroadcastReceiver() {
 
                 if (!isPracticingNow && !skipForGoal) {
                     app.reminderScheduler.ensureChannel()
+                    val activePreset = app.repository.getPresetById(prefs.activePresetId)
+                        ?: app.repository.getAllPresetsOnce().firstOrNull()
+                    val presetName = activePreset?.name?.takeIf { it.isNotBlank() } ?: "Sit"
+                    val resolvedDurSec = activePreset?.resolvedDurationSec(prefs.breathCadence) ?: 0
+                    val durationLabel = when {
+                        activePreset?.hasBreathCycleTarget == true ->
+                            "${activePreset.breathCycleCount} breaths"
+                        resolvedDurSec > 0 -> "${(resolvedDurSec / 60).coerceAtLeast(1)} min"
+                        prefs.dailyGoalSeconds >= 60 -> "${prefs.dailyGoalSeconds / 60} min"
+                        else -> "in stillness"
+                    }
+                    val fallbackText = prefs.reminderMessage.ifBlank {
+                        context.getString(R.string.default_reminder_message)
+                    }
+                    val body = ReminderScheduler.formatRoutineCue(
+                        routineAnchor = prefs.reminderRoutineAnchor,
+                        fallbackMessage = fallbackText,
+                        sitDurationLabel = durationLabel,
+                    )
                     showReminderNotification(
                         context = context,
-                        message = prefs.reminderMessage.ifBlank {
-                            context.getString(R.string.default_reminder_message)
-                        },
+                        message = body,
+                        presetName = presetName,
                         watchBridgeMode = prefs.watchBridgeMode,
                     )
                 }
@@ -64,6 +96,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
     private fun showReminderNotification(
         context: Context,
         message: String,
+        presetName: String,
         watchBridgeMode: WatchBridgeMode,
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -83,14 +116,41 @@ class DailyReminderReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        val beginIntent = PendingIntent.getActivity(
+            context,
+            ReminderScheduler.BEGIN_ACTION_REQUEST_CODE,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_QUICK_START, true)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        val dismissIntent = PendingIntent.getBroadcast(
+            context,
+            ReminderScheduler.DISMISS_REQUEST_CODE,
+            Intent(context, DailyReminderReceiver::class.java).apply {
+                action = ReminderScheduler.ACTION_REMINDER_DISMISSED
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        val shortPreset = presetName.take(18)
         val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_qs_stillness)
             .setContentTitle(context.getString(R.string.app_short_name))
             .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
             .setLocalOnly(watchBridgeMode == WatchBridgeMode.QUIET_WATCH)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(openIntent)
+            .setDeleteIntent(dismissIntent)
+            .addAction(
+                0,
+                "Begin $shortPreset",
+                beginIntent,
+            )
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -113,6 +173,9 @@ class ReminderTimeChangeReceiver : BroadcastReceiver() {
         }
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                    app.dndManager.recoverStaleDndIfNeeded()
+                }
                 val prefs = app.preferencesRepository.getPreferencesOnce()
                 if (prefs.reminderEnabled) {
                     app.reminderScheduler.scheduleDaily(prefs.reminderHour, prefs.reminderMinute)
@@ -122,6 +185,8 @@ class ReminderTimeChangeReceiver : BroadcastReceiver() {
                         intervalMin = prefs.mindfulnessBellIntervalMin,
                         startHour = prefs.mindfulnessBellStartHour,
                         endHour = prefs.mindfulnessBellEndHour,
+                        randomEnabled = prefs.mindfulnessBellRandomEnabled,
+                        randomCountPerDay = prefs.mindfulnessBellRandomCountPerDay,
                     )
                 }
                 StillnessWidgetUpdater.updateAllBlocking(context)

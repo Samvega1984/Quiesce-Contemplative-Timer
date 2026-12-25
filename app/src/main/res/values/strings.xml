@@ -63,4 +63,11 @@
     <string name="shortcut_settings_long">Open timer and sound settings</string>
     <string name="shortcut_discard_session_short">Discard session</string>
     <string name="shortcut_discard_session_long">Stop and discard meditation without logging</string>
+    <string name="cd_quote_sanctuary">Open Quote Sanctuary</string>
+    <string name="cd_bookmark_quote">Bookmark quote</string>
+    <string name="cd_remove_bookmark_quote">Remove quote bookmark</string>
+    <string name="cd_pin_quote">Pin quote to timer and home widget</string>
+    <string name="cd_unpin_quote">Unpin quote</string>
+    <string name="cd_retreat_planner">Open Retreat Rhythm</string>
+    <string name="cd_reflection_prompt">Insert or cycle reflection prompt</string>
 </resources>

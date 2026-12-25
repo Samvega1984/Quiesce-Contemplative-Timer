@@ -42,6 +42,7 @@ object BellSynthesizer {
         BellSound.ZEN_GONG -> 13.5
         BellSound.WOODBLOCK -> 1.1
         BellSound.CHIME -> 8.0
+        BellSound.CUSTOM -> 6.0
         BellSound.NONE -> 0.0
     }
 
@@ -55,13 +56,21 @@ object BellSynthesizer {
         BellSound.ZEN_GONG -> 3.2
         BellSound.WOODBLOCK -> 0.22
         BellSound.CHIME -> 2.0
+        BellSound.CUSTOM -> 1.5
         BellSound.NONE -> 0.0
     }
 
     /**
      * Returns an interleaved stereo 16-bit PCM buffer (L, R, L, R, ...).
+     *
+     * When [gentleOnset] is enabled (default), applies a 32–55 ms half-cosine attack ramp to
+     * soften abrupt transients and prevent the 20–150 ms human acoustic startle reflex while
+     * preserving the full natural decay tail.
      */
-    fun synthesizeStereo(sound: BellSound): ShortArray {
+    fun synthesizeStereo(
+        sound: BellSound,
+        gentleOnset: Boolean = true,
+    ): ShortArray {
         if (sound == BellSound.NONE) return ShortArray(0)
 
         val durationSec = durationSec(sound)
@@ -76,6 +85,7 @@ object BellSynthesizer {
             BellSound.ZEN_GONG -> renderZenGong(left, right)
             BellSound.WOODBLOCK -> renderWoodblock(left, right)
             BellSound.CHIME -> renderChime(left, right)
+            BellSound.CUSTOM -> renderTibetanBowl(left, right)
             BellSound.NONE -> Unit
         }
 
@@ -91,8 +101,21 @@ object BellSynthesizer {
         applyDcBlocker(left)
         applyDcBlocker(right)
 
-        // Smooth raised-cosine onset polish so every bell begins smoothly from exact zero
-        val onsetPolishSec = if (sound == BellSound.WOODBLOCK) 0.0025 else 0.005
+        // Smooth raised-cosine onset ramp (32–55 ms in gentle mode to avoid acoustic startle,
+        // or crisp 2.5–5 ms attack when traditional strike onset is selected).
+        val onsetPolishSec = if (gentleOnset) {
+            when (sound) {
+                BellSound.WOODBLOCK -> 0.032
+                BellSound.ZEN_GONG -> 0.055
+                BellSound.TIBETAN_BOWL -> 0.045
+                BellSound.TINGSHA -> 0.042
+                BellSound.CHIME -> 0.042
+                BellSound.CUSTOM -> 0.042
+                BellSound.NONE -> 0.0
+            }
+        } else {
+            if (sound == BellSound.WOODBLOCK) 0.0025 else 0.005
+        }
         applyCosineOnsetPolish(left, right, onsetPolishSec)
 
         // Long, gradual cosine tail taper so resonant partials melt naturally into exact zero
@@ -107,6 +130,7 @@ object BellSynthesizer {
             BellSound.TIBETAN_BOWL -> 0.50
             BellSound.ZEN_GONG -> 0.54
             BellSound.WOODBLOCK -> 0.52
+            BellSound.CUSTOM -> 0.50
             BellSound.NONE -> 0.0
         }
         normalizeStereo(left, right, targetPeak)

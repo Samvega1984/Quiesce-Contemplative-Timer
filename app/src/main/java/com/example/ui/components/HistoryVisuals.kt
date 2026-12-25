@@ -47,10 +47,21 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import com.example.R
 import com.example.data.stats.CalendarDay
 import com.example.data.stats.DailyBarPoint
+import com.example.data.stats.HeatmapDayCell
+import com.example.ui.theme.LocalHighVisibilityMode
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 @Composable
 fun MinimalDailyBarChart(
@@ -447,6 +458,190 @@ fun HabitCalendarGrid(
                         } else {
                             Spacer(modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp))
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PresenceHeatmapCard(
+    heatmapWeeks: List<List<HeatmapDayCell>>,
+    daysLast30: Int,
+    weeklyTargetDays: Int,
+    daysLast7: Int,
+    graceDaysRemaining: Int,
+    onSelectDay: (CalendarDay) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val highVis = LocalHighVisibilityMode.current
+    var inspectedCell by remember(heatmapWeeks) { mutableStateOf<HeatmapDayCell?>(null) }
+
+    val sageColor = MaterialTheme.colorScheme.secondary
+    val emptyColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (highVis) 0.65f else 0.44f)
+    val selectedOutline = MaterialTheme.colorScheme.onBackground
+    val tierColors = listOf(
+        emptyColor,
+        sageColor.copy(alpha = if (highVis) 0.44f else 0.32f),
+        sageColor.copy(alpha = if (highVis) 0.74f else 0.60f),
+        sageColor.copy(alpha = if (highVis) 1.0f else 0.92f),
+    )
+
+    val activeCells = remember(heatmapWeeks) {
+        heatmapWeeks.flatten().count { !it.isFuture && it.intensityTier > 0 }
+    }
+    val heatmapA11y = buildString {
+        append("12-week practice presence heatmap. ")
+        append("$daysLast30 of the last 30 days practiced, $activeCells active days in the past 12 weeks. ")
+        append("This week: $daysLast7 of $weeklyTargetDays target days.")
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("presence_heatmap_card"),
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "12-WEEK PRESENCE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = sageColor,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "$daysLast30 of 30 days · $daysLast7/${weeklyTargetDays}d this week",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (graceDaysRemaining > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = sageColor.copy(alpha = 0.14f),
+                    ) {
+                        Text(
+                            text = if (graceDaysRemaining == 1) "1 grace day" else "$graceDaysRemaining grace days",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = sageColor,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (heatmapWeeks.isNotEmpty()) {
+                val cols = heatmapWeeks.size
+                val rows = 7
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(104.dp)
+                        .pointerInput(heatmapWeeks) {
+                            detectTapGestures { offset ->
+                                val col = ((offset.x / size.width) * cols).toInt().coerceIn(0, cols - 1)
+                                val row = ((offset.y / size.height) * rows).toInt().coerceIn(0, rows - 1)
+                                val cell = heatmapWeeks.getOrNull(col)?.getOrNull(row)
+                                if (cell != null && !cell.isFuture) {
+                                    inspectedCell = cell
+                                    onSelectDay(cell.day)
+                                }
+                            }
+                        }
+                        .semantics { contentDescription = heatmapA11y },
+                ) {
+                    val gapPx = 4.dp.toPx()
+                    val cellW = (size.width - gapPx * (cols - 1)) / cols.toFloat()
+                    val cellH = (size.height - gapPx * (rows - 1)) / rows.toFloat()
+                    val side = minOf(cellW, cellH).coerceAtLeast(4f)
+                    val totalW = side * cols + gapPx * (cols - 1)
+                    val totalH = side * rows + gapPx * (rows - 1)
+                    val startX = (size.width - totalW) / 2f
+                    val startY = (size.height - totalH) / 2f
+                    val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+
+                    heatmapWeeks.forEachIndexed { colIdx, week ->
+                        week.forEachIndexed { rowIdx, cell ->
+                            if (cell.isFuture) return@forEachIndexed
+                            val x = startX + colIdx * (side + gapPx)
+                            val y = startY + rowIdx * (side + gapPx)
+                            val tier = cell.intensityTier.coerceIn(0, 3)
+                            drawRoundRect(
+                                color = tierColors[tier],
+                                topLeft = Offset(x, y),
+                                size = Size(side, side),
+                                cornerRadius = corner,
+                            )
+                            if (inspectedCell?.day == cell.day) {
+                                drawRoundRect(
+                                    color = selectedOutline,
+                                    topLeft = Offset(x, y),
+                                    size = Size(side, side),
+                                    cornerRadius = corner,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val readout = inspectedCell?.let { cell ->
+                        val dateLabel = "${monthShortName(cell.day.month)} ${cell.day.dayOfMonth}"
+                        if (cell.sessionCount <= 0) {
+                            "$dateLabel · Rest day"
+                        } else {
+                            val minLabel = if (cell.minutes < 1f) "< 1m" else "${cell.minutes.roundToInt()}m"
+                            "$dateLabel · $minLabel (${cell.sessionCount} ${if (cell.sessionCount == 1) "sit" else "sits"})"
+                        }
+                    } ?: "Tap any day to inspect"
+
+                    Text(
+                        text = readout,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Rest",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        tierColors.forEach { swatch ->
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(swatch),
+                            )
+                        }
+                        Text(
+                            text = "Deep",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

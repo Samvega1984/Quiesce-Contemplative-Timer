@@ -28,6 +28,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -240,6 +242,10 @@ internal fun BellSelectorGroup(
     label: String,
     selected: BellSound,
     onSelect: (BellSound) -> Unit,
+    hasCustomBell: Boolean = false,
+    customBellName: String = "",
+    onImportCustomBell: (() -> Unit)? = null,
+    onRemoveCustomBell: (() -> Unit)? = null,
 ) {
     Text(
         text = label,
@@ -252,20 +258,69 @@ internal fun BellSelectorGroup(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(modifier = Modifier.height(10.dp))
+    val bells = if (hasCustomBell || selected == BellSound.CUSTOM) {
+        BellSound.builtInSounds + BellSound.CUSTOM
+    } else {
+        BellSound.builtInSounds
+    }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        BellSound.entries.forEach { bell ->
+        bells.forEach { bell ->
+            val chipLabel = if (bell == BellSound.CUSTOM) {
+                customBellName.ifBlank { bell.displayName }
+            } else {
+                bell.displayName
+            }
             FilterChip(
                 selected = selected == bell,
                 onClick = { onSelect(bell) },
-                label = { Text(bell.displayName) },
+                label = { Text(chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     selectedLabelColor = MaterialTheme.colorScheme.primary,
                 ),
+                modifier = Modifier.testTag("bell_chip_${bell.id}"),
             )
+        }
+    }
+    if (onImportCustomBell != null) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextButton(
+                onClick = onImportCustomBell,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("import_custom_bell_button"),
+            ) {
+                Text(
+                    text = if (hasCustomBell) {
+                        "Replace custom bell"
+                    } else {
+                        "Import custom bell (.wav, .ogg, .flac)"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            if (hasCustomBell && onRemoveCustomBell != null) {
+                TextButton(
+                    onClick = onRemoveCustomBell,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("remove_custom_bell_button"),
+                ) {
+                    Text(
+                        text = "Remove",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
     }
 }

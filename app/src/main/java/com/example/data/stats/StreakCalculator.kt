@@ -2,6 +2,7 @@ package com.example.data.stats
 
 import com.example.data.local.MeditationSession
 import java.util.Calendar
+import java.util.Locale
 
 data class CalendarDay(
     val year: Int,
@@ -24,6 +25,8 @@ data class CalendarDay(
     fun minusDays(days: Int): CalendarDay = plusDays(-days)
 
     fun toDayKey(): Int = year * 10_000 + month * 100 + dayOfMonth
+
+    fun toIsoString(): String = "%04d-%02d-%02d".format(Locale.US, year, month, dayOfMonth)
 
     fun toStartOfDayMillis(): Long = toCalendar().timeInMillis
 
@@ -50,6 +53,17 @@ data class CalendarDay(
             return fromCalendar(cal)
         }
 
+        fun parseIsoOrNull(raw: String?): CalendarDay? {
+            if (raw.isNullOrBlank()) return null
+            val parts = raw.trim().split('-')
+            if (parts.size != 3) return null
+            val y = parts[0].toIntOrNull() ?: return null
+            val m = parts[1].toIntOrNull() ?: return null
+            val d = parts[2].toIntOrNull() ?: return null
+            if (y !in 1970..2200 || m !in 1..12 || d !in 1..31) return null
+            return CalendarDay(y, m, d)
+        }
+
         fun fromCalendar(cal: Calendar): CalendarDay = CalendarDay(
             year = cal.get(Calendar.YEAR),
             month = cal.get(Calendar.MONTH) + 1,
@@ -73,6 +87,22 @@ data class DailyBarPoint(
     val label: String,
 )
 
+/**
+ * A single day cell in the low-contrast 12-week OLED Presence Heatmap.
+ * Intensity tiers (never red for empty days):
+ * - 0: no sit logged
+ * - 1: < 10 min (gentle presence)
+ * - 2: 10..24 min (steady sit)
+ * - 3: 25+ min (deep sit)
+ */
+data class HeatmapDayCell(
+    val day: CalendarDay,
+    val minutes: Float,
+    val sessionCount: Int,
+    val intensityTier: Int, // 0..3
+    val isFuture: Boolean = false,
+)
+
 data class MeditationStats(
     val currentStreak: Int = 0,
     val longestStreak: Int = 0,
@@ -85,9 +115,15 @@ data class MeditationStats(
     val daysLast30: Int = 0,
     val daysThisMonth: Int = 0,
     val daysElapsedThisMonth: Int = 1,
+    val weeklyGraceDays: Int = 1,
+    val weeklyTargetDays: Int = 6,
+    val graceDaysUsedLast7: Int = 0,
+    val graceDaysRemainingLast7: Int = 1,
+    val weeklyRhythmIntact: Boolean = true,
     val unlockedMilestones: List<String> = emptyList(),
     val sessionsByDay: Map<CalendarDay, List<MeditationSession>> = emptyMap(),
     val minutesByDay: Map<CalendarDay, Float> = emptyMap(),
+    val heatmapWeeks: List<List<HeatmapDayCell>> = emptyList(),
 ) {
     val totalMinutes: Int get() = (totalSeconds / 60L).toInt()
 }
@@ -147,20 +183,32 @@ object StreakCalculator {
         sessions: List<MeditationSession>,
         today: CalendarDay = CalendarDay.today(),
         dailyGoalSeconds: Int = 0,
+        weeklyGraceDays: Int = 1,
     ): MeditationStats {
+        val safeGraceDays = weeklyGraceDays.coerceIn(0, 2)
+        val weeklyTarget = (7 - safeGraceDays).coerceIn(5, 7)
+
         if (sessions.isEmpty()) {
-            return MeditationStats(daysElapsedThisMonth = today.dayOfMonth.coerceAtLeast(1))
+            return MeditationStats(
+                daysElapsedThisMonth = today.dayOfMonth.coerceAtLeast(1),
+                weeklyGraceDays = safeGraceDays,
+                weeklyTargetDays = weeklyTarget,
+                graceDaysUsedLast7 = 0,
+                graceDaysRemainingLast7 = safeGraceDays,
+                weeklyRhythmIntact = true,
+                heatmapWeeks = build12WeekHeatmap(emptyMap(), emptyMap(), today),
+            )
         }
 
-        val sessionsByDay = sessions.groupBy { CalendarDay.fromEpochMillis(it.startTimestamp) }
+        // Group by timezone-safe civil date so travel never corrupts daily presence
+        val sessionsByDay = sessions.groupBy { it.resolvedCalendarDay() }
         val secondsByDay = sessionsByDay.mapValues { (_, list) ->
             list.sumOf { it.durationSeconds }
         }
         val minutesByDay = secondsByDay.mapValues { (_, secs) -> secs / 60f }
         val distinctDays = sessionsByDay.keys.sorted()
 
-        // Streak counts consecutive days where the user met their daily goal
-        // (when dailyGoalSeconds == 0, any logged session counts).
+        // Classic streak counts consecutive days meeting daily goal
         val qualifyingDays = secondsByDay
             .filterValues { totalSec -> isDayMeetingGoal(totalSec, dailyGoalSeconds) }
             .keys
@@ -173,7 +221,6 @@ object StreakCalculator {
         val qualifyingDaySet = qualifyingDays.toHashSet()
         val hasMetDailyGoalToday = qualifyingDaySet.contains(today)
 
-        // Longest streak across all goal-met local calendar dates
         var longest = 0
         var run = 0
         var previous: CalendarDay? = null
@@ -188,7 +235,6 @@ object StreakCalculator {
             previous = day
         }
 
-        // Current streak anchored at today OR yesterday so a streak is not broken mid-day
         val anchor: CalendarDay? = when {
             qualifyingDaySet.contains(today) -> today
             qualifyingDaySet.contains(today.minusDays(1)) -> today.minusDays(1)
@@ -212,6 +258,14 @@ object StreakCalculator {
             it.year == today.year && it.month == today.month && it <= today
         }
 
+        // Emergency Grace Days (Sharif & Shu, 2017): evaluate missed completed days in the
+        // past 6 days (never penalizing today before the day ends).
+        val past6Practiced = distinctDays.count { it >= startOf7 && it < today }
+        val missedPast6 = (6 - past6Practiced).coerceAtLeast(0)
+        val graceUsed = missedPast6.coerceAtMost(safeGraceDays)
+        val graceRemaining = (safeGraceDays - missedPast6).coerceAtLeast(0)
+        val rhythmIntact = missedPast6 <= safeGraceDays || daysLast7 >= weeklyTarget
+
         val totalHours = totalSeconds / 3600.0
         val milestones = buildList {
             val sessionThreshold = listOf(500, 250, 100, 50, 25, 10).firstOrNull { totalSessions >= it }
@@ -232,10 +286,51 @@ object StreakCalculator {
             daysLast30 = daysLast30,
             daysThisMonth = daysThisMonth,
             daysElapsedThisMonth = today.dayOfMonth.coerceAtLeast(1),
+            weeklyGraceDays = safeGraceDays,
+            weeklyTargetDays = weeklyTarget,
+            graceDaysUsedLast7 = graceUsed,
+            graceDaysRemainingLast7 = graceRemaining,
+            weeklyRhythmIntact = rhythmIntact,
             unlockedMilestones = milestones,
             sessionsByDay = sessionsByDay,
             minutesByDay = minutesByDay,
+            heatmapWeeks = build12WeekHeatmap(sessionsByDay, minutesByDay, today),
         )
+    }
+
+    /**
+     * Builds a 12-week Sunday-to-Saturday presence matrix ending on the current week.
+     * Each cell carries a calm 0..3 luminance intensity tier (never red for empty days).
+     */
+    fun build12WeekHeatmap(
+        sessionsByDay: Map<CalendarDay, List<MeditationSession>>,
+        minutesByDay: Map<CalendarDay, Float>,
+        today: CalendarDay = CalendarDay.today(),
+    ): List<List<HeatmapDayCell>> {
+        val currentWeekSunday = today.minusDays(today.dayOfWeekIndex())
+        val firstWeekSunday = currentWeekSunday.minusDays(11 * 7)
+        return List(12) { weekIdx ->
+            val weekStart = firstWeekSunday.plusDays(weekIdx * 7)
+            List(7) { dow ->
+                val day = weekStart.plusDays(dow)
+                val isFuture = day > today
+                val minutes = if (isFuture) 0f else (minutesByDay[day] ?: 0f)
+                val count = if (isFuture) 0 else (sessionsByDay[day]?.size ?: 0)
+                val tier = when {
+                    isFuture || count == 0 -> 0
+                    minutes < 10f -> 1
+                    minutes < 25f -> 2
+                    else -> 3
+                }
+                HeatmapDayCell(
+                    day = day,
+                    minutes = minutes,
+                    sessionCount = count,
+                    intensityTier = tier,
+                    isFuture = isFuture,
+                )
+            }
+        }
     }
 
     fun buildDailySeries(

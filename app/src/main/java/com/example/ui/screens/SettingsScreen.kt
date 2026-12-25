@@ -65,6 +65,9 @@ import com.example.R
 import com.example.data.local.MeditationPreset
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
+import com.example.data.model.BreathCadence
+import com.example.data.model.BreathPreset
+import com.example.data.model.ConsistencyDisplayMode
 import com.example.data.model.WatchBridgeMode
 import com.example.data.quotes.QuoteTradition
 import com.example.service.WatchNotificationHelper
@@ -108,6 +111,10 @@ fun SettingsScreen(
     onSetAmbientBreathModulation: (Boolean) -> Unit,
     onSetAutoDnd: (Boolean) -> Unit,
     onRefreshDndPermission: () -> Unit,
+    onRefreshBatteryOptimizationStatus: () -> Unit,
+    onSetGentleBellOnset: (Boolean) -> Unit,
+    onSetUseAlarmAudioStream: (Boolean) -> Unit,
+    onSetOpenSessionWakeLockCapHours: (Int) -> Unit,
     onSetPauseOnInterruption: (Boolean) -> Unit,
     onSetOvertimeEnabled: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
@@ -127,9 +134,15 @@ fun SettingsScreen(
     onSetPureBlackBackground: (Boolean) -> Unit,
     onSetHighVisibilityMode: (Boolean) -> Unit,
     onSetVisualBellCue: (Boolean) -> Unit,
-    onSetHideStreak: (Boolean) -> Unit,
+    onSetConsistencyDisplayMode: (ConsistencyDisplayMode) -> Unit,
+    onSetWeeklyGraceDays: (Int) -> Unit,
     onSetBreathPacerEnabled: (Boolean) -> Unit,
-    onSetBreathCadence: (Int, Int) -> Unit,
+    onSetBreathCadence: (BreathCadence) -> Unit,
+    onApplyBreathPreset: (BreathPreset) -> Unit,
+    onSetBreathHapticCuesEnabled: (Boolean) -> Unit,
+    onSetBreathHarmonicToneEnabled: (Boolean) -> Unit,
+    onNavigateRetreat: () -> Unit,
+    onNavigateQuoteSanctuary: () -> Unit,
     onSetVolumeKeyControls: (Boolean) -> Unit,
     onSetHealthConnectEnabled: (Boolean) -> Unit,
     onRefreshHealthConnectStatus: () -> Unit,
@@ -138,11 +151,15 @@ fun SettingsScreen(
     onSetReminderEnabled: (Boolean) -> Unit,
     onSetReminderTime: (Int, Int) -> Unit,
     onSetReminderMessage: (String) -> Unit,
+    onSetReminderRoutineAnchor: (String) -> Unit,
     onSetReminderSkipIfGoalMet: (Boolean) -> Unit,
     onSetMindfulnessBellEnabled: (Boolean) -> Unit,
     onSetMindfulnessBellIntervalMin: (Int) -> Unit,
+    onSetMindfulnessBellRandomMode: (Boolean, Int?) -> Unit,
     onSetMindfulnessBellWindow: (Int, Int) -> Unit,
     onSetMindfulnessBellSound: (BellSound) -> Unit,
+    onImportCustomBell: (Uri) -> Unit,
+    onRemoveCustomBell: () -> Unit,
     onExportJson: (Uri) -> Unit,
     onExportCsv: (Uri) -> Unit,
     onImportBackup: (Uri) -> Unit,
@@ -167,12 +184,13 @@ fun SettingsScreen(
         if (initialScrollTarget == "multi_stage") {
             selectedTab = SettingsTab.SESSION
             expandMultiStageOnOpen = true
-            val targetIndex = if (uiState.timer.isActiveSession) 6 else 5
+            val targetIndex = if (uiState.timer.isActiveSession) 7 else 6
             listState.animateScrollToItem(targetIndex)
             onScrollTargetConsumed()
         }
     }
     var showRenamePresetDialog by remember { mutableStateOf(false) }
+    var pendingDeletePreset by remember { mutableStateOf<MeditationPreset?>(null) }
     var showTimePickerDialog by remember { mutableStateOf(false) }
     var showCustomGoalDialog by remember { mutableStateOf(false) }
     var watchDiagnostics by remember {
@@ -194,6 +212,7 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 onRefreshDndPermission()
+                onRefreshBatteryOptimizationStatus()
                 onRefreshHealthConnectStatus()
                 watchDiagnostics = WatchNotificationHelper.inspectDiagnostics(context)
                 if (Build.VERSION.SDK_INT >= 36) {
@@ -288,6 +307,10 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let(onImportBackup) }
 
+    val importCustomBellLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(onImportCustomBell) }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -381,7 +404,9 @@ fun SettingsScreen(
                             onReorderPresets = onReorderPresets,
                             onOpenNewPresetDialog = { showNewPresetDialog = true },
                             onOpenRenamePresetDialog = { showRenamePresetDialog = true },
-                            onDeletePreset = onDeletePreset,
+                            onDeletePreset = { id ->
+                                pendingDeletePreset = uiState.presets.firstOrNull { it.id == id }
+                            },
                             onPreviewBell = onPreviewBell,
                             onPreviewBellStrikes = onPreviewBellStrikes,
                             onPreviewAmbient = onPreviewAmbient,
@@ -392,6 +417,20 @@ fun SettingsScreen(
                             onSetAmbientAutoStopMin = onSetAmbientAutoStopMin,
                             onSetAmbientSpeakerOptimization = onSetAmbientSpeakerOptimization,
                             onSetAmbientBreathModulation = onSetAmbientBreathModulation,
+                            onLaunchImportCustomBell = {
+                                importCustomBellLauncher.launch(
+                                    arrayOf(
+                                        "audio/wav",
+                                        "audio/x-wav",
+                                        "audio/ogg",
+                                        "audio/flac",
+                                        "audio/x-flac",
+                                        "audio/*",
+                                    )
+                                )
+                            },
+                            onRemoveCustomBell = onRemoveCustomBell,
+                            onNavigateRetreat = onNavigateRetreat,
                         )
                     } else {
                         appSettingsItems(
@@ -444,6 +483,9 @@ fun SettingsScreen(
                                 )
                             },
                             onSetAutoDnd = onSetAutoDnd,
+                            onSetGentleBellOnset = onSetGentleBellOnset,
+                            onSetUseAlarmAudioStream = onSetUseAlarmAudioStream,
+                            onSetOpenSessionWakeLockCapHours = onSetOpenSessionWakeLockCapHours,
                             onSetPauseOnInterruption = onSetPauseOnInterruption,
                             onSetOvertimeEnabled = onSetOvertimeEnabled,
                             onSetKeepScreenAwake = onSetKeepScreenAwake,
@@ -463,9 +505,14 @@ fun SettingsScreen(
                             onSetPureBlackBackground = onSetPureBlackBackground,
                             onSetHighVisibilityMode = onSetHighVisibilityMode,
                             onSetVisualBellCue = onSetVisualBellCue,
-                            onSetHideStreak = onSetHideStreak,
+                            onSetConsistencyDisplayMode = onSetConsistencyDisplayMode,
+                            onSetWeeklyGraceDays = onSetWeeklyGraceDays,
                             onSetBreathPacerEnabled = onSetBreathPacerEnabled,
                             onSetBreathCadence = onSetBreathCadence,
+                            onApplyBreathPreset = onApplyBreathPreset,
+                            onSetBreathHapticCuesEnabled = onSetBreathHapticCuesEnabled,
+                            onSetBreathHarmonicToneEnabled = onSetBreathHarmonicToneEnabled,
+                            onNavigateQuoteSanctuary = onNavigateQuoteSanctuary,
                             onSetVolumeKeyControls = onSetVolumeKeyControls,
                             onSetHealthConnectEnabled = onSetHealthConnectEnabled,
                             onRefreshHealthConnectStatus = onRefreshHealthConnectStatus,
@@ -473,9 +520,11 @@ fun SettingsScreen(
                             onSetDailyGoalSeconds = onSetDailyGoalSeconds,
                             onSetReminderEnabled = onSetReminderEnabled,
                             onSetReminderMessage = onSetReminderMessage,
+                            onSetReminderRoutineAnchor = onSetReminderRoutineAnchor,
                             onSetReminderSkipIfGoalMet = onSetReminderSkipIfGoalMet,
                             onSetMindfulnessBellEnabled = onSetMindfulnessBellEnabled,
                             onSetMindfulnessBellIntervalMin = onSetMindfulnessBellIntervalMin,
+                            onSetMindfulnessBellRandomMode = onSetMindfulnessBellRandomMode,
                             onSetMindfulnessBellWindow = onSetMindfulnessBellWindow,
                             onSetMindfulnessBellSound = onSetMindfulnessBellSound,
                             onPreviewBell = onPreviewBell,
@@ -565,6 +614,37 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showRenamePresetDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    pendingDeletePreset?.let { presetToDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletePreset = null },
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            title = { Text("Delete Session Profile?") },
+            text = {
+                Text(
+                    text = "Remove \"${presetToDelete.name}\" and its timer settings? Your logged meditation history will not be affected.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePreset(presetToDelete.id)
+                        pendingDeletePreset = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_preset_button"),
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeletePreset = null }) {
                     Text("Cancel")
                 }
             },

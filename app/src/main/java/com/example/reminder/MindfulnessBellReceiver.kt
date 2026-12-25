@@ -50,6 +50,8 @@ class MindfulnessBellReceiver : BroadcastReceiver() {
                     intervalMin = prefs.mindfulnessBellIntervalMin,
                     startHour = prefs.mindfulnessBellStartHour,
                     endHour = prefs.mindfulnessBellEndHour,
+                    randomEnabled = prefs.mindfulnessBellRandomEnabled,
+                    randomCountPerDay = prefs.mindfulnessBellRandomCountPerDay,
                 )
 
                 // Never interrupt an active meditation session
@@ -87,6 +89,7 @@ class MindfulnessBellReceiver : BroadcastReceiver() {
 
                 if (canPlayAudio) {
                     app.audioEngine.setBellVolume(prefs.bellVolume)
+                    app.audioEngine.setGentleBellOnset(prefs.gentleBellOnset)
                     app.audioEngine.playBell(
                         sound = bellSound,
                         strikes = 1,
@@ -94,7 +97,7 @@ class MindfulnessBellReceiver : BroadcastReceiver() {
                         volume = 0.58f,
                     )
                     // Hold broadcast result briefly so AudioTrack can ring smoothly within goAsync budget
-                    val desiredWaitMs = (BellSynthesizer.durationSec(bellSound) * 1000.0).toLong() + 400L
+                    val desiredWaitMs = (app.audioEngine.bellDurationSec(bellSound) * 1000.0).toLong() + 400L
                     val elapsedSinceReceive = (SystemClock.elapsedRealtime() - receiveStartMs).coerceAtLeast(0L)
                     val remainingBudgetMs = (7_800L - elapsedSinceReceive).coerceAtLeast(0L)
                     val waitMs = minOf(desiredWaitMs, remainingBudgetMs)

@@ -424,7 +424,12 @@ fun ReorderableProfileDropdownList(
                             Spacer(modifier = Modifier.width(16.dp))
                             Text(
                                 text = when {
-                                    preset.hasStages -> "${preset.effectiveDurationSec / 60}m · ${preset.stages.size} stages"
+                                    preset.hasStages && preset.hasOpenEndedFinalStage ->
+                                        "${preset.effectiveDurationSec / 60}m+ · ${preset.stages.size} stages"
+                                    preset.hasStages ->
+                                        "${preset.effectiveDurationSec / 60}m · ${preset.stages.size} stages"
+                                    preset.hasBreathCycleTarget ->
+                                        "${preset.breathCycleCount} breaths"
                                     preset.isFreeSit -> "Open"
                                     else -> "${preset.durationSec / 60}m"
                                 },
@@ -647,7 +652,12 @@ fun ReorderableProfileChipGroup(
                         ) {
                             Text(
                                 text = when {
-                                    item.hasStages -> "${item.name} · ${item.effectiveDurationSec / 60}m"
+                                    item.hasStages && item.hasOpenEndedFinalStage ->
+                                        "${item.name} · ${item.effectiveDurationSec / 60}m+"
+                                    item.hasStages ->
+                                        "${item.name} · ${item.effectiveDurationSec / 60}m"
+                                    item.hasBreathCycleTarget ->
+                                        "${item.name} · ${item.breathCycleCount} breaths"
                                     item.isFreeSit -> "${item.name} · Open"
                                     else -> "${item.name} · ${item.durationSec / 60}m"
                                 },

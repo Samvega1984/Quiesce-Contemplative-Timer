@@ -34,6 +34,7 @@ class StillnessTileService : TileService() {
                     TimerPhase.WARMUP -> "Preparing"
                     TimerPhase.RUNNING -> if (timer.isFreeSit) "Open session" else "Meditating"
                     TimerPhase.OVERTIME -> "Overtime"
+                    TimerPhase.COOLOFF -> "Re-entering"
                     TimerPhase.PAUSED -> "Paused"
                     TimerPhase.IDLE, TimerPhase.COMPLETED -> {
                         val activeName = runCatching {
@@ -50,6 +51,8 @@ class StillnessTileService : TileService() {
                                         intervalMin = prefs.mindfulnessBellIntervalMin,
                                         startHour = prefs.mindfulnessBellStartHour,
                                         endHour = prefs.mindfulnessBellEndHour,
+                                        randomEnabled = prefs.mindfulnessBellRandomEnabled,
+                                        randomCountPerDay = prefs.mindfulnessBellRandomCountPerDay,
                                     )
                                 }
                                 app.repository.getPresetById(prefs.activePresetId)?.name

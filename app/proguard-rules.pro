@@ -10,3 +10,8 @@
 
 # Preserve Kotlin metadata annotations required by Compose and Coroutines
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+
+# Keep full code shrinking, resource shrinking, and obfuscation while skipping
+# multi-minute whole-program bytecode optimization passes that cause cold release
+# bundle builds to time out.
+-dontoptimize

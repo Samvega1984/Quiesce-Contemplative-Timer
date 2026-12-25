@@ -14,9 +14,11 @@ import com.example.data.model.BellSound
 import com.example.data.model.IntervalMode
 import com.example.data.model.WatchBridgeMode
 import com.example.reminder.MindfulnessBellReceiver
+import com.example.service.MeditationTimerService
 import com.example.service.TimerPhase
 import com.example.service.TimerStateHolder
 import com.example.service.WatchNotificationDiagnostics
+import com.example.service.WatchNotificationHelper
 import com.example.ui.StillnessViewModel
 import com.example.voice.VoiceCommand
 import kotlinx.coroutines.async
@@ -232,6 +234,21 @@ class AuditFixesTest {
             activePreset = openSession,
         )
         assertEquals(evening.id, explicitQuery.id)
+
+        // Generic "meditation" query + duration while Open Session is active -> still selects a timed profile
+        val genericQueryWithDuration = StillnessViewModel.resolveVoiceTargetPreset(
+            command = VoiceCommand.StartSession(presetQuery = "meditation", durationSec = 15 * 60),
+            allPresets = all,
+            activePreset = openSession,
+        )
+        assertEquals(morning.id, genericQueryWithDuration.id)
+    }
+
+    @Test
+    fun watchTestNotificationId_isIsolatedFromActiveSessionAndWatchCards() {
+        assertTrue(WatchNotificationHelper.NOTIFICATION_ID_WATCH_TEST != WatchNotificationHelper.NOTIFICATION_ID_WATCH_CUE)
+        assertTrue(WatchNotificationHelper.NOTIFICATION_ID_WATCH_TEST != MeditationTimerService.NOTIFICATION_ID)
+        assertTrue(WatchNotificationHelper.NOTIFICATION_ID_WATCH_CUE != MeditationTimerService.NOTIFICATION_ID)
     }
 
     @Test
@@ -302,6 +319,7 @@ class AuditFixesTest {
         override suspend fun update(session: MeditationSession) {}
         override suspend fun updateNotesById(id: Long, notes: String) {}
         override suspend fun updateNotesAndTagsById(id: Long, notes: String, tags: String) {}
+        override suspend fun updateReflectionById(id: Long, notes: String, tags: String, affectTag: String) {}
         override suspend fun deleteById(id: Long) {}
     }
 }

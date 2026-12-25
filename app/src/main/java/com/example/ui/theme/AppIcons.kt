@@ -1154,4 +1154,173 @@ object AppIcons {
             return _visibility!!
         }
     private var _visibility: ImageVector? = null
+
+    val Bookmark: ImageVector
+        get() {
+            if (_bookmark != null) return _bookmark!!
+            _bookmark = materialIcon(name = "Rounded.Bookmark") {
+                materialPath {
+                    moveTo(17.0f, 3.0f)
+                    horizontalLineTo(7.0f)
+                    curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                    verticalLineToRelative(16.0f)
+                    lineToRelative(7.0f, -3.0f)
+                    lineToRelative(7.0f, 3.0f)
+                    verticalLineTo(5.0f)
+                    curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                    close()
+                }
+            }
+            return _bookmark!!
+        }
+    private var _bookmark: ImageVector? = null
+
+    val BookmarkBorder: ImageVector
+        get() {
+            if (_bookmarkBorder != null) return _bookmarkBorder!!
+            _bookmarkBorder = materialIcon(name = "Rounded.BookmarkBorder") {
+                materialPath {
+                    moveTo(17.0f, 3.0f)
+                    horizontalLineTo(7.0f)
+                    curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                    verticalLineToRelative(16.0f)
+                    lineToRelative(7.0f, -3.0f)
+                    lineToRelative(7.0f, 3.0f)
+                    verticalLineTo(5.0f)
+                    curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                    close()
+                    moveTo(17.0f, 18.0f)
+                    lineToRelative(-5.0f, -2.18f)
+                    lineTo(7.0f, 18.0f)
+                    verticalLineTo(6.0f)
+                    curveToRelative(0.0f, -0.55f, 0.45f, -1.0f, 1.0f, -1.0f)
+                    horizontalLineToRelative(8.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+                    verticalLineToRelative(12.0f)
+                    close()
+                }
+            }
+            return _bookmarkBorder!!
+        }
+    private var _bookmarkBorder: ImageVector? = null
+
+    val PushPin: ImageVector
+        get() {
+            if (_pushPin != null) return _pushPin!!
+            _pushPin = materialIcon(name = "Rounded.PushPin") {
+                materialPath {
+                    moveTo(16.0f, 9.0f)
+                    verticalLineTo(4.0f)
+                    horizontalLineToRelative(1.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+                    horizontalLineTo(7.0f)
+                    curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+                    reflectiveCurveToRelative(0.45f, 1.0f, 1.0f, 1.0f)
+                    horizontalLineToRelative(1.0f)
+                    verticalLineToRelative(5.0f)
+                    curveToRelative(0.0f, 1.66f, -1.34f, 3.0f, -3.0f, 3.0f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(5.97f)
+                    verticalLineToRelative(7.0f)
+                    lineToRelative(1.0f, 1.0f)
+                    lineToRelative(1.0f, -1.0f)
+                    verticalLineToRelative(-7.0f)
+                    horizontalLineTo(19.0f)
+                    verticalLineToRelative(-2.0f)
+                    curveToRelative(-1.66f, 0.0f, -3.0f, -1.34f, -3.0f, -3.0f)
+                    close()
+                }
+            }
+            return _pushPin!!
+        }
+    private var _pushPin: ImageVector? = null
+
+    val Spa: ImageVector
+        get() {
+            if (_spa != null) return _spa!!
+            _spa = materialIcon(name = "Rounded.Spa") {
+                materialPath {
+                    moveTo(8.55f, 12.0f)
+                    curveToRelative(-1.07f, -0.71f, -2.25f, -1.27f, -3.53f, -1.61f)
+                    curveToRelative(1.28f, 0.34f, 2.46f, 0.9f, 3.53f, 1.61f)
+                    close()
+                    moveTo(15.49f, 9.63f)
+                    curveTo(15.32f, 6.22f, 13.78f, 3.16f, 12.0f, 2.0f)
+                    curveToRelative(-1.78f, 1.16f, -3.32f, 4.22f, -3.49f, 7.63f)
+                    curveToRelative(1.28f, 0.68f, 2.46f, 1.56f, 3.49f, 2.63f)
+                    curveToRelative(1.03f, -1.07f, 2.21f, -1.95f, 3.49f, -2.63f)
+                    close()
+                    moveTo(2.0f, 12.0f)
+                    curveToRelative(0.0f, 5.52f, 4.48f, 10.0f, 10.0f, 10.0f)
+                    reflectiveCurveToRelative(10.0f, -4.48f, 10.0f, -10.0f)
+                    curveToRelative(-4.0f, 0.0f, -7.5f, 2.0f, -10.0f, 5.0f)
+                    curveToRelative(-2.5f, -3.0f, -6.0f, -5.0f, -10.0f, -5.0f)
+                    close()
+                }
+            }
+            return _spa!!
+        }
+    private var _spa: ImageVector? = null
+
+    val Insights: ImageVector
+        get() {
+            if (_insights != null) return _insights!!
+            _insights = materialIcon(name = "Rounded.Insights") {
+                materialPath {
+                    moveTo(21.0f, 8.0f)
+                    curveToRelative(-1.45f, 0.0f, -2.26f, 1.44f, -1.93f, 2.51f)
+                    lineToRelative(-3.55f, 3.56f)
+                    curveToRelative(-0.3f, -0.09f, -0.74f, -0.09f, -1.04f, 0.0f)
+                    lineToRelative(-2.55f, -2.55f)
+                    curveTo(12.27f, 10.45f, 11.46f, 9.0f, 10.0f, 9.0f)
+                    curveToRelative(-1.45f, 0.0f, -2.27f, 1.44f, -1.93f, 2.52f)
+                    lineToRelative(-4.56f, 4.55f)
+                    curveTo(2.44f, 15.74f, 1.0f, 16.55f, 1.0f, 18.0f)
+                    curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                    curveToRelative(1.45f, 0.0f, 2.26f, -1.44f, 1.93f, -2.51f)
+                    lineToRelative(4.55f, -4.56f)
+                    curveToRelative(0.3f, 0.09f, 0.74f, 0.09f, 1.04f, 0.0f)
+                    lineToRelative(2.55f, 2.55f)
+                    curveTo(12.73f, 16.55f, 13.54f, 18.0f, 15.0f, 18.0f)
+                    curveToRelative(1.45f, 0.0f, 2.27f, -1.44f, 1.93f, -2.52f)
+                    lineToRelative(3.56f, -3.55f)
+                    curveTo(21.56f, 12.26f, 23.0f, 11.45f, 23.0f, 10.0f)
+                    curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                    close()
+                }
+            }
+            return _insights!!
+        }
+    private var _insights: ImageVector? = null
+
+    val Lightbulb: ImageVector
+        get() {
+            if (_lightbulb != null) return _lightbulb!!
+            _lightbulb = materialIcon(name = "Rounded.Lightbulb") {
+                materialPath {
+                    moveTo(9.0f, 21.0f)
+                    curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+                    horizontalLineToRelative(4.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    verticalLineToRelative(-1.0f)
+                    horizontalLineTo(9.0f)
+                    verticalLineToRelative(1.0f)
+                    close()
+                    moveTo(12.0f, 2.0f)
+                    curveTo(8.14f, 2.0f, 5.0f, 5.14f, 5.0f, 9.0f)
+                    curveToRelative(0.0f, 2.38f, 1.19f, 4.47f, 3.0f, 5.74f)
+                    verticalLineTo(17.0f)
+                    curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+                    horizontalLineToRelative(6.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                    verticalLineToRelative(-2.26f)
+                    curveToRelative(1.81f, -1.27f, 3.0f, -3.36f, 3.0f, -5.74f)
+                    curveToRelative(0.0f, -3.86f, -3.14f, -7.0f, -7.0f, -7.0f)
+                    close()
+                }
+            }
+            return _lightbulb!!
+        }
+    private var _lightbulb: ImageVector? = null
 }

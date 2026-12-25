@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -85,6 +86,7 @@ object WatchNotificationHelper {
     const val CHANNEL_ID_WATCH_CONTROLS = "stillness_watch_controls_channel"
     const val CHANNEL_ID_WATCH_CUE = "stillness_watch_cue_channel_v2"
     const val NOTIFICATION_ID_WATCH_CUE = 1002
+    const val NOTIFICATION_ID_WATCH_TEST = 1003
 
     const val BRIDGE_TAG_TIMER = "quiesce_timer"
     const val BRIDGE_TAG_CUE = "quiesce_wrist_cue"
@@ -297,28 +299,41 @@ object WatchNotificationHelper {
     fun openWatchNotificationSettings(context: Context, mode: WatchBridgeMode) {
         ensureWatchChannels(context)
         val notificationsAllowed = canPostNotifications(context)
-        val targetIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notificationsAllowed) {
-            val channelId = if (mode == WatchBridgeMode.WRIST_CUES) {
-                CHANNEL_ID_WATCH_CUE
+        val targetIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (notificationsAllowed) {
+                val channelId = if (mode == WatchBridgeMode.WRIST_CUES) {
+                    CHANNEL_ID_WATCH_CUE
+                } else {
+                    CHANNEL_ID_WATCH_CONTROLS
+                }
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                }
             } else {
-                CHANNEL_ID_WATCH_CONTROLS
-            }
-            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
             }
         } else {
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
             }
         }
         runCatching {
             context.startActivity(targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.onFailure {
             runCatching {
-                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                } else {
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", context.packageName, null)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
                 }
                 context.startActivity(fallback)
             }
@@ -356,6 +371,7 @@ object WatchNotificationHelper {
         isPaused: Boolean,
         isOvertime: Boolean,
         canFinishAndLog: Boolean,
+        isRetreatBreak: Boolean = false,
     ): List<NotificationCompat.Action> {
         return if (isOvertime) {
             val finishIntent = createActionPendingIntent(
@@ -363,13 +379,28 @@ object WatchNotificationHelper {
                 requestCode = 103,
                 action = MeditationTimerService.ACTION_FINISH_OVERTIME,
             )
-            listOf(
-                NotificationCompat.Action.Builder(
-                    R.drawable.ic_notif_check,
-                    "Finish & Log",
-                    finishIntent,
-                ).build()
-            )
+            val finishAction = NotificationCompat.Action.Builder(
+                R.drawable.ic_notif_check,
+                "Finish & Log",
+                finishIntent,
+            ).build()
+            if (isPaused) {
+                val resumeIntent = createActionPendingIntent(
+                    context = context,
+                    requestCode = 101,
+                    action = MeditationTimerService.ACTION_RESUME,
+                )
+                listOf(
+                    NotificationCompat.Action.Builder(
+                        R.drawable.ic_notif_play,
+                        "Resume",
+                        resumeIntent,
+                    ).build(),
+                    finishAction,
+                )
+            } else {
+                listOf(finishAction)
+            }
         } else {
             val toggleAction = if (isPaused) {
                 MeditationTimerService.ACTION_RESUME
@@ -386,6 +417,15 @@ object WatchNotificationHelper {
                 requestCode = 102,
                 action = MeditationTimerService.ACTION_STOP_FINISH,
             )
+            val stopIcon = when {
+                isRetreatBreak || canFinishAndLog -> R.drawable.ic_notif_check
+                else -> R.drawable.ic_notif_stop
+            }
+            val stopLabel = when {
+                isRetreatBreak -> "Complete Break"
+                canFinishAndLog -> "Finish & Log"
+                else -> "Stop"
+            }
             listOf(
                 NotificationCompat.Action.Builder(
                     if (isPaused) R.drawable.ic_notif_play else R.drawable.ic_notif_pause,
@@ -393,8 +433,8 @@ object WatchNotificationHelper {
                     toggleIntent,
                 ).build(),
                 NotificationCompat.Action.Builder(
-                    if (canFinishAndLog) R.drawable.ic_notif_check else R.drawable.ic_notif_stop,
-                    if (canFinishAndLog) "Finish & Log" else "Stop",
+                    stopIcon,
+                    stopLabel,
                     stopIntent,
                 ).build(),
             )
@@ -413,6 +453,7 @@ object WatchNotificationHelper {
         isPaused: Boolean,
         isOvertime: Boolean = false,
         canFinishAndLog: Boolean = false,
+        isRetreatBreak: Boolean = false,
         chronometerBaseWallMs: Long? = null,
         chronometerCountDown: Boolean = true,
     ): Boolean {
@@ -425,6 +466,7 @@ object WatchNotificationHelper {
             isPaused = isPaused,
             isOvertime = isOvertime,
             canFinishAndLog = canFinishAndLog,
+            isRetreatBreak = isRetreatBreak,
         )
 
         val wearableExtender = NotificationCompat.WearableExtender()
@@ -487,6 +529,7 @@ object WatchNotificationHelper {
         presetName: String,
         detail: String? = null,
         canFinishAndLog: Boolean = false,
+        isRetreatBreak: Boolean = false,
         chronometerBaseWallMs: Long? = null,
         chronometerCountDown: Boolean = true,
     ): Boolean {
@@ -502,6 +545,7 @@ object WatchNotificationHelper {
                 isPaused = false,
                 isOvertime = copy.isOvertime,
                 canFinishAndLog = canFinishAndLog,
+                isRetreatBreak = isRetreatBreak,
             )
         } else {
             emptyList()
@@ -551,16 +595,24 @@ object WatchNotificationHelper {
 
         actions.forEach { builder.addAction(it) }
 
+        val targetNotificationId = if (event == WatchCueEvent.TEST) {
+            NOTIFICATION_ID_WATCH_TEST
+        } else {
+            NOTIFICATION_ID_WATCH_CUE
+        }
+
         return notifyWatchCard(
             context = context,
+            notificationId = targetNotificationId,
             channelId = CHANNEL_ID_WATCH_CUE,
             notification = builder.build(),
-            repostOnChannelSwitch = true,
+            repostOnChannelSwitch = targetNotificationId == NOTIFICATION_ID_WATCH_CUE,
         )
     }
 
     private fun notifyWatchCard(
         context: Context,
+        notificationId: Int = NOTIFICATION_ID_WATCH_CUE,
         channelId: String,
         notification: Notification,
         repostOnChannelSwitch: Boolean,
@@ -568,11 +620,17 @@ object WatchNotificationHelper {
         return runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return false
-            if (repostOnChannelSwitch && lastPostedChannelId != null && lastPostedChannelId != channelId) {
+            if (notificationId == NOTIFICATION_ID_WATCH_CUE &&
+                repostOnChannelSwitch &&
+                lastPostedChannelId != null &&
+                lastPostedChannelId != channelId
+            ) {
                 nm.cancel(NOTIFICATION_ID_WATCH_CUE)
             }
-            nm.notify(NOTIFICATION_ID_WATCH_CUE, notification)
-            lastPostedChannelId = channelId
+            nm.notify(notificationId, notification)
+            if (notificationId == NOTIFICATION_ID_WATCH_CUE) {
+                lastPostedChannelId = channelId
+            }
             true
         }.getOrDefault(false)
     }

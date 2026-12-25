@@ -22,25 +22,30 @@
 
 <table>
   <tr>
-    <td align="center" width="25%">
-      <img src="play-store-assets/phone-screenshot-1-timer.png" alt="Timer screen with Morning Practice profile, quick DND/Overtime/Awake toggles, breathing dial, and contemplative quote" width="100%" />
+    <td align="center" width="20%">
+      <img src="play-store-assets/phone-screenshot-1-timer.png" alt="Timer screen with Morning Practice profile, quick DND/Overtime/Awake toggles, rolling 30-day presence, breathing dial, and contemplative quote" width="100%" />
       <br />
       <sub><strong>Timer &amp; Quick Options</strong></sub>
     </td>
-    <td align="center" width="25%">
-      <img src="play-store-assets/phone-screenshot-2-active-session.png" alt="Active multi-stage session showing Stage 2 of 3 Breath Awareness countdown and Rain ambient indicator" width="100%" />
+    <td align="center" width="20%">
+      <img src="play-store-assets/phone-screenshot-2-active-session.png" alt="Active multi-stage session showing 0.1 Hz resonance breath halo, stage countdown, Rain ambient indicator, and Switch to Grounding link" width="100%" />
       <br />
-      <sub><strong>Active Multi-Stage Sit</strong></sub>
+      <sub><strong>Active Sit &amp; 0.1 Hz Halo</strong></sub>
     </td>
-    <td align="center" width="25%">
-      <img src="play-store-assets/phone-screenshot-3-soundscapes.png" alt="Timer Settings showing procedural acoustic bells, stereo ambient soundscapes, volume sliders, and interval bells" width="100%" />
+    <td align="center" width="20%">
+      <img src="play-store-assets/phone-screenshot-3-soundscapes.png" alt="Session Settings showing Gentle Onset bells, imported Custom Bowl, 8 equal-loudness ambient soundscapes, breath cycle targets, and multi-stage rituals" width="100%" />
       <br />
       <sub><strong>Bells &amp; Soundscapes</strong></sub>
     </td>
-    <td align="center" width="25%">
-      <img src="play-store-assets/phone-screenshot-4-history.png" alt="Practice Log showing weekly totals, monthly calendar, weekly consistency chart, and recent sessions" width="100%" />
+    <td align="center" width="20%">
+      <img src="play-store-assets/phone-screenshot-4-history.png" alt="Practice Log showing 30-day presence, weekly grace-day rhythm, 12-week monochrome presence heatmap, consistency chart, and neutral affect tags" width="100%" />
       <br />
-      <sub><strong>Practice Log &amp; Calendar</strong></sub>
+      <sub><strong>Presence Log &amp; Heatmap</strong></sub>
+    </td>
+    <td align="center" width="20%">
+      <img src="play-store-assets/phone-screenshot-5-grounding.png" alt="Trauma-informed Eyes-Open Grounding screen with 4s/6s Sage Mist breath wave and sensory anchors" width="100%" />
+      <br />
+      <sub><strong>Eyes-Open Grounding</strong></sub>
     </td>
   </tr>
 </table>
@@ -49,16 +54,17 @@
 
 ## Highlights
 
-- **Distraction-Free OLED Interface:** Pure black (`#000000`) or deep charcoal (`#121212`, softer for astigmatism) theme with Sandalwood Gold accents, a breathing progress ring, and tap-to-hide clock digits.
-- **Flexible Contemplative Sessions:** Supports timed countdowns, untimed **Open Sessions**, **Multi-Stage Sequences** (e.g., *Metta → Breath Awareness → Open Awareness* with tap-to-edit from the timer dial), warm-up settle-in delays, an optional **Breath-Pacing Halo**, pre-ending transition chimes, and optional **Overtime** tracking.
-- **Studio-Grade Procedural Stereo Audio Engine:** Real-time synthesized stereo bells (*Tibetan Bowl*, *Tingsha Cymbals*, *Zen Gong*, *Soft Woodblock*, *Chime*) and an offline 32-bit floating-point stereo ambient synthesizer featuring 8 equal-loudness (−20 LUFS) non-repeating soundscapes (*Rain*, *Stream*, *Brown*, *Pink*, *Green*, volume-adaptive *Grey*, *Soft White*, and *Velvet*). Includes silky bell-triggered ambient ducking, seamless crossfades, logarithmic ending fades, configurable REM-protective auto-fade timers, optional breath-synced modulation, automatic **Phone Speaker Mode** with live speaker/Bluetooth/headphone routing, multi-strike bowing intervals, random mindfulness bells, and optional **Headphones-Only Audio Safety**.
-- **Per-Profile Behavior Overrides:** Save reusable profiles for different times of day and override **Auto Do Not Disturb**, **Overtime**, or **Keep Screen Dimly Awake** per profile in Session Settings or directly from Quick Sit Options on the timer screen.
-- **Safer Active Sessions:** Ending a session early opens a calm dialog to **Finish & Log**, **Discard Quietly** (silent, no ending bell), or **Resume**. Includes optional **Walking Touch-Lock**, **Face-Down Blackout**, **Eyes-Closed Volume-Key Controls**, and automatic pause on incoming calls.
-- **Multi-Tradition Contemplative Quotes:** Curated reflections across 11 traditions — *Christian Contemplative*, *Early Buddhist (Pali & Theravada)*, *Hindu · Yoga & Vedanta*, *Islamic & Sufi*, *Jain*, *Jewish Contemplative*, *Secular & Philosophical*, *Sikh*, *Taoist*, *Tibetan & Vajrayana*, and *Zen & Mahayana*. Blend any combination or disable quotes entirely, synced between the app and home-screen widgets.
-- **Hands-Free Voice Assistant & Google Gemini Support:** Start, pause, resume, finish & log, or quietly discard sessions by voice via Android App Actions, dynamic profile shortcuts (`core-google-shortcuts`), `quiesce://` deep links, and `MediaSession` headset/assistant controls. Intentionally omits `SET_TIMER` so everyday cooking or countdown timers stay untouched.
-- **Mindful Rhythm & Companion Support:** Goal-aware **Daily Practice Reminders**, daytime **Bell of Mindfulness** (automatically skipping active sessions, phone calls, Do Not Disturb, and Silent/Vibrate speaker audio), **Always-On Display / Lock Screen** live timer, **Smartwatch Notification Bridge & Wrist Cues** (with DND-bypass diagnostics), resizable home-screen widgets, and a Quick Settings tile.
-- **Practice Log & Portable Ownership:** Monthly calendar, weekly consistency chart, compassionate **Hide Streak** mode, practice tags, optional reflections, manual offline entry, optional write-only **Health Connect** sync, Android Auto Backup, and full **JSON / CSV** export and import (with 5 MB safety cap and automatic profile sanitization).
-- **Accessibility-First:** Includes **High-Visibility Mode** (designed for glasses-off use), **Visual Bell Pulse**, distinct haptic cues, hands-free voice control, full TalkBack semantics, OS Bold Text & large font scaling, `48dp+` touch targets, and Reduce Motion support.
+- **Distraction-Free OLED Interface:** Pure black (`#000000`) or deep charcoal (`#121212`, softer for astigmatism) theme with Sandalwood Gold and Sage Mist accents, a breathing progress ring, OLED burn-in pixel shift, and tap-to-hide clock digits.
+- **Multi-Stage Rituals, Cool-Off & Open-Ended Practice:** Supports timed countdowns, untimed **Open Sessions**, **Multi-Stage Sequences** (including open-ended final stages with configurable `1–8 h` wake-lock safety cap), settle-in warm-up delays, optional 15–60 s post-end silent **Cool-Off / Re-Entry** phases, silent **Opening & Closing text frames**, pre-ending transition chimes, and optional **Overtime** tracking.
+- **Eyes-Free 0.1 Hz Somatic Breath Pacer & Cycle Targets:** Built-in **Resonance 0.1 Hz** (`4.5s / 5.5s`), **Cyclic Sighing** (`3.0s + 1.5s / 6.0s` double-crest), **Box** (`4-4-4-4`), **4-7-8**, and a **0.1 s custom cadence editor**. Pace completely eyes-free using amplitude-modulated haptic waves (with crisp 12 ms fallback taps), soft harmonic tone swells, or an ultra-dim OLED halo—and optionally set sessions by **breath-cycle count** (`10–60 breaths`).
+- **Startle-Free Procedural Audio Engine & Custom Bell Import:** Real-time synthesized stereo bells (*Tibetan Bowl*, *Tingsha Cymbals*, *Zen Gong*, *Soft Woodblock*, *Chime*) with **Gentle Bell Onset** (30–60 ms half-cosine attack ramp, on by default), optional **Alarm Audio Stream** routing (rings even when media is muted), and local `.wav` / `.ogg` / `.flac` custom bell import via Android SAF. Paired with an offline 32-bit floating-point stereo ambient synthesizer featuring 8 equal-loudness (−20 LUFS) non-repeating soundscapes (*Rain*, *Stream*, *Brown*, *Pink*, *Green*, volume-adaptive *Grey*, *Soft White*, and *Velvet*), −6 dB bell-triggered ambient ducking, logarithmic ending fades, REM-protective auto-fade timers, automatic **Phone Speaker Mode**, and optional **Headphones-Only Audio Safety**.
+- **Non-Punitive Consistency & 12-Week Presence Heatmap:** Built around frequency over fragile streaks: **Rolling 30-Day Presence** (`X of 30 days`), **Weekly Rhythm with 1–2 Grace Days**, a low-contrast monochrome **12-Week Presence Heatmap** (timezone-safe civil dates, never red for empty days), opt-in classic streaks, and a master **Hide All Statistics** toggle.
+- **Trauma-Informed Safety & Neutral Affect Logging:** Ending a session early never labels a sit *"Incomplete"* or *"Failed"*—calmly choose **Finish & Log**, **Discard Quietly**, or **Resume**. Access a 2-tap (or hands-free voice) **Eyes-Open Grounding** screen (4 s / 6 s visual exhale wave + sensory anchors), optional 1-tap neutral post-sit **Affect Tags** (*Settled*, *Restless*, *Clear*, *Heavy*, *Grateful*), **Walking Touch-Lock**, **Face-Down Blackout**, **Eyes-Closed Volume-Key Controls**, and automatic pause on incoming calls.
+- **Routine-Anchored If–Then Cues & Random Mindfulness Bell:** Replace nagging alarms with a 1-line implementation-intention **Routine Anchor** (*"After I [routine], I will sit [X min / breaths]"*) featuring a 1-tap **"Begin [Preset]"** notification action and automatic backoff after 3 consecutive dismissals. Includes a scheduled or randomized daytime **Bell of Mindfulness** (`1–6` chimes/day inside quiet hours, skipping calls, DND, and Silent/Vibrate speaker output).
+- **Retreat Planner & Multi-Tradition Quote Sanctuary:** Plan multi-block **Retreat Schedules** and browse curated reflections across 11 traditions (*Christian Contemplative*, *Early Buddhist*, *Hindu · Yoga & Vedanta*, *Islamic & Sufi*, *Jain*, *Jewish Contemplative*, *Secular & Philosophical*, *Sikh*, *Taoist*, *Tibetan & Vajrayana*, and *Zen & Mahayana*), plus personal custom quotes, pinning, and favorites synced with home-screen widgets.
+- **Hands-Free Voice Assistant, Smartwatch & Quick Launch:** Control sessions and launch Grounding by voice via Android App Actions, dynamic Google Assistant shortcuts (`core-google-shortcuts`), `quiesce://` deep links, and `MediaSession` headset/watch transport controls (intentionally omitting `SET_TIMER` so cooking timers stay untouched). Includes **Always-On Display / Lock Screen** live updates, **Smartwatch Notification Bridge & Wrist Cues**, per-profile Quick Sit Options, resizable home-screen widgets, and a Quick Settings tile.
+- **Portable Data Ownership & Migration:** Practice tags, private reflections, manual offline entry, optional write-only **Health Connect** sync, Android Auto Backup, full-fidelity **JSON / CSV** export & import (5 MB bounded safety cap), and a 1-tap **Insight Timer CSV** migration importer.
+- **Accessibility-First:** Includes **High-Visibility Mode** (designed for glasses-off use), **Visual Bell Pulse**, distinct haptic cues, hands-free voice control, full TalkBack semantics, OS Bold Text & 200% font scaling, `48dp+` touch targets, and Reduce Motion support.
 
 ---
 
@@ -69,7 +75,7 @@ Quiesce is **100% offline-first**. It does **not** request the Android `INTERNET
 | Permission | Purpose | Optional? |
 | :--- | :--- | :--- |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `WAKE_LOCK` | Keeps timer timing accurate and bells/ambient audio smooth while locked | Core |
-| `VIBRATE` | Gentle haptic cues for bells and silent/vibe-only mode | Core |
+| `VIBRATE` | Gentle haptic cues for bells, silent/vibe-only mode, and eyes-free somatic breath pacing | Core |
 | `RECEIVE_BOOT_COMPLETED` | Reschedules your configured reminders & Bell of Mindfulness after device reboot | Core |
 | `POST_NOTIFICATIONS`, `POST_PROMOTED_NOTIFICATIONS` | Ongoing timer / AOD Live Updates, smartwatch bridge, reminders, and Bell of Mindfulness | Optional |
 | `ACCESS_NOTIFICATION_POLICY` | Auto Do Not Disturb during sessions (restores prior DND state afterward) | Optional |
@@ -91,12 +97,12 @@ Read the full [Privacy Policy](PRIVACY_POLICY.md) (or the [HTML version](docs/pr
 
 ```text
 app/src/main/java/com/example/
-├── audio/       # Real-time 32-bit float stereo DSP ambient & bell synthesizers, output routing
-├── data/        # Room entities/DAO, DataStore preferences, JSON/CSV backup, stats, quotes
+├── audio/       # Real-time 32-bit float stereo DSP ambient, gentle-onset bells, custom bell loader, routing
+├── data/        # Room entities/DAO, DataStore preferences, JSON/CSV & Insight Timer import, presence stats, quotes
 ├── health/      # Optional write-only Health Connect Mindfulness integration
-├── reminder/    # Goal-aware Daily Reminder & Bell of Mindfulness schedulers/receivers
+├── reminder/    # Routine-anchored Daily Reminder & scheduled/random Bell of Mindfulness schedulers
 ├── service/     # Foreground MeditationTimerService, DND manager, Quick Settings tile, Watch bridge
-├── ui/          # ViewModel, screens (Timer, History, Settings, Onboarding), local icons, M3 theme
+├── ui/          # ViewModel, screens (Timer, Grounding, History, Settings, Retreat, Onboarding), icons, M3 theme
 ├── voice/       # Voice command parser, App Actions deep-link router, dynamic shortcut publisher
 └── widget/      # Compact & Quote home-screen AppWidgets and updater
 ```
@@ -122,8 +128,13 @@ cd <your-repo>
 # Run all local JVM & Robolectric unit tests
 ./gradlew :app:testDebugUnitTest
 
-# Run offline pure-JVM suites (DSP, voice commands, and reliability regression tests)
-./gradlew :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.VoiceAssistantTest" --tests "com.example.AuditFixesTest"
+# Run offline pure-JVM suites (DSP, breath pacing, voice, consistency, and reliability tests)
+./gradlew :app:testDebugUnitTest \
+  --tests "com.example.ExampleUnitTest" \
+  --tests "com.example.VoiceAssistantTest" \
+  --tests "com.example.AuditFixesTest" \
+  --tests "com.example.PowerFeaturesTest" \
+  --tests "com.example.Tier1And2FeaturesTest"
 ```
 
 > **Note:** No API keys or external services are required to build or run Quiesce.

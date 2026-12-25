@@ -14,8 +14,9 @@ import com.example.MainActivity
 import com.example.R
 import com.example.StillnessApplication
 import com.example.data.local.MeditationSession
-import com.example.data.quotes.ContemplativeQuotes
-import com.example.data.quotes.QuoteTradition
+import com.example.data.model.ConsistencyDisplayMode
+import com.example.data.quotes.QuoteResolver
+import com.example.data.quotes.ResolvedQuote
 import com.example.data.stats.CalendarDay
 import com.example.data.stats.StreakCalculator
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,8 @@ data class WidgetSnapshot(
     val currentStreak: Int,
     val longestStreak: Int,
     val daysLast7: Int = 0,
+    val daysLast30: Int = 0,
+    val weeklyTargetDays: Int = 6,
     val todaySeconds: Int = 0,
     val todayMinutes: Int,
     val dailyGoalSeconds: Int = 10 * 60,
@@ -53,12 +56,14 @@ object StillnessWidgetUpdater {
         sessions: List<MeditationSession>,
         dailyGoalSeconds: Int,
         today: CalendarDay = CalendarDay.today(),
+        weeklyGraceDays: Int = 1,
     ): WidgetSnapshot {
         val clampedGoalSec = dailyGoalSeconds.coerceIn(0, 180 * 60)
         val stats = StreakCalculator.compute(
             sessions = sessions,
             today = today,
             dailyGoalSeconds = clampedGoalSec,
+            weeklyGraceDays = weeklyGraceDays,
         )
         val todaySeconds = stats.sessionsByDay[today].orEmpty().sumOf { it.durationSeconds }
         val todayMinutes = todaySeconds / 60
@@ -67,6 +72,8 @@ object StillnessWidgetUpdater {
             currentStreak = stats.currentStreak,
             longestStreak = stats.longestStreak,
             daysLast7 = stats.daysLast7,
+            daysLast30 = stats.daysLast30,
+            weeklyTargetDays = stats.weeklyTargetDays,
             todaySeconds = todaySeconds,
             todayMinutes = todayMinutes,
             dailyGoalSeconds = clampedGoalSec,
@@ -94,6 +101,7 @@ object StillnessWidgetUpdater {
         if (compactIds.isEmpty() && quoteIds.isEmpty()) return
 
         val sessions = app.repository.getAllSessionsOnce()
+        val personalQuotes = app.repository.getAllPersonalQuotesOnce()
         val prefs = app.preferencesRepository.getPreferencesOnce()
         if (prefs.reminderEnabled) {
             app.reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
@@ -103,11 +111,27 @@ object StillnessWidgetUpdater {
                 intervalMin = prefs.mindfulnessBellIntervalMin,
                 startHour = prefs.mindfulnessBellStartHour,
                 endHour = prefs.mindfulnessBellEndHour,
+                randomEnabled = prefs.mindfulnessBellRandomEnabled,
+                randomCountPerDay = prefs.mindfulnessBellRandomCountPerDay,
             )
         }
         val today = CalendarDay.today()
-        val snapshot = computeSnapshotForSeconds(sessions, prefs.dailyGoalSeconds, today = today)
+        val snapshot = computeSnapshotForSeconds(
+            sessions = sessions,
+            dailyGoalSeconds = prefs.dailyGoalSeconds,
+            today = today,
+            weeklyGraceDays = prefs.weeklyGraceDays,
+        )
         val quoteOffset = prefs.effectiveQuoteOffset(today)
+        val resolvedQuote = QuoteResolver.resolveDisplayQuote(
+            traditions = prefs.quoteTraditions,
+            sourceMode = prefs.quoteSourceMode,
+            personalQuotes = personalQuotes,
+            favoriteBuiltInKeys = prefs.favoriteBuiltInQuoteKeys,
+            pinnedQuoteKey = prefs.pinnedQuoteKey,
+            day = today,
+            offset = quoteOffset,
+        )
 
         compactIds.forEach { id ->
             val options = manager.getAppWidgetOptions(id)
@@ -116,10 +140,8 @@ object StillnessWidgetUpdater {
                 appWidgetId = id,
                 options = options,
                 snapshot = snapshot,
-                quoteTraditions = prefs.quoteTraditions,
-                today = today,
-                quoteOffset = quoteOffset,
-                hideStreak = prefs.hideStreak,
+                resolvedQuote = resolvedQuote,
+                consistencyMode = prefs.consistencyDisplayMode,
                 defaultMode = WidgetDisplayMode.AUTO,
                 providerClass = StillnessCompactWidgetProvider::class.java,
             )
@@ -133,10 +155,8 @@ object StillnessWidgetUpdater {
                 appWidgetId = id,
                 options = options,
                 snapshot = snapshot,
-                quoteTraditions = prefs.quoteTraditions,
-                today = today,
-                quoteOffset = quoteOffset,
-                hideStreak = prefs.hideStreak,
+                resolvedQuote = resolvedQuote,
+                consistencyMode = prefs.consistencyDisplayMode,
                 defaultMode = WidgetDisplayMode.QUOTE,
                 providerClass = StillnessQuoteWidgetProvider::class.java,
             )
@@ -153,6 +173,7 @@ object StillnessWidgetUpdater {
         val app = context.applicationContext as? StillnessApplication ?: return
         val manager = AppWidgetManager.getInstance(context)
         val sessions = app.repository.getAllSessionsOnce()
+        val personalQuotes = app.repository.getAllPersonalQuotesOnce()
         val prefs = app.preferencesRepository.getPreferencesOnce()
         if (prefs.reminderEnabled) {
             app.reminderScheduler.ensureScheduledIfMissing(prefs.reminderHour, prefs.reminderMinute)
@@ -162,11 +183,27 @@ object StillnessWidgetUpdater {
                 intervalMin = prefs.mindfulnessBellIntervalMin,
                 startHour = prefs.mindfulnessBellStartHour,
                 endHour = prefs.mindfulnessBellEndHour,
+                randomEnabled = prefs.mindfulnessBellRandomEnabled,
+                randomCountPerDay = prefs.mindfulnessBellRandomCountPerDay,
             )
         }
         val today = CalendarDay.today()
-        val snapshot = computeSnapshotForSeconds(sessions, prefs.dailyGoalSeconds, today = today)
+        val snapshot = computeSnapshotForSeconds(
+            sessions = sessions,
+            dailyGoalSeconds = prefs.dailyGoalSeconds,
+            today = today,
+            weeklyGraceDays = prefs.weeklyGraceDays,
+        )
         val quoteOffset = prefs.effectiveQuoteOffset(today)
+        val resolvedQuote = QuoteResolver.resolveDisplayQuote(
+            traditions = prefs.quoteTraditions,
+            sourceMode = prefs.quoteSourceMode,
+            personalQuotes = personalQuotes,
+            favoriteBuiltInKeys = prefs.favoriteBuiltInQuoteKeys,
+            pinnedQuoteKey = prefs.pinnedQuoteKey,
+            day = today,
+            offset = quoteOffset,
+        )
         val options = manager.getAppWidgetOptions(appWidgetId)
 
         val views = buildResponsiveViews(
@@ -174,10 +211,8 @@ object StillnessWidgetUpdater {
             appWidgetId = appWidgetId,
             options = options,
             snapshot = snapshot,
-            quoteTraditions = prefs.quoteTraditions,
-            today = today,
-            quoteOffset = quoteOffset,
-            hideStreak = prefs.hideStreak,
+            resolvedQuote = resolvedQuote,
+            consistencyMode = prefs.consistencyDisplayMode,
             defaultMode = defaultMode,
             providerClass = providerClass,
         )
@@ -189,27 +224,23 @@ object StillnessWidgetUpdater {
         appWidgetId: Int,
         options: Bundle,
         snapshot: WidgetSnapshot,
-        quoteTraditions: Set<QuoteTradition>,
-        today: CalendarDay,
-        quoteOffset: Int,
-        hideStreak: Boolean,
+        resolvedQuote: ResolvedQuote?,
+        consistencyMode: ConsistencyDisplayMode,
         defaultMode: WidgetDisplayMode,
         providerClass: Class<*>,
     ): RemoteViews {
         val config = WidgetPrefsStore.load(context, appWidgetId, defaultMode)
-        val compact1x1 = buildCompact1x1(context, snapshot, hideStreak, config)
-        val mediumWide = buildMediumWide(context, snapshot, hideStreak, config)
-        val largeQuote = if (quoteTraditions.isEmpty()) {
+        val compact1x1 = buildCompact1x1(context, snapshot, consistencyMode, config)
+        val mediumWide = buildMediumWide(context, snapshot, consistencyMode, config)
+        val largeQuote = if (resolvedQuote == null) {
             mediumWide
         } else {
             buildLargeQuote(
                 context = context,
                 appWidgetId = appWidgetId,
                 snapshot = snapshot,
-                quoteTraditions = quoteTraditions,
-                today = today,
-                quoteOffset = quoteOffset,
-                hideStreak = hideStreak,
+                resolvedQuote = resolvedQuote,
+                consistencyMode = consistencyMode,
                 config = config,
                 providerClass = providerClass,
             )
@@ -256,14 +287,15 @@ object StillnessWidgetUpdater {
     private fun buildCompact1x1(
         context: Context,
         snapshot: WidgetSnapshot,
-        hideStreak: Boolean,
+        consistencyMode: ConsistencyDisplayMode,
         config: WidgetInstanceConfig,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_compact_1x1)
         applySurface(views, config.surfaceStyle)
 
-        views.setViewVisibility(R.id.widget_flame_icon, if (hideStreak) View.GONE else View.VISIBLE)
-        if (!hideStreak) {
+        val showFlame = consistencyMode == ConsistencyDisplayMode.CLASSIC_STREAK
+        views.setViewVisibility(R.id.widget_flame_icon, if (showFlame) View.VISIBLE else View.GONE)
+        if (showFlame) {
             views.setImageViewResource(
                 R.id.widget_flame_icon,
                 if (snapshot.currentStreak > 0) R.drawable.ic_widget_flame else R.drawable.ic_widget_flame_dim,
@@ -273,15 +305,19 @@ object StillnessWidgetUpdater {
             R.id.widget_goal_icon,
             if (snapshot.dailyGoalMet) R.drawable.ic_widget_goal_met else R.drawable.ic_widget_goal_pending,
         )
-        views.setTextViewText(
-            R.id.widget_current_streak,
-            if (hideStreak) "${snapshot.daysLast7}/7" else snapshot.currentStreak.toString(),
-        )
-        views.setTextViewText(
-            R.id.widget_longest_streak,
-            if (hideStreak) "${snapshot.todayMinutes}m" else snapshot.longestStreak.toString(),
-        )
-        views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot, hideStreak))
+        val primaryText = when (consistencyMode) {
+            ConsistencyDisplayMode.CLASSIC_STREAK -> snapshot.currentStreak.toString()
+            ConsistencyDisplayMode.PRESENCE_AND_GRACE -> "${snapshot.daysLast30}/30"
+            ConsistencyDisplayMode.HIDE_ALL_STATS -> "Sit"
+        }
+        val secondaryText = when (consistencyMode) {
+            ConsistencyDisplayMode.CLASSIC_STREAK -> snapshot.longestStreak.toString()
+            ConsistencyDisplayMode.PRESENCE_AND_GRACE -> "${snapshot.daysLast7}/7w"
+            ConsistencyDisplayMode.HIDE_ALL_STATS -> if (snapshot.dailyGoalMet) "Today ✓" else "Quiesce"
+        }
+        views.setTextViewText(R.id.widget_current_streak, primaryText)
+        views.setTextViewText(R.id.widget_longest_streak, secondaryText)
+        views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot, consistencyMode))
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
         return views
@@ -290,14 +326,15 @@ object StillnessWidgetUpdater {
     private fun buildMediumWide(
         context: Context,
         snapshot: WidgetSnapshot,
-        hideStreak: Boolean,
+        consistencyMode: ConsistencyDisplayMode,
         config: WidgetInstanceConfig,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_medium_wide)
         applySurface(views, config.surfaceStyle)
 
-        views.setViewVisibility(R.id.widget_flame_icon, if (hideStreak) View.GONE else View.VISIBLE)
-        if (!hideStreak) {
+        val showFlame = consistencyMode == ConsistencyDisplayMode.CLASSIC_STREAK
+        views.setViewVisibility(R.id.widget_flame_icon, if (showFlame) View.VISIBLE else View.GONE)
+        if (showFlame) {
             views.setImageViewResource(
                 R.id.widget_flame_icon,
                 if (snapshot.currentStreak > 0) R.drawable.ic_widget_flame else R.drawable.ic_widget_flame_dim,
@@ -305,11 +342,19 @@ object StillnessWidgetUpdater {
         }
         views.setTextViewText(
             R.id.widget_current_streak,
-            if (hideStreak) "${snapshot.daysLast7}/7d" else "${snapshot.currentStreak}d",
+            when (consistencyMode) {
+                ConsistencyDisplayMode.CLASSIC_STREAK -> "${snapshot.currentStreak}d"
+                ConsistencyDisplayMode.PRESENCE_AND_GRACE -> "${snapshot.daysLast30}/30d"
+                ConsistencyDisplayMode.HIDE_ALL_STATS -> "Quiesce"
+            },
         )
         views.setTextViewText(
             R.id.widget_longest_streak,
-            if (hideStreak) "${snapshot.todayMinutes}m today" else "${snapshot.longestStreak}d",
+            when (consistencyMode) {
+                ConsistencyDisplayMode.CLASSIC_STREAK -> "${snapshot.longestStreak}d"
+                ConsistencyDisplayMode.PRESENCE_AND_GRACE -> "${snapshot.daysLast7}/7 this wk"
+                ConsistencyDisplayMode.HIDE_ALL_STATS -> "Contemplative Timer"
+            },
         )
 
         views.setInt(
@@ -321,8 +366,15 @@ object StillnessWidgetUpdater {
             R.id.widget_goal_icon,
             if (snapshot.dailyGoalMet) R.drawable.ic_widget_goal_met else R.drawable.ic_widget_goal_pending,
         )
-        views.setTextViewText(R.id.widget_goal_label, formatGoalLabel(snapshot))
-        views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot, hideStreak))
+        views.setTextViewText(
+            R.id.widget_goal_label,
+            if (consistencyMode == ConsistencyDisplayMode.HIDE_ALL_STATS) {
+                if (snapshot.dailyGoalMet) "Practiced" else "Open"
+            } else {
+                formatGoalLabel(snapshot)
+            },
+        )
+        views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot, consistencyMode))
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
         return views
@@ -332,18 +384,17 @@ object StillnessWidgetUpdater {
         context: Context,
         appWidgetId: Int,
         snapshot: WidgetSnapshot,
-        quoteTraditions: Set<QuoteTradition>,
-        today: CalendarDay,
-        quoteOffset: Int,
-        hideStreak: Boolean,
+        resolvedQuote: ResolvedQuote,
+        consistencyMode: ConsistencyDisplayMode,
         config: WidgetInstanceConfig,
         providerClass: Class<*>,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_large_quote)
         applySurface(views, config.surfaceStyle)
 
-        views.setViewVisibility(R.id.widget_flame_icon, if (hideStreak) View.GONE else View.VISIBLE)
-        if (!hideStreak) {
+        val showFlame = consistencyMode == ConsistencyDisplayMode.CLASSIC_STREAK
+        views.setViewVisibility(R.id.widget_flame_icon, if (showFlame) View.VISIBLE else View.GONE)
+        if (showFlame) {
             views.setImageViewResource(
                 R.id.widget_flame_icon,
                 if (snapshot.currentStreak > 0) R.drawable.ic_widget_flame else R.drawable.ic_widget_flame_dim,
@@ -351,11 +402,19 @@ object StillnessWidgetUpdater {
         }
         views.setTextViewText(
             R.id.widget_current_streak,
-            if (hideStreak) "${snapshot.daysLast7}/7d" else "${snapshot.currentStreak}d",
+            when (consistencyMode) {
+                ConsistencyDisplayMode.CLASSIC_STREAK -> "${snapshot.currentStreak}d"
+                ConsistencyDisplayMode.PRESENCE_AND_GRACE -> "${snapshot.daysLast30}/30d"
+                ConsistencyDisplayMode.HIDE_ALL_STATS -> "Quiesce"
+            },
         )
         views.setTextViewText(
             R.id.widget_longest_streak,
-            if (hideStreak) "Past 7 days" else "Best ${snapshot.longestStreak}d",
+            when (consistencyMode) {
+                ConsistencyDisplayMode.CLASSIC_STREAK -> "Best ${snapshot.longestStreak}d"
+                ConsistencyDisplayMode.PRESENCE_AND_GRACE -> "${snapshot.daysLast7}/7 this wk"
+                ConsistencyDisplayMode.HIDE_ALL_STATS -> "Quiet Practice"
+            },
         )
 
         views.setInt(
@@ -367,42 +426,53 @@ object StillnessWidgetUpdater {
             R.id.widget_goal_icon,
             if (snapshot.dailyGoalMet) R.drawable.ic_widget_goal_met else R.drawable.ic_widget_goal_pending,
         )
-        views.setTextViewText(R.id.widget_goal_label, formatGoalLabel(snapshot))
-
-        val quote = ContemplativeQuotes.quoteForDay(
-            traditions = quoteTraditions,
-            day = today,
-            offset = quoteOffset,
+        views.setTextViewText(
+            R.id.widget_goal_label,
+            if (consistencyMode == ConsistencyDisplayMode.HIDE_ALL_STATS) {
+                if (snapshot.dailyGoalMet) "Practiced" else "Open"
+            } else {
+                formatGoalLabel(snapshot)
+            },
         )
-        if (quote != null) {
-            views.setTextViewText(R.id.widget_quote_text, "“${quote.text}”")
-            views.setTextViewText(R.id.widget_quote_source, "— ${quote.source}")
-            views.setContentDescription(
-                R.id.widget_root,
-                "${buildWidgetAccessibilitySummary(snapshot, hideStreak)} Quote: ${quote.text}, from ${quote.source}.",
-            )
-        } else {
-            views.setContentDescription(R.id.widget_root, buildWidgetAccessibilitySummary(snapshot, hideStreak))
-        }
+
+        val quote = resolvedQuote.quote
+        views.setTextViewText(R.id.widget_quote_text, "“${quote.text}”")
+        views.setTextViewText(
+            R.id.widget_quote_source,
+            if (resolvedQuote.isPinned) "— ${quote.source} · Pinned" else "— ${quote.source}",
+        )
+        views.setContentDescription(
+            R.id.widget_root,
+            "${buildWidgetAccessibilitySummary(snapshot, consistencyMode)} Quote: ${quote.text}, from ${quote.source}.",
+        )
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
 
-        val nextIntent = Intent(context, providerClass).apply {
-            action = ACTION_NEXT_QUOTE
-            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-        }
-        val nextPending = PendingIntent.getBroadcast(
-            context,
-            appWidgetId + 70_000,
-            nextIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        views.setViewVisibility(
+            R.id.widget_next_quote_btn,
+            if (resolvedQuote.isPinned) View.GONE else View.VISIBLE,
         )
-        views.setOnClickPendingIntent(R.id.widget_next_quote_btn, nextPending)
+        if (!resolvedQuote.isPinned) {
+            val nextIntent = Intent(context, providerClass).apply {
+                action = ACTION_NEXT_QUOTE
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            }
+            val nextPending = PendingIntent.getBroadcast(
+                context,
+                appWidgetId + 70_000,
+                nextIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            views.setOnClickPendingIntent(R.id.widget_next_quote_btn, nextPending)
+        }
 
         return views
     }
 
-    private fun buildWidgetAccessibilitySummary(snapshot: WidgetSnapshot, hideStreak: Boolean): String {
+    private fun buildWidgetAccessibilitySummary(
+        snapshot: WidgetSnapshot,
+        consistencyMode: ConsistencyDisplayMode,
+    ): String {
         val goalStatus = when {
             snapshot.dailyGoalMet -> "Daily goal met."
             snapshot.dailyGoalSeconds <= 0 -> "Not yet meditated today."
@@ -411,10 +481,13 @@ object StillnessWidgetUpdater {
             else ->
                 "${snapshot.todayMinutes} of ${StreakCalculator.formatGoalShort(snapshot.dailyGoalSeconds)} daily goal completed."
         }
-        return if (hideStreak) {
-            "Quiesce contemplative timer widget. Practiced ${snapshot.daysLast7} of the last 7 days. $goalStatus"
-        } else {
-            "Quiesce contemplative timer widget. Current streak ${snapshot.currentStreak} days. Longest streak ${snapshot.longestStreak} days. $goalStatus"
+        return when (consistencyMode) {
+            ConsistencyDisplayMode.HIDE_ALL_STATS ->
+                "Quiesce contemplative timer widget."
+            ConsistencyDisplayMode.PRESENCE_AND_GRACE ->
+                "Quiesce contemplative timer widget. Practiced ${snapshot.daysLast30} of the last 30 days, ${snapshot.daysLast7} of the last 7 days. $goalStatus"
+            ConsistencyDisplayMode.CLASSIC_STREAK ->
+                "Quiesce contemplative timer widget. Current streak ${snapshot.currentStreak} days. Longest streak ${snapshot.longestStreak} days. $goalStatus"
         }
     }
 

@@ -125,7 +125,7 @@
       <p class="eyebrow">Quiesce — Contemplative Timer</p>
       <h1>Privacy Policy</h1>
       <p class="meta">
-        Effective Date: December 22, 2026 &middot; Package: <code>com.aistudio.stillness.kvrxmp</code>
+        Effective Date: December 25, 2026 &middot; Package: <code>com.aistudio.stillness.kvrxmp</code>
       </p>
     </header>
 
@@ -143,8 +143,9 @@
     <h2>1. Data Stored Locally on Your Device</h2>
     <p>To provide timer functionality and track your personal practice, Quiesce stores the following information <strong>locally on your device</strong> (using Android's local Room database and Jetpack DataStore):</p>
     <ul>
-      <li><strong>Practice Session History:</strong> Session start time, duration, preset name, optional practice tags, and any optional session notes you choose to enter.</li>
-      <li><strong>Custom Presets &amp; Preferences:</strong> Your saved timer profiles, multi-stage session sequences, bell and ambient sound settings, volume levels, quote tradition preferences, daily goal, reminder schedule, and display or accessibility preferences.</li>
+      <li><strong>Practice Session History:</strong> Session start time, timezone-safe civil date and UTC offset, duration, preset name, optional practice tags, optional neutral post-sit affect tags (<em>Settled</em>, <em>Restless</em>, <em>Clear</em>, <em>Heavy</em>, <em>Grateful</em>), and any optional session notes you choose to enter.</li>
+      <li><strong>Custom Presets, Retreats, Quotes &amp; Preferences:</strong> Your saved timer profiles, multi-stage session sequences, breath-pacer timings, optional opening/closing text frames, retreat schedules, custom or favorited quotes, bell and ambient sound settings, volume levels, routine anchor text, reminder and Bell of Mindfulness schedules, and display or accessibility preferences.</li>
+      <li><strong>Optional Imported Custom Bell Audio:</strong> If you choose to import a local <code>.wav</code>, <code>.ogg</code>, or <code>.flac</code> bell via Android's system file picker (Storage Access Framework), a copy is stored strictly inside Quiesce's private local app storage for offline playback without requesting broad storage permissions.</li>
     </ul>
     <p>Quiesce does not transmit any of this data off your device. The app does not request the Android <code>INTERNET</code> permission.</p>
 
@@ -161,7 +162,7 @@
     <h2>3. Backups &amp; Manual Exports</h2>
     <ul>
       <li><strong>Android Auto Backup:</strong> Quiesce supports standard Android Auto Backup for your local database and preferences. If you have Android device backup enabled in your phone's system settings, Android may automatically back up your app data to your private Google Drive account in accordance with Google's Privacy Policy. The developer has no access to your backups.</li>
-      <li><strong>Manual Export &amp; Import (JSON / CSV):</strong> You may export or import your practice history and settings using Android's standard system file picker (Storage Access Framework). Exported files are saved strictly to the location you choose and are never uploaded by Quiesce.</li>
+      <li><strong>Manual Export &amp; Import (JSON / CSV / Insight Timer CSV):</strong> You may export or import your practice history, presets, and settings—or migrate historical sessions from an Insight Timer CSV export—using Android's standard system file picker (Storage Access Framework). All file parsing happens strictly on your device; exported files are saved only to the location you choose and are never uploaded by Quiesce.</li>
     </ul>
 
     <h2>4. Android Permissions Explained</h2>
@@ -170,7 +171,7 @@
       <li><strong>Foreground Service &amp; Wake Lock</strong> (<code>FOREGROUND_SERVICE</code>, <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code>, <code>WAKE_LOCK</code>): Keeps the timer accurate and plays bells and ambient audio smoothly while your screen is dimmed or locked.</li>
       <li><strong>Notifications</strong> (<code>POST_NOTIFICATIONS</code>, <code>POST_PROMOTED_NOTIFICATIONS</code>): Displays optional ongoing timer countdown notifications, optional daily practice reminders, and optional daytime Bell of Mindfulness alerts that you configure.</li>
       <li><strong>Restart Scheduling</strong> (<code>RECEIVE_BOOT_COMPLETED</code>): Automatically reschedules your optional daily reminder and Bell of Mindfulness after a device restart.</li>
-      <li><strong>Vibration</strong> (<code>VIBRATE</code>): Provides optional gentle haptic cues for bell strikes.</li>
+      <li><strong>Vibration</strong> (<code>VIBRATE</code>): Provides optional gentle haptic cues for bell strikes and eyes-free somatic breath pacing.</li>
       <li><strong>Do Not Disturb Access</strong> (<code>ACCESS_NOTIFICATION_POLICY</code>): Optional, user-enabled feature that silences distractions during a session and automatically restores your previous Do Not Disturb state when the session ends.</li>
       <li><strong>Health Connect Mindfulness</strong> (<code>health.WRITE_MINDFULNESS</code>): Optional, write-only sync of completed meditation sessions to Android Health Connect.</li>
     </ul>

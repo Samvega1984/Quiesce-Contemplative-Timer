@@ -63,7 +63,7 @@ internal fun QuickOptionsStatusPill(
     val highVisActive = preferences.highVisibilityMode
     val silentActive = preferences.silentMode
     val headphonesOnlyActive = preferences.headphonesOnlyAudio
-    val breathActive = preferences.breathPacerEnabled
+    val breathActive = activePreset.effectiveBreathPacer(preferences.breathPacerEnabled)
 
     val activeIcons = buildList<Pair<ImageVector, String>> {
         if (dndActive) add(AppIcons.DoNotDisturbOn to "Auto Do Not Disturb")
@@ -154,6 +154,7 @@ internal fun QuickSitOptionsSheet(
     val dndActive = effectiveDnd && hasDndPermission
     val effectiveAwake = activePreset.effectiveKeepScreenAwake(preferences.keepScreenAwake)
     val effectiveOvertime = activePreset.effectiveOvertime(preferences.overtimeEnabled)
+    val effectiveBreath = activePreset.effectiveBreathPacer(preferences.breathPacerEnabled)
 
     Column(
         modifier = Modifier
@@ -283,12 +284,17 @@ internal fun QuickSitOptionsSheet(
             QuickOptionTile(
                 icon = AppIcons.Air,
                 title = "Breath Halo",
-                status = if (preferences.breathPacerEnabled) {
-                    "${preferences.breathInhaleSec}s / ${preferences.breathExhaleSec}s"
-                } else {
-                    "Off"
+                status = when {
+                    activePreset.hasBreathCycleTarget ->
+                        "${activePreset.breathCycleCount} breaths · Auto"
+                    effectiveBreath && activePreset.breathPacerEnabled != null ->
+                        "${preferences.breathCadence.compactLabel} · Profile"
+                    effectiveBreath -> preferences.breathCadence.compactLabel
+                    activePreset.breathPacerEnabled != null -> "Off · Profile"
+                    else -> "Off"
                 },
-                active = preferences.breathPacerEnabled,
+                active = effectiveBreath,
+                enabled = !activePreset.hasBreathCycleTarget,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onToggleBreathPacer()
@@ -335,21 +341,25 @@ private fun QuickOptionTile(
 ) {
     val highVis = LocalHighVisibilityMode.current
     val containerColor = when {
+        !enabled && active -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
         !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
         active -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (highVis) 0.92f else 0.55f)
     }
     val borderColor = when {
+        !enabled && active -> MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.75f else 0.45f)
         !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
         active -> MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.85f else 0.55f)
         else -> MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.75f else 0.45f)
     }
     val iconAndTitleColor = when {
+        !enabled && active -> MaterialTheme.colorScheme.primary
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
         active -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurface
     }
     val statusColor = when {
+        !enabled && active -> MaterialTheme.colorScheme.onSurface
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
         active -> MaterialTheme.colorScheme.onSurface
         else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -370,6 +380,7 @@ private fun QuickOptionTile(
             )
             .semantics(mergeDescendants = true) {
                 stateDescription = when {
+                    !enabled && active -> "Always on, $status"
                     !enabled -> "Unavailable, $status"
                     active -> "On, $status"
                     else -> "Off, $status"

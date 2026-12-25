@@ -12,6 +12,9 @@ enum class VoiceDestination {
     TIMER,
     HISTORY,
     SETTINGS,
+    RETREAT,
+    QUOTES,
+    GROUNDING,
 }
 
 /**
@@ -101,6 +104,23 @@ object VoiceCommandParser {
         "practice", "timer", "breathing", "breath", "stillness", "contemplation", "contemplative",
         "quiet", "calm", "yoga", "zen", "relaxation", "minute", "minutes", "min", "mins", "hour",
         "hours", "hr", "hrs", "second", "seconds", "sec", "secs", "half", "quarter", "and",
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+        "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+        "eighty", "ninety", "hundred",
+    )
+
+    private val ONES_WORDS = mapOf(
+        "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+        "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10,
+        "eleven" to 11, "twelve" to 12, "thirteen" to 13, "fourteen" to 14,
+        "fifteen" to 15, "sixteen" to 16, "seventeen" to 17, "eighteen" to 18,
+        "nineteen" to 19,
+    )
+
+    private val TENS_WORDS = mapOf(
+        "twenty" to 20, "thirty" to 30, "forty" to 40, "fifty" to 50,
+        "sixty" to 60, "seventy" to 70, "eighty" to 80, "ninety" to 90,
     )
 
     fun parseIntent(intent: Intent?): VoiceCommand? {
@@ -256,20 +276,38 @@ object VoiceCommandParser {
 
         val lower = text.lowercase()
 
-        // 3. Natural spoken idioms
+        // 3. Natural spoken idioms (checked before number-word normalization)
+        if (lower.contains("an hour and a half") ||
+            lower.contains("one hour and a half") ||
+            lower.contains("1 hour and a half") ||
+            lower.contains("one and a half hour") ||
+            lower.contains("1 and a half hour")
+        ) {
+            return 90 * 60
+        }
+        if (lower.contains("two and a half hour") ||
+            lower.contains("2 and a half hour") ||
+            lower.contains("two hours and a half") ||
+            lower.contains("2 hours and a half")
+        ) {
+            return 150 * 60
+        }
         if (lower.contains("half hour") || lower.contains("half an hour")) {
             return 30 * 60
         }
         if (lower.contains("quarter hour") || lower.contains("quarter of an hour")) {
             return 15 * 60
         }
+
+        val normalized = normalizeSpokenNumbers(lower)
+
         if (lower.contains("an hour") || lower.contains("one hour")) {
-            val extraMins = SPOKEN_MINUTES_REGEX.find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val extraMins = SPOKEN_MINUTES_REGEX.find(normalized)?.groupValues?.get(1)?.toIntOrNull() ?: 0
             return (3_600 + extraMins * 60).coerceIn(MIN_DURATION_SEC, MAX_DURATION_SEC)
         }
 
         // 4. Combined "X hours Y minutes"
-        SPOKEN_HOURS_MINUTES_REGEX.find(lower)?.let { match ->
+        SPOKEN_HOURS_MINUTES_REGEX.find(normalized)?.let { match ->
             val hours = match.groupValues[1].toIntOrNull() ?: 0
             val minutes = match.groupValues[2].toIntOrNull() ?: 0
             val total = hours * 3_600 + minutes * 60
@@ -277,25 +315,87 @@ object VoiceCommandParser {
         }
 
         // 5. Hours only (supports "1.5 hours")
-        SPOKEN_HOURS_REGEX.find(lower)?.let { match ->
+        SPOKEN_HOURS_REGEX.find(normalized)?.let { match ->
             val hours = match.groupValues[1].toDoubleOrNull() ?: 0.0
             val total = (hours * 3_600.0).toInt()
             if (total > 0) return total.coerceIn(MIN_DURATION_SEC, MAX_DURATION_SEC)
         }
 
-        // 6. Minutes only (e.g., "20 minute meditation", "15 mins")
-        SPOKEN_MINUTES_REGEX.find(lower)?.let { match ->
+        // 6. Minutes only (e.g., "20 minute meditation", "fifteen mins", "twenty-five minutes")
+        SPOKEN_MINUTES_REGEX.find(normalized)?.let { match ->
             val minutes = match.groupValues[1].toIntOrNull() ?: 0
             if (minutes > 0) return (minutes * 60).coerceIn(MIN_DURATION_SEC, MAX_DURATION_SEC)
         }
 
         // 7. Seconds only (clamped to minimum 1 minute session)
-        SPOKEN_SECONDS_REGEX.find(lower)?.let { match ->
+        SPOKEN_SECONDS_REGEX.find(normalized)?.let { match ->
             val seconds = match.groupValues[1].toIntOrNull() ?: 0
             if (seconds > 0) return seconds.coerceIn(MIN_DURATION_SEC, MAX_DURATION_SEC)
         }
 
         return null
+    }
+
+    /**
+     * Converts common English spoken number words (e.g. `"fifteen"`, `"twenty-five"`,
+     * `"forty five"`, `"one hundred twenty"`) into numeric digits completely offline so
+     * on-device speech recognition outputs parse identically to numeric strings.
+     */
+    internal fun normalizeSpokenNumbers(lower: String): String {
+        val rawTokens = lower.replace('-', ' ').split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (rawTokens.isEmpty()) return lower
+        val out = ArrayList<String>(rawTokens.size)
+        var i = 0
+        while (i < rawTokens.size) {
+            val word = rawTokens[i]
+            val ones = ONES_WORDS[word]
+            val tens = TENS_WORDS[word]
+            when {
+                // "one hundred [and] [twenty] [five]"
+                ones != null && ones in 1..9 && i + 1 < rawTokens.size && rawTokens[i + 1] == "hundred" -> {
+                    var value = ones * 100
+                    var next = i + 2
+                    if (next < rawTokens.size && rawTokens[next] == "and") next++
+                    val remTens = if (next < rawTokens.size) TENS_WORDS[rawTokens[next]] else null
+                    val remOnes = if (next < rawTokens.size) ONES_WORDS[rawTokens[next]] else null
+                    if (remTens != null) {
+                        value += remTens
+                        next++
+                        val tailOnes = if (next < rawTokens.size) ONES_WORDS[rawTokens[next]] else null
+                        if (tailOnes != null && tailOnes in 1..9) {
+                            value += tailOnes
+                            next++
+                        }
+                    } else if (remOnes != null) {
+                        value += remOnes
+                        next++
+                    }
+                    out.add(value.toString())
+                    i = next
+                }
+                // "twenty five", "forty five"
+                tens != null -> {
+                    var value = tens
+                    var next = i + 1
+                    val tailOnes = if (next < rawTokens.size) ONES_WORDS[rawTokens[next]] else null
+                    if (tailOnes != null && tailOnes in 1..9) {
+                        value += tailOnes
+                        next++
+                    }
+                    out.add(value.toString())
+                    i = next
+                }
+                ones != null -> {
+                    out.add(ones.toString())
+                    i++
+                }
+                else -> {
+                    out.add(word)
+                    i++
+                }
+            }
+        }
+        return out.joinToString(" ")
     }
 
     /**
@@ -335,11 +435,41 @@ object VoiceCommandParser {
     }
 
     /**
+     * Returns `true` when spoken text is a generic request to open Retreat Mode / Retreat Planner
+     * rather than a custom saved meditation profile name.
+     */
+    fun isRetreatNavigationQuery(raw: String?): Boolean {
+        val text = raw?.lowercase()?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val tokens = tokenizeAll(text)
+        if ("retreat" !in tokens && "retreats" !in tokens) return false
+        val allowed = setOf(
+            "retreat", "retreats", "my", "a", "the", "open", "start", "begin", "launch",
+            "plan", "planner", "schedule", "day", "mode", "quiesce", "session", "meditation",
+        )
+        return tokens.all { it in allowed }
+    }
+
+    /**
      * Maps spoken `OPEN_APP_FEATURE` text to a Quiesce screen.
      */
     fun parseDestination(raw: String?): VoiceDestination {
         val text = raw?.lowercase()?.trim().orEmpty()
         return when {
+            text.contains("ground") ||
+                text.contains("calm down") ||
+                text.contains("overwhelm") ||
+                text.contains("anxious") ||
+                text.contains("anxiety") -> VoiceDestination.GROUNDING
+
+            text.contains("retreat") -> VoiceDestination.RETREAT
+
+            text.contains("quote") ||
+                text.contains("sanctuary") ||
+                text.contains("wisdom") ||
+                text.contains("reading") ||
+                text.contains("reflection") ||
+                text.contains("passage") -> VoiceDestination.QUOTES
+
             text.contains("history") ||
                 text.contains("log") ||
                 text.contains("stat") ||

@@ -588,4 +588,64 @@ class ExampleRobolectricTest {
         assertEquals(null, com.example.data.quotes.ContemplativeQuotes.quoteForDay(emptySet()))
         assertEquals(true, com.example.data.quotes.ContemplativeQuotes.quoteForDay(selected) != null)
     }
+
+    @Test
+    fun `json and csv backup preserve affect tags breath cycle counts routine anchors and random bells`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val backupManager = com.example.data.backup.BackupManager(context)
+
+        val session = MeditationSession(
+            startTimestamp = 1750000000000L,
+            durationSeconds = 900,
+            presetName = "Morning Coherent",
+            notes = "Clear mind after tea",
+            tags = "Breath",
+            affectTag = "Settled",
+            localDateIso = "2025-06-15",
+            utcOffsetMinutes = -420,
+        )
+        val preset = com.example.data.local.MeditationPreset(
+            name = "Morning Coherent",
+            durationSec = 900,
+            breathCycleCount = 30,
+        )
+        val prefs = com.example.data.preferences.UserPreferences(
+            reminderRoutineAnchor = "pour morning coffee",
+            mindfulnessBellRandomEnabled = true,
+            mindfulnessBellRandomCountPerDay = 4,
+        )
+
+        // JSON round-trip
+        val exportedJson = backupManager.buildExportJson(
+            sessions = listOf(session),
+            presets = listOf(preset),
+            preferences = prefs,
+        ).toString()
+        val parsedJson = backupManager.parseImportContent(
+            content = exportedJson,
+            existingSessions = emptyList(),
+            existingPresets = emptyList(),
+        )
+        assertEquals(1, parsedJson.sessionsToInsert.size)
+        assertEquals("Settled", parsedJson.sessionsToInsert.single().affectTag)
+        assertEquals(1, parsedJson.presetsToInsert.size)
+        assertEquals(30, parsedJson.presetsToInsert.single().breathCycleCount)
+        assertEquals("pour morning coffee", parsedJson.preferences?.reminderRoutineAnchor)
+        assertEquals(true, parsedJson.preferences?.mindfulnessBellRandomEnabled)
+        assertEquals(4, parsedJson.preferences?.mindfulnessBellRandomCountPerDay)
+
+        // CSV round-trip (9-column Quiesce format including affect_tag)
+        val csv = buildString {
+            appendLine("start_timestamp,date_iso,duration_seconds,duration_minutes,preset_name,notes,tags,local_date_iso,affect_tag")
+            appendLine("1750086400000,2025-06-16T08:00:00Z,600,10.0,Evening Sit,Quiet room,Stillness,2025-06-16,Grateful")
+        }
+        val parsedCsv = backupManager.parseImportContent(
+            content = csv,
+            existingSessions = emptyList(),
+            existingPresets = emptyList(),
+        )
+        assertEquals(1, parsedCsv.sessionsToInsert.size)
+        assertEquals("Grateful", parsedCsv.sessionsToInsert.single().affectTag)
+        assertEquals("2025-06-16", parsedCsv.sessionsToInsert.single().localDateIso)
+    }
 }
