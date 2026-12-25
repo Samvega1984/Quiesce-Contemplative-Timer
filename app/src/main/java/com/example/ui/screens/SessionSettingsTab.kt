@@ -39,10 +39,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
@@ -413,30 +415,34 @@ internal fun LazyListScope.sessionSettingsItems(
                 onRemoveCustomBell = onRemoveCustomBell,
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "Starting Bell Strikes",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(1, 2, 3).forEach { count ->
-                    FilterChip(
-                        selected = preset.startBellStrikes == count,
-                        onClick = {
-                            onUpdatePreset(preset.copy(startBellStrikes = count))
-                        },
-                        label = { Text(if (count == 1) "1 strike" else "$count strikes") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        modifier = Modifier.testTag("start_strikes_${count}"),
+            AnimatedVisibility(visible = preset.startBellEnum != BellSound.NONE) {
+                Column {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Starting Bell Strikes",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(1, 2, 3).forEach { count ->
+                            FilterChip(
+                                selected = preset.startBellStrikes == count,
+                                onClick = {
+                                    onUpdatePreset(preset.copy(startBellStrikes = count))
+                                },
+                                label = { Text(if (count == 1) "1 strike" else "$count strikes") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                ),
+                                modifier = Modifier.testTag("start_strikes_${count}"),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -453,34 +459,40 @@ internal fun LazyListScope.sessionSettingsItems(
                 customBellName = prefs.customBellName,
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "Ending Bell Strikes",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(1, 2, 3).forEach { count ->
-                    FilterChip(
-                        selected = preset.endBellStrikes == count,
-                        onClick = {
-                            onUpdatePreset(preset.copy(endBellStrikes = count))
-                        },
-                        label = { Text(if (count == 1) "1 strike" else "$count strikes") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        modifier = Modifier.testTag("end_strikes_${count}"),
+            AnimatedVisibility(visible = preset.endBellEnum != BellSound.NONE) {
+                Column {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Ending Bell Strikes",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(1, 2, 3).forEach { count ->
+                            FilterChip(
+                                selected = preset.endBellStrikes == count,
+                                onClick = {
+                                    onUpdatePreset(preset.copy(endBellStrikes = count))
+                                },
+                                label = { Text(if (count == 1) "1 strike" else "$count strikes") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                ),
+                                modifier = Modifier.testTag("end_strikes_${count}"),
+                            )
+                        }
+                    }
                 }
             }
 
-            if (preset.startBellStrikes > 1 || preset.endBellStrikes > 1) {
+            val hasMultiStrikes = (preset.startBellEnum != BellSound.NONE && preset.startBellStrikes > 1) ||
+                (preset.endBellEnum != BellSound.NONE && preset.endBellStrikes > 1)
+            if (hasMultiStrikes) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -596,13 +608,6 @@ internal fun LazyListScope.sessionSettingsItems(
                         Icon(Icons.Rounded.Add, contentDescription = "Increase strike interval")
                     }
                 }
-            } else {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Choose 2 or 3 strikes above to customize the pause between strikes.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
 
             if (!preset.isFreeSit) {
@@ -960,22 +965,49 @@ internal fun LazyListScope.sessionSettingsItems(
         var ritualExpanded by remember(preset.id) {
             mutableStateOf(preset.hasRitualFrames)
         }
-        var openingDraft by remember(preset.id, preset.openingText) {
-            mutableStateOf(preset.openingText)
+        val latestPreset by rememberUpdatedState(preset)
+        val latestOnUpdatePreset by rememberUpdatedState(onUpdatePreset)
+        var openingDraft by remember(preset.id) { mutableStateOf(preset.openingText) }
+        var closingDraft by remember(preset.id) { mutableStateOf(preset.closingText) }
+        var lastCommittedOpening by remember(preset.id) { mutableStateOf(preset.openingText) }
+        var lastCommittedClosing by remember(preset.id) { mutableStateOf(preset.closingText) }
+        LaunchedEffect(preset.openingText) {
+            if (preset.openingText != lastCommittedOpening && openingDraft == lastCommittedOpening) {
+                openingDraft = preset.openingText
+            }
+            lastCommittedOpening = preset.openingText
         }
-        var closingDraft by remember(preset.id, preset.closingText) {
-            mutableStateOf(preset.closingText)
+        LaunchedEffect(preset.closingText) {
+            if (preset.closingText != lastCommittedClosing && closingDraft == lastCommittedClosing) {
+                closingDraft = preset.closingText
+            }
+            lastCommittedClosing = preset.closingText
         }
-        LaunchedEffect(openingDraft) {
-            if (openingDraft != preset.openingText) {
+        LaunchedEffect(openingDraft, closingDraft) {
+            val trimmedOpen = openingDraft.take(160)
+            val trimmedClose = closingDraft.take(160)
+            if (trimmedOpen != latestPreset.openingText || trimmedClose != latestPreset.closingText) {
                 delay(400L)
-                onUpdatePreset(preset.copy(openingText = openingDraft.take(160)))
+                val current = latestPreset
+                if (trimmedOpen != current.openingText || trimmedClose != current.closingText) {
+                    lastCommittedOpening = trimmedOpen
+                    lastCommittedClosing = trimmedClose
+                    latestOnUpdatePreset(
+                        current.copy(openingText = trimmedOpen, closingText = trimmedClose)
+                    )
+                }
             }
         }
-        LaunchedEffect(closingDraft) {
-            if (closingDraft != preset.closingText) {
-                delay(400L)
-                onUpdatePreset(preset.copy(closingText = closingDraft.take(160)))
+        DisposableEffect(preset.id) {
+            onDispose {
+                val current = latestPreset
+                val trimmedOpen = openingDraft.take(160)
+                val trimmedClose = closingDraft.take(160)
+                if (trimmedOpen != current.openingText || trimmedClose != current.closingText) {
+                    latestOnUpdatePreset(
+                        current.copy(openingText = trimmedOpen, closingText = trimmedClose)
+                    )
+                }
             }
         }
 

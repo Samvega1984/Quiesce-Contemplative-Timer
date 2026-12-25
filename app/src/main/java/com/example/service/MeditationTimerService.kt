@@ -159,7 +159,7 @@ class MeditationTimerService : Service() {
             if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
             serviceScope.launch {
                 val phase = TimerStateHolder.state.value.phase
-                if (!isEffectivelySilent() && (phase == TimerPhase.RUNNING || phase == TimerPhase.WARMUP || phase == TimerPhase.OVERTIME)) {
+                if (!isEffectivelySilent() && (phase == TimerPhase.RUNNING || phase == TimerPhase.WARMUP || phase == TimerPhase.COOLOFF || phase == TimerPhase.OVERTIME)) {
                     autoResumeOnFocusGain = false
                     app.audioEngine.fadeOutBells()
                     app.audioEngine.stopAmbient()
@@ -1093,7 +1093,11 @@ class MeditationTimerService : Service() {
                             currentStageIndex = stageIdx,
                             stageRemainingMillis = stageRemMs,
                             activeAmbientSoundId = currentActiveAmbient.id,
-                            stageBreathPacerOverride = preset.stages.getOrNull(stageIdx)?.breathPacerEnabled,
+                            stageBreathPacerOverride = if (preset.hasBreathCycleTarget) {
+                                true
+                            } else {
+                                preset.stages.getOrNull(stageIdx)?.breathPacerEnabled
+                            },
                         )
                     }
 
@@ -1684,6 +1688,7 @@ class MeditationTimerService : Service() {
                 // Incoming/active phone call or assistant that broke through DND (or DND off)
                 if (currentPhase == TimerPhase.RUNNING ||
                     currentPhase == TimerPhase.WARMUP ||
+                    currentPhase == TimerPhase.COOLOFF ||
                     currentPhase == TimerPhase.OVERTIME
                 ) {
                     autoResumeOnFocusGain = true
@@ -1696,6 +1701,7 @@ class MeditationTimerService : Service() {
                 hasAudioFocus = false
                 if (currentPhase == TimerPhase.RUNNING ||
                     currentPhase == TimerPhase.WARMUP ||
+                    currentPhase == TimerPhase.COOLOFF ||
                     currentPhase == TimerPhase.OVERTIME
                 ) {
                     autoResumeOnFocusGain = false

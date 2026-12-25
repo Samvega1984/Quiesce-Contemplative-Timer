@@ -110,6 +110,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class HistoryListFilter { DAY, RECENT, NOTES }
+private enum class HistoryCalendarView { CALENDAR, HEATMAP }
 private enum class HistoryTimeframeFilter(val label: String) {
     ALL("All time"),
     LAST_30("30 days"),
@@ -137,6 +138,7 @@ fun HistoryScreen(
     var displayMonth by rememberSaveable { mutableIntStateOf(today.month) }
     var selectedDay by remember { mutableStateOf(today) }
     var listFilter by rememberSaveable { mutableStateOf(HistoryListFilter.DAY) }
+    var calendarView by rememberSaveable { mutableStateOf(HistoryCalendarView.CALENDAR) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedTagFilter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -477,81 +479,139 @@ fun HistoryScreen(
                         }
                     }
 
-                    // 12-week low-contrast monochrome OLED Presence Heatmap
-                    if (stats.heatmapWeeks.isNotEmpty()) {
-                        item(key = "presence_heatmap") {
-                            PresenceHeatmapCard(
-                                heatmapWeeks = stats.heatmapWeeks,
-                                daysLast30 = stats.daysLast30,
-                                weeklyTargetDays = stats.weeklyTargetDays,
-                                daysLast7 = stats.daysLast7,
-                                graceDaysRemaining = if (consistencyMode == ConsistencyDisplayMode.PRESENCE_AND_GRACE) {
-                                    stats.graceDaysRemainingLast7
-                                } else {
-                                    0
-                                },
-                                onSelectDay = { day ->
-                                    selectedDay = day
-                                    displayYear = day.year
-                                    displayMonth = day.month
-                                    listFilter = HistoryListFilter.DAY
-                                },
-                            )
+                    // Unified Calendar / 12-Week Presence Heatmap switcher (eliminates duplicate vertical calendars)
+                    item(key = "calendar_or_heatmap") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (stats.heatmapWeeks.isNotEmpty()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilterChip(
+                                        selected = calendarView == HistoryCalendarView.CALENDAR,
+                                        onClick = { calendarView = HistoryCalendarView.CALENDAR },
+                                        label = { Text("Calendar") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                        ),
+                                        modifier = Modifier.testTag("history_view_calendar"),
+                                    )
+                                    FilterChip(
+                                        selected = calendarView == HistoryCalendarView.HEATMAP,
+                                        onClick = { calendarView = HistoryCalendarView.HEATMAP },
+                                        label = { Text("12-Week Heatmap") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                                        ),
+                                        modifier = Modifier.testTag("history_view_heatmap"),
+                                    )
+                                }
+                            }
+
+                            if (calendarView == HistoryCalendarView.HEATMAP && stats.heatmapWeeks.isNotEmpty()) {
+                                PresenceHeatmapCard(
+                                    heatmapWeeks = stats.heatmapWeeks,
+                                    daysLast30 = stats.daysLast30,
+                                    weeklyTargetDays = stats.weeklyTargetDays,
+                                    daysLast7 = stats.daysLast7,
+                                    graceDaysRemaining = if (consistencyMode == ConsistencyDisplayMode.PRESENCE_AND_GRACE) {
+                                        stats.graceDaysRemainingLast7
+                                    } else {
+                                        0
+                                    },
+                                    onSelectDay = { day ->
+                                        selectedDay = day
+                                        displayYear = day.year
+                                        displayMonth = day.month
+                                        listFilter = HistoryListFilter.DAY
+                                    },
+                                )
+                            } else {
+                                HabitCalendarGrid(
+                                    displayYear = displayYear,
+                                    displayMonth = displayMonth,
+                                    selectedDay = selectedDay,
+                                    completedDays = goalMetDays,
+                                    partialDays = partialPracticeDays,
+                                    daysWithNotes = daysWithNotes,
+                                    today = today,
+                                    onSelectDay = {
+                                        selectedDay = it
+                                        listFilter = HistoryListFilter.DAY
+                                    },
+                                    onPrevMonth = {
+                                        if (displayMonth == 1) {
+                                            displayMonth = 12
+                                            displayYear--
+                                        } else {
+                                            displayMonth--
+                                        }
+                                    },
+                                    onNextMonth = {
+                                        if (displayMonth == 12) {
+                                            displayMonth = 1
+                                            displayYear++
+                                        } else {
+                                            displayMonth++
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
 
-                    // Collapsed-by-default Practice Insights card (rhythm, focus & monthly trend)
+                    // Collapsed-by-default Insights & Daily Trends card (7d/30d bar chart + rhythm, focus & monthly trend)
                     if (uiState.insights.hasData) {
                         item(key = "practice_insights_card") {
                             PracticeInsightsCard(
                                 insights = uiState.insights,
                                 expanded = insightsExpanded,
                                 onToggleExpanded = { insightsExpanded = !insightsExpanded },
+                                dailyChartContent = {
+                                    MinimalDailyBarChart(
+                                        points = barPoints,
+                                        rangeDays = chartRangeDays,
+                                        onSelectRange = { chartRangeDays = it },
+                                    )
+                                },
                             )
                         }
                     }
-
-                    // 7-day / 30-day minimal bar chart
-                    item {
-                        MinimalDailyBarChart(
-                            points = barPoints,
-                            rangeDays = chartRangeDays,
-                            onSelectRange = { chartRangeDays = it },
+                } else {
+                    // Hide-all-stats mode: clean monthly calendar only
+                    item(key = "calendar_only") {
+                        HabitCalendarGrid(
+                            displayYear = displayYear,
+                            displayMonth = displayMonth,
+                            selectedDay = selectedDay,
+                            completedDays = goalMetDays,
+                            partialDays = partialPracticeDays,
+                            daysWithNotes = daysWithNotes,
+                            today = today,
+                            onSelectDay = {
+                                selectedDay = it
+                                listFilter = HistoryListFilter.DAY
+                            },
+                            onPrevMonth = {
+                                if (displayMonth == 1) {
+                                    displayMonth = 12
+                                    displayYear--
+                                } else {
+                                    displayMonth--
+                                }
+                            },
+                            onNextMonth = {
+                                if (displayMonth == 12) {
+                                    displayMonth = 1
+                                    displayYear++
+                                } else {
+                                    displayMonth++
+                                }
+                            },
                         )
                     }
-                }
-
-                // Monthly habit calendar (with subtle dots on dates that have reflection notes)
-                item {
-                    HabitCalendarGrid(
-                        displayYear = displayYear,
-                        displayMonth = displayMonth,
-                        selectedDay = selectedDay,
-                        completedDays = goalMetDays,
-                        partialDays = partialPracticeDays,
-                        daysWithNotes = daysWithNotes,
-                        today = today,
-                        onSelectDay = {
-                            selectedDay = it
-                            listFilter = HistoryListFilter.DAY
-                        },
-                        onPrevMonth = {
-                            if (displayMonth == 1) {
-                                displayMonth = 12
-                                displayYear--
-                            } else {
-                                displayMonth--
-                            }
-                        },
-                        onNextMonth = {
-                            if (displayMonth == 12) {
-                                displayMonth = 1
-                                displayYear++
-                            } else {
-                                displayMonth++
-                            }
-                        },
-                    )
                 }
 
                 // Lightweight journal search & tag filter (revealed on demand via top-bar search button)
@@ -1713,6 +1773,7 @@ private fun PracticeInsightsCard(
     insights: PracticeInsights,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
+    dailyChartContent: @Composable () -> Unit = {},
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -1752,7 +1813,7 @@ private fun PracticeInsightsCard(
                     )
                     Column {
                         Text(
-                            text = "PRACTICE INSIGHTS",
+                            text = "INSIGHTS & DAILY TRENDS",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.semantics { heading() },
@@ -1785,6 +1846,10 @@ private fun PracticeInsightsCard(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                    dailyChartContent()
+
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
                     // Time-of-Day Rhythm

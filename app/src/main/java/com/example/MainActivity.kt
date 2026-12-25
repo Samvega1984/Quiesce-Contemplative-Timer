@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var currentTimerPhase: TimerPhase = TimerPhase.IDLE
     private var isOnTimerRoute = mutableStateOf(true)
+    private var isOnGroundingRoute = mutableStateOf(false)
     private var hasBlockingModalOpen = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,6 +100,7 @@ class MainActivity : ComponentActivity() {
             val voiceEvent by pendingVoiceEvent
             var pendingVoiceNav by remember { mutableStateOf<VoiceDestination?>(null) }
             val onTimerRoute by isOnTimerRoute
+            val onGroundingRoute by isOnGroundingRoute
             val modalOpen by hasBlockingModalOpen
             val lifecycleOwner = LocalLifecycleOwner.current
             var isActivityResumed by remember {
@@ -158,13 +160,16 @@ class MainActivity : ComponentActivity() {
             } else {
                 uiState.activePreset.effectiveKeepScreenAwake(uiState.preferences.keepScreenAwake)
             }
-            val keepScreenOn = effectiveKeepScreenAwake && (
-                uiState.timer.phase == TimerPhase.RUNNING ||
-                    uiState.timer.phase == TimerPhase.WARMUP ||
-                    uiState.timer.phase == TimerPhase.COOLOFF ||
-                    uiState.timer.phase == TimerPhase.OVERTIME
+            val keepScreenOn = onGroundingRoute || (
+                effectiveKeepScreenAwake && (
+                    uiState.timer.phase == TimerPhase.RUNNING ||
+                        uiState.timer.phase == TimerPhase.WARMUP ||
+                        uiState.timer.phase == TimerPhase.COOLOFF ||
+                        uiState.timer.phase == TimerPhase.OVERTIME
+                    )
                 )
             val shouldDimScreen = keepScreenOn &&
+                !onGroundingRoute &&
                 !uiState.preferences.highVisibilityMode &&
                 isActivityResumed
 
@@ -310,7 +315,10 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState,
                             pendingVoiceDestination = pendingVoiceNav,
                             onVoiceDestinationConsumed = { pendingVoiceNav = null },
-                            onRouteChanged = { route -> isOnTimerRoute.value = route == ROUTE_TIMER },
+                            onRouteChanged = { route ->
+                                isOnTimerRoute.value = route == ROUTE_TIMER
+                                isOnGroundingRoute.value = route == ROUTE_GROUNDING
+                            },
                             onModalOpenChanged = { open -> hasBlockingModalOpen.value = open },
                         )
                     }
@@ -472,9 +480,13 @@ private fun StillnessAppNav(
                 onNavigateQuoteSanctuary = {
                     navController.navigate(ROUTE_QUOTE_SANCTUARY) { launchSingleTop = true }
                 },
+                onNavigateGrounding = {
+                    navController.navigate(ROUTE_GROUNDING) { launchSingleTop = true }
+                },
                 onSelectPreset = viewModel::selectPreset,
                 onReorderPresets = viewModel::reorderPresets,
                 onUpdateDuration = viewModel::updateActiveDuration,
+                onUpdateBreathCycles = viewModel::updateActiveBreathCycles,
                 onStartTimer = {
                     val needsNotificationPermission = uiState.preferences.aodTimerEnabled ||
                         uiState.preferences.watchBridgeMode != com.example.data.model.WatchBridgeMode.QUIET_WATCH

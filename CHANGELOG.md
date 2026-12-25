@@ -4,6 +4,19 @@ All notable changes to **Quiesce — Contemplative Timer** are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [36.0] - 2026-12-25
+
+### Changed
+- **Quick Breath-Cycle Picker & 2-Tap Power Shortcuts:** Added a **Breaths** mode (`5–120 breaths` with quick presets, `-5 / -1 / +1 / +5` steppers, and live estimated duration) directly inside the Home quick duration picker. Added 2-tap shortcuts for **Retreat Rhythm** (inside the Home profile menu) and **Eyes-Open Grounding** & **Quote Sanctuary** (inside Quick Options) with zero added Home screen chrome.
+- **Cleaner Settings Hierarchy:** Hid bell strike selectors when a bell is set to **None**, hid ambient volume and sound-engine controls when **Silence** is selected, grouped **Gentle Bell Onset**, **Alarm Audio Stream**, **Open Session Safety Cap**, and **Background Timer Reliability** into a collapsible **Audio & Timer Reliability** card (auto-expanding if battery optimization needs attention), and folded the 13 Quote Tradition chips behind an expandable summary row.
+- **Streamlined History Layout:** Unified **Monthly Calendar** and **12-Week Presence Heatmap** behind a single 1-tap toggle and tucked the 7-day / 30-day trend chart inside the collapsible **Insights & Daily Trends** card so logged sessions sit higher on screen.
+
+### Fixed
+- **Cool-Off Audio & Focus Safety:** Extended headphone-unplug (`ACTION_AUDIO_BECOMING_NOISY`) and incoming-call audio-focus interruption handling to the post-bell **Cool-Off** phase.
+- **Breath-Cycle Halo & Status Sync:** Preserved the active breath-pacer override across timer ticks on breath-cycle profiles, kept Quick Options status tiles consistent, capped Home status pill overflow icons (`+N`), and synced the Organic Breath Swell cadence label with multi-phase rhythms (Box, 4-7-8, Cyclic Sighing).
+- **Grounding Screen Awake & Live Reduce Motion:** Kept the screen awake (without dimming) while viewing the eyes-open Grounding breathing wave and refreshed Reduce Motion dynamically on resume.
+- **Debounced Text Persistence & Audio Polish:** Flushed pending Opening/Closing ritual text, Routine Anchor, and reminder text drafts cleanly when navigating back, showed an accurate Alarm-volume muted heads-up when Alarm Stream is active, adjusted early-stop copy when closing bells are silent, and stopped bell previews cleanly when switching Settings tabs.
+
 ## [35.0] - 2026-12-25
 
 ### Added

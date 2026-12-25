@@ -372,7 +372,10 @@ fun SettingsScreen(
                         SettingsTabButton(
                             label = "Session · ${preset.name}",
                             selected = selectedTab == SettingsTab.SESSION,
-                            onClick = { selectedTab = SettingsTab.SESSION },
+                            onClick = {
+                                onStopBellPreview()
+                                selectedTab = SettingsTab.SESSION
+                            },
                             testTag = "settings_tab_session",
                             modifier = Modifier.weight(1f),
                         )
@@ -381,6 +384,7 @@ fun SettingsScreen(
                             selected = selectedTab == SettingsTab.APP,
                             onClick = {
                                 onStopPreviewAmbient()
+                                onStopBellPreview()
                                 selectedTab = SettingsTab.APP
                             },
                             testTag = "settings_tab_app",

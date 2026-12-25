@@ -13,8 +13,23 @@
   <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024%E2%80%9336)-3DDC84?logo=android&logoColor=white" alt="Android 7.0+" />
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose" />
   <img src="https://img.shields.io/badge/Network-Offline%20Only-D4B483" alt="Offline Only" />
+  <a href="https://sites.google.com/view/quiesce"><img src="https://img.shields.io/badge/Website-Philosophy%20%26%20Research-8AA899" alt="Philosophy and Research Whitepaper" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
 </p>
+
+> [!NOTE]
+> **Google Play Closed Testing (Android 7.0+)** — Quiesce is always offline (zero `INTERNET` permission), always free, and MIT open source. Anyone in the contemplative community is welcome to join the closed test and share feedback.
+
+### Join the Android Closed Test
+
+1. **Join the Testers Google Group:** [Quiesce Testers Group](https://groups.google.com/g/quiesce-testers) *(sign in with the same Google account you use in the Google Play Store).*
+2. **Opt in on the Web (try this first):** [Google Play Web Opt-In](https://play.google.com/apps/testing/com.aistudio.stillness.kvrxmp) and click **Become a tester**.
+3. **Install on Android:** [Download on Google Play](https://play.google.com/store/apps/details?id=com.aistudio.stillness.kvrxmp)
+
+> [!TIP]
+> If the Android Play Store link shows *"App not available"* right after joining the Google Group, **opt in using the web link (Step 2) first**, then reopen the Play Store link on your device.
+
+**Philosophy & Research Whitepaper:** [sites.google.com/view/quiesce](https://sites.google.com/view/quiesce)
 
 ---
 
@@ -56,15 +71,15 @@
 
 - **Distraction-Free OLED Interface:** Pure black (`#000000`) or deep charcoal (`#121212`, softer for astigmatism) theme with Sandalwood Gold and Sage Mist accents, a breathing progress ring, OLED burn-in pixel shift, and tap-to-hide clock digits.
 - **Multi-Stage Rituals, Cool-Off & Open-Ended Practice:** Supports timed countdowns, untimed **Open Sessions**, **Multi-Stage Sequences** (including open-ended final stages with configurable `1–8 h` wake-lock safety cap), settle-in warm-up delays, optional 15–60 s post-end silent **Cool-Off / Re-Entry** phases, silent **Opening & Closing text frames**, pre-ending transition chimes, and optional **Overtime** tracking.
-- **Eyes-Free 0.1 Hz Somatic Breath Pacer & Cycle Targets:** Built-in **Resonance 0.1 Hz** (`4.5s / 5.5s`), **Cyclic Sighing** (`3.0s + 1.5s / 6.0s` double-crest), **Box** (`4-4-4-4`), **4-7-8**, and a **0.1 s custom cadence editor**. Pace completely eyes-free using amplitude-modulated haptic waves (with crisp 12 ms fallback taps), soft harmonic tone swells, or an ultra-dim OLED halo—and optionally set sessions by **breath-cycle count** (`10–60 breaths`).
+- **Eyes-Free 0.1 Hz Somatic Breath Pacer & Cycle Targets:** Built-in **Resonance 0.1 Hz** (`4.5s / 5.5s`), **Cyclic Sighing** (`3.0s + 1.5s / 6.0s` double-crest), **Box** (`4-4-4-4`), **4-7-8**, and a **0.1 s custom cadence editor**. Pace completely eyes-free using amplitude-modulated haptic waves (with crisp 12 ms fallback taps), soft harmonic tone swells, or an ultra-dim OLED halo—and set sessions by **breath-cycle count** (`5–120 breaths`) directly from the quick duration picker on the timer screen.
 - **Startle-Free Procedural Audio Engine & Custom Bell Import:** Real-time synthesized stereo bells (*Tibetan Bowl*, *Tingsha Cymbals*, *Zen Gong*, *Soft Woodblock*, *Chime*) with **Gentle Bell Onset** (30–60 ms half-cosine attack ramp, on by default), optional **Alarm Audio Stream** routing (rings even when media is muted), and local `.wav` / `.ogg` / `.flac` custom bell import via Android SAF. Paired with an offline 32-bit floating-point stereo ambient synthesizer featuring 8 equal-loudness (−20 LUFS) non-repeating soundscapes (*Rain*, *Stream*, *Brown*, *Pink*, *Green*, volume-adaptive *Grey*, *Soft White*, and *Velvet*), −6 dB bell-triggered ambient ducking, logarithmic ending fades, REM-protective auto-fade timers, automatic **Phone Speaker Mode**, and optional **Headphones-Only Audio Safety**.
-- **Non-Punitive Consistency & 12-Week Presence Heatmap:** Built around frequency over fragile streaks: **Rolling 30-Day Presence** (`X of 30 days`), **Weekly Rhythm with 1–2 Grace Days**, a low-contrast monochrome **12-Week Presence Heatmap** (timezone-safe civil dates, never red for empty days), opt-in classic streaks, and a master **Hide All Statistics** toggle.
-- **Trauma-Informed Safety & Neutral Affect Logging:** Ending a session early never labels a sit *"Incomplete"* or *"Failed"*—calmly choose **Finish & Log**, **Discard Quietly**, or **Resume**. Access a 2-tap (or hands-free voice) **Eyes-Open Grounding** screen (4 s / 6 s visual exhale wave + sensory anchors), optional 1-tap neutral post-sit **Affect Tags** (*Settled*, *Restless*, *Clear*, *Heavy*, *Grateful*), **Walking Touch-Lock**, **Face-Down Blackout**, **Eyes-Closed Volume-Key Controls**, and automatic pause on incoming calls.
+- **Non-Punitive Consistency & 12-Week Presence Heatmap:** Built around frequency over fragile streaks: **Rolling 30-Day Presence** (`X of 30 days`), **Weekly Rhythm with 1–2 Grace Days**, a unified **Calendar / 12-Week Presence Heatmap** switcher (timezone-safe civil dates, never red for empty days), collapsible **Insights & Daily Trends**, opt-in classic streaks, and a master **Hide All Statistics** toggle.
+- **Trauma-Informed Safety & Neutral Affect Logging:** Ending a session early never labels a sit *"Incomplete"* or *"Failed"*—calmly choose **Log X min**, **Discard Quietly**, **Switch to Grounding**, or **Resume**. Access **Eyes-Open Grounding** (4 s / 6 s visual exhale wave + sensory anchors) in 2 taps from Quick Options, during any active session, or by voice, alongside optional 1-tap neutral post-sit **Affect Tags** (*Settled*, *Restless*, *Clear*, *Heavy*, *Grateful*), **Walking Touch-Lock**, **Face-Down Blackout**, **Eyes-Closed Volume-Key Controls**, and automatic pause on incoming calls.
 - **Routine-Anchored If–Then Cues & Random Mindfulness Bell:** Replace nagging alarms with a 1-line implementation-intention **Routine Anchor** (*"After I [routine], I will sit [X min / breaths]"*) featuring a 1-tap **"Begin [Preset]"** notification action and automatic backoff after 3 consecutive dismissals. Includes a scheduled or randomized daytime **Bell of Mindfulness** (`1–6` chimes/day inside quiet hours, skipping calls, DND, and Silent/Vibrate speaker output).
-- **Retreat Planner & Multi-Tradition Quote Sanctuary:** Plan multi-block **Retreat Schedules** and browse curated reflections across 11 traditions (*Christian Contemplative*, *Early Buddhist*, *Hindu · Yoga & Vedanta*, *Islamic & Sufi*, *Jain*, *Jewish Contemplative*, *Secular & Philosophical*, *Sikh*, *Taoist*, *Tibetan & Vajrayana*, and *Zen & Mahayana*), plus personal custom quotes, pinning, and favorites synced with home-screen widgets.
+- **Retreat Planner & Multi-Tradition Quote Sanctuary:** Launch multi-block **Retreat Schedules** straight from the Home profile menu and open **Quote Sanctuary** in 2 taps from Quick Options to browse curated reflections across 11 traditions (*Christian Contemplative*, *Early Buddhist*, *Hindu · Yoga & Vedanta*, *Islamic & Sufi*, *Jain*, *Jewish Contemplative*, *Secular & Philosophical*, *Sikh*, *Taoist*, *Tibetan & Vajrayana*, and *Zen & Mahayana*), plus personal custom quotes, pinning, and favorites synced with home-screen widgets.
 - **Hands-Free Voice Assistant, Smartwatch & Quick Launch:** Control sessions and launch Grounding by voice via Android App Actions, dynamic Google Assistant shortcuts (`core-google-shortcuts`), `quiesce://` deep links, and `MediaSession` headset/watch transport controls (intentionally omitting `SET_TIMER` so cooking timers stay untouched). Includes **Always-On Display / Lock Screen** live updates, **Smartwatch Notification Bridge & Wrist Cues**, per-profile Quick Sit Options, resizable home-screen widgets, and a Quick Settings tile.
 - **Portable Data Ownership & Migration:** Practice tags, private reflections, manual offline entry, optional write-only **Health Connect** sync, Android Auto Backup, full-fidelity **JSON / CSV** export & import (5 MB bounded safety cap), and a 1-tap **Insight Timer CSV** migration importer.
-- **Accessibility-First:** Includes **High-Visibility Mode** (designed for glasses-off use), **Visual Bell Pulse**, distinct haptic cues, hands-free voice control, full TalkBack semantics, OS Bold Text & 200% font scaling, `48dp+` touch targets, and Reduce Motion support.
+- **Accessibility-First:** Includes **High-Visibility Mode** (designed for glasses-off use), **Visual Bell Pulse**, distinct haptic cues, hands-free voice control, full TalkBack semantics, OS Bold Text & 200% font scaling, `48dp+` touch targets, and live Reduce Motion support.
 
 ---
 
@@ -145,6 +160,7 @@ cd <your-repo>
 
 Contributions that align with Quiesce's minimalist, accessible, offline-first philosophy are warmly welcome!
 
+- Explore the philosophy and research whitepaper at [sites.google.com/view/quiesce](https://sites.google.com/view/quiesce).
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 - Please follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 - Report security or privacy concerns privately via [SECURITY.md](SECURITY.md).

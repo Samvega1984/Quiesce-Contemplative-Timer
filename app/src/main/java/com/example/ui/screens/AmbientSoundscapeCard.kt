@@ -54,6 +54,7 @@ import com.example.audio.AudioOutputRoute
 import com.example.data.model.AmbientCategory
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
+import com.example.data.model.BreathCadence
 import com.example.data.preferences.UserPreferences
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -220,13 +221,15 @@ internal fun AmbientSoundscapeCard(
                 }
             }
 
-            // Ambient Volume Slider
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "Ambient Volume",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            // Volume & Sound Engine controls only appear when an active soundscape is chosen
+            AnimatedVisibility(visible = selectedAmbient != AmbientSound.SILENCE) {
+                Column {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = "Ambient Volume",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
             Text(
                 text = "Equal-loudness calibrated across all sounds (−20 LUFS).",
                 style = MaterialTheme.typography.bodySmall,
@@ -507,14 +510,16 @@ internal fun AmbientSoundscapeCard(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    val cycleSec = (prefs.breathInhaleSec + prefs.breathExhaleSec).coerceIn(6, 20)
+                    val cycleLabel = BreathCadence.formatTenths(prefs.breathCadence.totalCycleTenths)
                     SettingsSwitchRow(
                         title = "Organic Breath Swell",
-                        subtitle = "Subtle ±1.5 dB acoustic ebb and flow synced to your ${cycleSec}s breath cadence.",
+                        subtitle = "Subtle ±1.5 dB acoustic ebb and flow synced to your $cycleLabel breath cadence.",
                         checked = prefs.ambientBreathModulation,
                         onCheckedChange = onSetAmbientBreathModulation,
                         testTag = "ambient_breath_mod_switch",
                     )
+                }
+            }
                 }
             }
 

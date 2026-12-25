@@ -46,17 +46,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -240,8 +245,28 @@ internal fun LazyListScope.appSettingsItems(
                 testTag = "toggle_wake_lock",
             )
 
-            SectionDivider()
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Auto DND, Overtime, and Keep Screen Awake can also be customized per profile in Session Settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 
+    // 1b. Audio & Timer Reliability (auto-expands if Battery Optimization needs attention)
+    item(key = "app_audio_reliability") {
+        val onsetPart = if (prefs.gentleBellOnset) "Gentle onset" else "Instant onset"
+        val streamPart = if (prefs.useAlarmAudioStream) "Alarm stream" else "Media stream"
+        val capPart = "${prefs.openSessionWakeLockCapHours}h cap"
+        val batteryPart = if (uiState.isBatteryOptimizationIgnored) "Unrestricted" else "Battery check"
+
+        CollapsibleSettingsSectionCard(
+            title = "AUDIO & TIMER RELIABILITY",
+            summary = "$onsetPart · $streamPart · $capPart · $batteryPart",
+            headerTestTag = "section_audio_reliability_header",
+            initiallyExpanded = !uiState.isBatteryOptimizationIgnored,
+        ) {
             SettingsSwitchRow(
                 title = "Gentle Bell Onset",
                 subtitle = "Applies a soft 32–55 ms acoustic fade-in on opening and closing bells to prevent abrupt startle reflexes.",
@@ -338,13 +363,6 @@ internal fun LazyListScope.appSettingsItems(
                     }
                 )
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Auto DND, Overtime, and Keep Screen Awake can also be customized per profile in Session Settings.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 
@@ -735,29 +753,99 @@ internal fun LazyListScope.appSettingsItems(
         val allSelected = selectedTraditions.size == QuoteTradition.selectableTraditions.size
         val noneSelected = selectedTraditions.isEmpty()
 
+        var traditionsExpanded by remember { mutableStateOf(false) }
+
         SettingsSectionCard(title = "QUOTES & DAILY GOAL") {
-            Text(
-                text = ContemplativeQuotes.selectionTitle(selectedTraditions),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "${ContemplativeQuotes.selectionSubtitle(selectedTraditions)}. Select one or more to blend on your timer and widgets.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (traditionsExpanded) {
+                            "Collapse quote traditions"
+                        } else {
+                            "Choose quote traditions"
+                        },
+                    ) { traditionsExpanded = !traditionsExpanded }
+                    .semantics {
+                        stateDescription = if (traditionsExpanded) "Expanded" else "Collapsed"
+                    }
+                    .testTag("toggle_quote_traditions_picker"),
             ) {
-                QuoteTradition.selectableTraditions.forEach { tradition ->
-                    val isSelected = tradition in selectedTraditions
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "Quote Traditions · ${ContemplativeQuotes.selectionTitle(selectedTraditions)}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "${ContemplativeQuotes.selectionSubtitle(selectedTraditions)} · Tap to choose",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (traditionsExpanded) {
+                            Icons.Rounded.KeyboardArrowUp
+                        } else {
+                            Icons.Rounded.KeyboardArrowDown
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = traditionsExpanded) {
+                FlowRow(
+                    modifier = Modifier.padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    QuoteTradition.selectableTraditions.forEach { tradition ->
+                        val isSelected = tradition in selectedTraditions
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onToggleQuoteTradition(tradition) },
+                            label = { Text(tradition.shortName) },
+                            leadingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier.testTag("quote_tradition_${tradition.id}"),
+                        )
+                    }
+
                     FilterChip(
-                        selected = isSelected,
-                        onClick = { onToggleQuoteTradition(tradition) },
-                        label = { Text(tradition.shortName) },
-                        leadingIcon = if (isSelected) {
+                        selected = allSelected,
+                        onClick = { onToggleQuoteTradition(QuoteTradition.ALL) },
+                        label = { Text(QuoteTradition.ALL.shortName) },
+                        leadingIcon = if (allSelected) {
                             {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
@@ -769,59 +857,36 @@ internal fun LazyListScope.appSettingsItems(
                             null
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
                         ),
-                        modifier = Modifier.testTag("quote_tradition_${tradition.id}"),
+                        modifier = Modifier.testTag("quote_tradition_${QuoteTradition.ALL.id}"),
+                    )
+
+                    FilterChip(
+                        selected = noneSelected,
+                        onClick = { onToggleQuoteTradition(QuoteTradition.NONE) },
+                        label = { Text(QuoteTradition.NONE.shortName) },
+                        leadingIcon = if (noneSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
+                        ),
+                        modifier = Modifier.testTag("quote_tradition_${QuoteTradition.NONE.id}"),
                     )
                 }
-
-                FilterChip(
-                    selected = allSelected,
-                    onClick = { onToggleQuoteTradition(QuoteTradition.ALL) },
-                    label = { Text(QuoteTradition.ALL.shortName) },
-                    leadingIcon = if (allSelected) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(FilterChipDefaults.IconSize),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.secondary,
-                        selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
-                    ),
-                    modifier = Modifier.testTag("quote_tradition_${QuoteTradition.ALL.id}"),
-                )
-
-                FilterChip(
-                    selected = noneSelected,
-                    onClick = { onToggleQuoteTradition(QuoteTradition.NONE) },
-                    label = { Text(QuoteTradition.NONE.shortName) },
-                    leadingIcon = if (noneSelected) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(FilterChipDefaults.IconSize),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.secondary,
-                        selectedLeadingIconColor = MaterialTheme.colorScheme.secondary,
-                    ),
-                    modifier = Modifier.testTag("quote_tradition_${QuoteTradition.NONE.id}"),
-                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -946,7 +1011,7 @@ internal fun LazyListScope.appSettingsItems(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Streaks count consecutive days you reach this goal. Choose Any to count any logged session, or set a custom time.",
+                text = "Days reaching this goal are highlighted on your calendar and count toward your practice rhythm. Choose Any to count any logged session, or set a custom time.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -998,22 +1063,56 @@ internal fun LazyListScope.appSettingsItems(
 
     // 4. Reminders & Bell of Mindfulness (Collapsed by Default)
     item(key = "app_reminders_mindfulness_bell") {
-        var reminderTextDraft by remember(prefs.reminderMessage) {
-            mutableStateOf(prefs.reminderMessage)
+        val latestReminderMessage by rememberUpdatedState(prefs.reminderMessage)
+        val latestRoutineAnchor by rememberUpdatedState(prefs.reminderRoutineAnchor)
+        val latestOnSetReminderMessage by rememberUpdatedState(onSetReminderMessage)
+        val latestOnSetReminderRoutineAnchor by rememberUpdatedState(onSetReminderRoutineAnchor)
+        var reminderTextDraft by remember { mutableStateOf(prefs.reminderMessage) }
+        var routineAnchorDraft by remember { mutableStateOf(prefs.reminderRoutineAnchor) }
+        var lastCommittedReminder by remember { mutableStateOf(prefs.reminderMessage) }
+        var lastCommittedAnchor by remember { mutableStateOf(prefs.reminderRoutineAnchor) }
+        LaunchedEffect(prefs.reminderMessage) {
+            if (prefs.reminderMessage != lastCommittedReminder && reminderTextDraft == lastCommittedReminder) {
+                reminderTextDraft = prefs.reminderMessage
+            }
+            lastCommittedReminder = prefs.reminderMessage
         }
-        var routineAnchorDraft by remember(prefs.reminderRoutineAnchor) {
-            mutableStateOf(prefs.reminderRoutineAnchor)
+        LaunchedEffect(prefs.reminderRoutineAnchor) {
+            if (prefs.reminderRoutineAnchor != lastCommittedAnchor && routineAnchorDraft == lastCommittedAnchor) {
+                routineAnchorDraft = prefs.reminderRoutineAnchor
+            }
+            lastCommittedAnchor = prefs.reminderRoutineAnchor
         }
         LaunchedEffect(reminderTextDraft) {
-            if (reminderTextDraft != prefs.reminderMessage) {
+            val capped = reminderTextDraft.take(120)
+            if (capped != latestReminderMessage) {
                 delay(400L)
-                onSetReminderMessage(reminderTextDraft)
+                if (capped != latestReminderMessage) {
+                    lastCommittedReminder = capped
+                    latestOnSetReminderMessage(capped)
+                }
             }
         }
         LaunchedEffect(routineAnchorDraft) {
-            if (routineAnchorDraft != prefs.reminderRoutineAnchor) {
+            val capped = routineAnchorDraft.take(80)
+            if (capped != latestRoutineAnchor) {
                 delay(400L)
-                onSetReminderRoutineAnchor(routineAnchorDraft)
+                if (capped != latestRoutineAnchor) {
+                    lastCommittedAnchor = capped
+                    latestOnSetReminderRoutineAnchor(capped)
+                }
+            }
+        }
+        DisposableEffect(Unit) {
+            onDispose {
+                val cappedMsg = reminderTextDraft.take(120)
+                if (cappedMsg != latestReminderMessage) {
+                    latestOnSetReminderMessage(cappedMsg)
+                }
+                val cappedAnchor = routineAnchorDraft.take(80)
+                if (cappedAnchor != latestRoutineAnchor) {
+                    latestOnSetReminderRoutineAnchor(cappedAnchor)
+                }
             }
         }
 
@@ -1189,7 +1288,7 @@ internal fun LazyListScope.appSettingsItems(
 
                 OutlinedTextField(
                     value = reminderTextDraft,
-                    onValueChange = { reminderTextDraft = it },
+                    onValueChange = { reminderTextDraft = it.take(120) },
                     label = { Text("Fallback reminder text") },
                     singleLine = true,
                     leadingIcon = {

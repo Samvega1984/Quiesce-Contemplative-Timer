@@ -146,9 +146,11 @@ fun TimerScreen(
     onNavigateSettingsToStages: () -> Unit = onNavigateSettings,
     onNavigateRetreat: () -> Unit = {},
     onNavigateQuoteSanctuary: () -> Unit = {},
+    onNavigateGrounding: () -> Unit = {},
     onSelectPreset: (Long) -> Unit,
     onReorderPresets: (List<Long>) -> Unit,
     onUpdateDuration: (Int) -> Unit,
+    onUpdateBreathCycles: (Int) -> Unit = {},
     onStartTimer: () -> Unit,
     onPauseTimer: () -> Unit,
     onResumeTimer: () -> Unit,
@@ -753,6 +755,28 @@ fun TimerScreen(
                         },
                         modifier = Modifier.testTag("preset_menu_edit_profiles"),
                     )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (activeRetreat != null) "Resume Retreat Rhythm" else "Retreat Rhythm",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = AppIcons.Spa,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        onClick = {
+                            showPresetMenu = false
+                            onNavigateRetreat()
+                        },
+                        modifier = Modifier.testTag("preset_menu_retreat_rhythm"),
+                    )
                 }
             }
 
@@ -779,7 +803,12 @@ fun TimerScreen(
                 exit = fadeOut(tween(if (reduceMotion) 0 else 180)),
             ) {
                 val warningLabel = stringResource(
-                    if (isDeviceMediaMuted) R.string.muted_media_warning else R.string.muted_bell_warning
+                    when {
+                        isDeviceMediaMuted && uiState.preferences.useAlarmAudioStream ->
+                            R.string.muted_alarm_warning
+                        isDeviceMediaMuted -> R.string.muted_media_warning
+                        else -> R.string.muted_bell_warning
+                    }
                 )
                 Surface(
                     onClick = {
@@ -1190,8 +1219,14 @@ fun TimerScreen(
         ) {
             QuickDurationPickerSheet(
                 currentDurationSec = uiState.activePreset.resolvedDurationSec(uiState.preferences.breathCadence),
+                currentBreathCycles = uiState.activePreset.breathCycleCount,
+                breathCadence = uiState.preferences.breathCadence,
                 onConfirmDuration = { sec ->
                     onUpdateDuration(sec)
+                    showDurationSheet = false
+                },
+                onConfirmBreathCycles = { cycles ->
+                    onUpdateBreathCycles(cycles)
                     showDurationSheet = false
                 },
             )
@@ -1232,6 +1267,14 @@ fun TimerScreen(
                 },
                 onToggleBreathPacer = {
                     onTogglePresetBreathPacer()
+                },
+                onNavigateGrounding = {
+                    showQuickOptionsSheet = false
+                    onNavigateGrounding()
+                },
+                onNavigateQuoteSanctuary = {
+                    showQuickOptionsSheet = false
+                    onNavigateQuoteSanctuary()
                 },
                 onOpenAllSettings = {
                     showQuickOptionsSheet = false
@@ -1339,10 +1382,16 @@ fun TimerScreen(
             canLog -> "Log $elapsedReadable?"
             else -> "End session?"
         }
+        val ringsClosingBell = !uiState.preferences.silentMode &&
+            uiState.activePreset.endBellEnum != BellSound.NONE
         val bodyText = when {
             isRetreatBreak -> "Complete Break marks this break done so you can continue your retreat. Cancel Break returns without marking it done."
             inWarmup -> "Practice hasn't started yet. You can discard quietly or return to settle in."
-            canLog -> "Every minute counts. Logging saves your $elapsedReadable sit and rings the closing bell; Switch to Grounding logs silently and opens a calm eyes-open anchor."
+            canLog -> if (ringsClosingBell) {
+                "Every minute counts. Logging saves your $elapsedReadable sit and rings the closing bell; Switch to Grounding logs silently and opens a calm eyes-open anchor."
+            } else {
+                "Every minute counts. Logging saves your $elapsedReadable sit; Switch to Grounding logs silently and opens a calm eyes-open anchor."
+            }
             else -> "Elapsed time (${timer.elapsedMeditationSec}s) is under 30 seconds and won't be logged to history."
         }
         AlertDialog(

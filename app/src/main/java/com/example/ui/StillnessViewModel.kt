@@ -633,6 +633,21 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun updateActiveBreathCycles(cycles: Int) {
+        val clamped = cycles.coerceIn(1, 120)
+        val state = uiState.value
+        val current = state.activePreset
+        viewModelScope.launch {
+            val updated = current.copy(
+                breathCycleCount = clamped,
+                stagesJson = "",
+                breathPacerEnabled = true,
+            ).sanitized()
+            repository.savePreset(updated)
+            TimerStateHolder.syncIdlePreset(updated, state.preferences.breathCadence)
+        }
+    }
+
     fun updatePreset(preset: MeditationPreset) {
         val sanitized = preset.sanitized()
         val cadence = uiState.value.preferences.breathCadence

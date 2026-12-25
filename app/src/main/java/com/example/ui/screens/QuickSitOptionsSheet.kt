@@ -63,7 +63,8 @@ internal fun QuickOptionsStatusPill(
     val highVisActive = preferences.highVisibilityMode
     val silentActive = preferences.silentMode
     val headphonesOnlyActive = preferences.headphonesOnlyAudio
-    val breathActive = activePreset.effectiveBreathPacer(preferences.breathPacerEnabled)
+    val breathActive = activePreset.hasBreathCycleTarget ||
+        activePreset.effectiveBreathPacer(preferences.breathPacerEnabled)
 
     val activeIcons = buildList<Pair<ImageVector, String>> {
         if (dndActive) add(AppIcons.DoNotDisturbOn to "Auto Do Not Disturb")
@@ -109,12 +110,22 @@ internal fun QuickOptionsStatusPill(
                 modifier = Modifier.size(15.dp),
             )
             if (activeIcons.isNotEmpty()) {
-                activeIcons.forEach { (icon, _) ->
+                val visibleIcons = activeIcons.take(4)
+                val overflowCount = activeIcons.size - visibleIcons.size
+                visibleIcons.forEach { (icon, _) ->
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(14.dp),
+                    )
+                }
+                if (overflowCount > 0) {
+                    Text(
+                        text = "+$overflowCount",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
                     )
                 }
                 Text(
@@ -147,6 +158,8 @@ internal fun QuickSitOptionsSheet(
     onToggleSilentMode: () -> Unit,
     onToggleOvertime: () -> Unit,
     onToggleBreathPacer: () -> Unit,
+    onNavigateGrounding: () -> Unit,
+    onNavigateQuoteSanctuary: () -> Unit,
     onOpenAllSettings: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -154,7 +167,8 @@ internal fun QuickSitOptionsSheet(
     val dndActive = effectiveDnd && hasDndPermission
     val effectiveAwake = activePreset.effectiveKeepScreenAwake(preferences.keepScreenAwake)
     val effectiveOvertime = activePreset.effectiveOvertime(preferences.overtimeEnabled)
-    val effectiveBreath = activePreset.effectiveBreathPacer(preferences.breathPacerEnabled)
+    val effectiveBreath = activePreset.hasBreathCycleTarget ||
+        activePreset.effectiveBreathPacer(preferences.breathPacerEnabled)
 
     Column(
         modifier = Modifier
@@ -305,6 +319,77 @@ internal fun QuickSitOptionsSheet(
         }
 
         Spacer(modifier = Modifier.height(14.dp))
+
+        // Quiet 2-tap shortcuts for Grounding & Quote Sanctuary without adding Home screen chrome
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                onClick = onNavigateGrounding,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("quick_options_grounding_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Spa,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Grounding",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Surface(
+                onClick = onNavigateQuoteSanctuary,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("quick_options_quotes_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Bookmark,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Quotes",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         TextButton(
             onClick = onOpenAllSettings,
