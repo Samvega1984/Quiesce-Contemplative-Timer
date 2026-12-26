@@ -170,8 +170,6 @@ fun TimerScreen(
     onTogglePresetKeepScreenAwake: () -> Unit,
     onSetHighVisibilityMode: (Boolean) -> Unit,
     onSetSilentMode: (Boolean) -> Unit,
-    onSetPureBlackBackground: (Boolean) -> Unit = {},
-    onSetQuietPostSitClose: (Boolean) -> Unit = {},
     onUpdatePreset: (MeditationPreset) -> Unit = {},
     onPreviewBell: (BellSound) -> Unit = {},
     onStopBellPreview: () -> Unit = {},
@@ -491,10 +489,41 @@ fun TimerScreen(
         }
     }
 
+    val isClockHiddenActive = hideClockDigits &&
+        (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.OVERTIME)
+    val isNocturnalDimActive = isRunning && effectiveKeepAwake && !highVis
+
     val chromeAlpha by animateFloatAsState(
-        targetValue = if (isRunning) (if (highVis) 0.90f else 0.58f) else 1f,
+        targetValue = when {
+            !isRunning -> 1f
+            highVis -> 0.90f
+            isClockHiddenActive -> 0f
+            else -> 0.16f
+        },
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 600),
         label = "chrome_alpha",
+    )
+    val profilePillAlpha by animateFloatAsState(
+        targetValue = when {
+            !isActive -> 1f
+            highVis -> 0.92f
+            isClockHiddenActive -> 0.14f
+            isNocturnalDimActive -> 0.22f
+            isRunning -> 0.38f
+            else -> 0.68f
+        },
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 600),
+        label = "profile_pill_alpha",
+    )
+    val overtimeControlsAlpha by animateFloatAsState(
+        targetValue = when {
+            highVis -> 1f
+            isClockHiddenActive -> 0.42f
+            isNocturnalDimActive -> 0.72f
+            else -> 1f
+        },
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 500),
+        label = "overtime_controls_alpha",
     )
 
     Box(
@@ -723,7 +752,7 @@ fun TimerScreen(
             // Preset selector pill
             Box(
                 modifier = Modifier
-                    .alpha(if (isActive) 0.68f else 1f)
+                    .alpha(profilePillAlpha)
                     .semantics { traversalIndex = 1.1f },
                 contentAlignment = Alignment.Center,
             ) {
@@ -1054,14 +1083,14 @@ fun TimerScreen(
                     ringDiameter = ringDiameter,
                     timer = timer,
                     activePreset = uiState.activePreset,
-                    hideClockDigits = hideClockDigits &&
-                        (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.OVERTIME),
+                    hideClockDigits = isClockHiddenActive,
                     reduceMotion = reduceMotion,
                     visualBellPulseAlpha = visualBellPulseAlpha.value,
                     breathPacerEnabled = effectiveBreathEnabled,
                     breathCadence = uiState.preferences.breathCadence,
                     doubleTapPauseEnabled = uiState.preferences.volumeKeyControls && !isControlsLocked,
                     silentMode = uiState.preferences.silentMode,
+                    isNocturnalDim = isNocturnalDimActive,
                     onTapClock = {
                         if (isControlsLocked) return@TimerDialDisplay
                         when (timer.phase) {
@@ -1185,14 +1214,26 @@ fun TimerScreen(
                     } else if (isControlsLocked) {
                         TouchLockUnlockPill(
                             isDimmedAlwaysOn = effectiveKeepAwake,
+                            isClockHidden = isClockHiddenActive,
                             reduceMotion = reduceMotion,
                             onUnlocked = {
                                 StillnessAccessibility.hapticResume(context)
                                 isControlsLocked = false
                             },
                         )
-                    } else if (timer.phase == TimerPhase.OVERTIME || timer.phase == TimerPhase.COOLOFF) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    } else if (
+                        timer.phase == TimerPhase.OVERTIME ||
+                        timer.phase == TimerPhase.COOLOFF ||
+                        (timer.phase == TimerPhase.PAUSED &&
+                            (timer.pausedFromPhase == TimerPhase.OVERTIME ||
+                                timer.pausedFromPhase == TimerPhase.COOLOFF))
+                    ) {
+                        val isCooloffPhase = timer.phase == TimerPhase.COOLOFF ||
+                            (timer.phase == TimerPhase.PAUSED && timer.pausedFromPhase == TimerPhase.COOLOFF)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.alpha(overtimeControlsAlpha),
+                        ) {
                             Button(
                                 onClick = {
                                     StillnessAccessibility.hapticFinish(context)
@@ -1210,7 +1251,7 @@ fun TimerScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (timer.phase == TimerPhase.COOLOFF) {
+                                    text = if (isCooloffPhase) {
                                         "Finish Now"
                                     } else {
                                         "Finish & Log"
@@ -1218,9 +1259,27 @@ fun TimerScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                             }
+                            if (timer.phase == TimerPhase.PAUSED) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        StillnessAccessibility.hapticResume(context)
+                                        onResumeTimer()
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 160.dp, minHeight = 48.dp)
+                                        .testTag("resume_post_sit_button"),
+                                ) {
+                                    Text(
+                                        text = if (isCooloffPhase) "Resume Re-entry" else "Resume Overtime",
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = if (timer.phase == TimerPhase.COOLOFF) {
+                                text = if (isCooloffPhase) {
                                     "Gentle re-entry · logs ${formatSessionDurationReadable(timer.elapsedMeditationSec)}"
                                 } else {
                                     "Logs full ${formatSessionDurationReadable(timer.elapsedMeditationSec)}"
@@ -1252,6 +1311,7 @@ fun TimerScreen(
                                 isPaused = timer.phase == TimerPhase.PAUSED,
                                 isFreeSit = timer.isFreeSit || timer.inOpenEndedFinalStage,
                                 isDimmedAlwaysOn = effectiveKeepAwake,
+                                isClockHidden = isClockHiddenActive,
                                 reduceMotion = reduceMotion,
                                 onTogglePause = {
                                     if (timer.phase == TimerPhase.PAUSED) {
@@ -1452,12 +1512,6 @@ fun TimerScreen(
                 onToggleBreathPacer = {
                     onTogglePresetBreathPacer()
                 },
-                onTogglePureBlack = {
-                    onSetPureBlackBackground(!uiState.preferences.pureBlackBackground)
-                },
-                onToggleQuietPostSitClose = {
-                    onSetQuietPostSitClose(!uiState.preferences.quietPostSitClose)
-                },
                 onSelectEndBell = { sound ->
                     onUpdatePreset(uiState.activePreset.copy(endBell = sound.id))
                     if (!uiState.preferences.silentMode && sound != BellSound.NONE) {
@@ -1586,7 +1640,8 @@ fun TimerScreen(
     }
 
     if (showEarlyStopDialog && isActive) {
-        val inWarmup = timer.phase == TimerPhase.WARMUP
+        val inWarmup = timer.phase == TimerPhase.WARMUP ||
+            (timer.phase == TimerPhase.PAUSED && timer.pausedFromPhase == TimerPhase.WARMUP)
         val isRetreatBreak = timer.isRetreatBreak
         val canLog = !inWarmup && (isRetreatBreak || timer.elapsedMeditationSec >= 30)
         val elapsedReadable = formatSessionDurationReadable(timer.elapsedMeditationSec)
@@ -1748,6 +1803,7 @@ private fun ActiveSessionControls(
     isPaused: Boolean,
     isFreeSit: Boolean,
     isDimmedAlwaysOn: Boolean,
+    isClockHidden: Boolean,
     reduceMotion: Boolean,
     onTogglePause: () -> Unit,
     onStopSession: () -> Unit,
@@ -1762,8 +1818,9 @@ private fun ActiveSessionControls(
     val controlsAlpha by animateFloatAsState(
         targetValue = when {
             isPaused || highVis -> 1f
-            isDimmedAlwaysOn -> 0.86f
-            else -> 0.92f
+            isClockHidden -> 0.38f
+            isDimmedAlwaysOn -> 0.68f
+            else -> 0.88f
         },
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 500),
         label = "active_controls_alpha",
@@ -1961,6 +2018,7 @@ internal fun updateFaceDownState(
 @Composable
 private fun TouchLockUnlockPill(
     isDimmedAlwaysOn: Boolean,
+    isClockHidden: Boolean,
     reduceMotion: Boolean,
     onUnlocked: () -> Unit,
 ) {
@@ -1970,8 +2028,9 @@ private fun TouchLockUnlockPill(
     val pillAlpha by animateFloatAsState(
         targetValue = when {
             highVis -> 1f
-            isDimmedAlwaysOn -> 0.86f
-            else -> 0.92f
+            isClockHidden -> 0.40f
+            isDimmedAlwaysOn -> 0.68f
+            else -> 0.88f
         },
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 450),
         label = "touch_lock_alpha",

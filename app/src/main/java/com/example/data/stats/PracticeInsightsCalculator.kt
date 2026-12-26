@@ -90,10 +90,18 @@ object PracticeInsightsCalculator {
             val dur = session.durationSeconds.coerceAtLeast(0)
             if (dur > longestSec) longestSec = dur
 
-            cal.timeInMillis = session.startTimestamp
-            val hour = cal.get(Calendar.HOUR_OF_DAY)
-            val year = cal.get(Calendar.YEAR)
-            val month = cal.get(Calendar.MONTH) + 1
+            val civilDay = session.resolvedCalendarDay()
+            val storedOffsetMin = session.utcOffsetMinutes
+            val hour = if (storedOffsetMin != null && storedOffsetMin in (-18 * 60)..(18 * 60)) {
+                val localMillis = session.startTimestamp + storedOffsetMin * 60_000L
+                val millisInDay = Math.floorMod(localMillis, 86_400_000L)
+                (millisInDay / 3_600_000L).toInt().coerceIn(0, 23)
+            } else {
+                cal.timeInMillis = session.startTimestamp
+                cal.get(Calendar.HOUR_OF_DAY)
+            }
+            val year = civilDay.year
+            val month = civilDay.month
 
             val period = TimeOfDayPeriod.fromHourOfDay(hour)
             val idx = period.ordinal

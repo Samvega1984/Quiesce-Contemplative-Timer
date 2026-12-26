@@ -13,13 +13,19 @@ import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
 import com.example.data.model.IntervalMode
 import com.example.data.model.WatchBridgeMode
+import com.example.data.stats.CalendarDay
+import com.example.data.stats.PracticeInsightsCalculator
+import com.example.data.stats.TimeOfDayPeriod
 import com.example.reminder.MindfulnessBellReceiver
+import com.example.reminder.MindfulnessBellScheduler
 import com.example.service.MeditationTimerService
 import com.example.service.TimerPhase
+import com.example.service.TimerSnapshot
 import com.example.service.TimerStateHolder
 import com.example.service.WatchNotificationDiagnostics
 import com.example.service.WatchNotificationHelper
 import com.example.ui.StillnessViewModel
+import com.example.ui.components.resolveHeatmapTapCell
 import com.example.voice.VoiceCommand
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -29,10 +35,12 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -358,6 +366,148 @@ class AuditFixesTest {
         assertEquals(20 * 60, restored.totalDurationSec)
         assertEquals(20 * 60 * 1000L, restored.remainingMillis)
         assertEquals("Morning Practice", restored.presetName)
+    }
+
+    @Test
+    fun timerSnapshotProgressFraction_animatesCooloffAndRespectsPausedFromPhase() {
+        val cooloffQuarter = TimerSnapshot(
+            phase = TimerPhase.COOLOFF,
+            cooldownTotalSec = 120,
+            cooldownRemainingMillis = 90_000L,
+        )
+        assertEquals(0.25f, cooloffQuarter.progressFraction, 0.001f)
+
+        val pausedCooloffHalf = cooloffQuarter.copy(
+            phase = TimerPhase.PAUSED,
+            pausedFromPhase = TimerPhase.COOLOFF,
+            cooldownRemainingMillis = 60_000L,
+            remainingMillis = 0L,
+        )
+        assertEquals(0.50f, pausedCooloffHalf.progressFraction, 0.001f)
+
+        val pausedWarmupHalf = TimerSnapshot(
+            phase = TimerPhase.PAUSED,
+            pausedFromPhase = TimerPhase.WARMUP,
+            totalDurationSec = 1200,
+            remainingMillis = 1_200_000L,
+            warmupTotalSec = 10,
+            warmupRemainingMillis = 5_000L,
+        )
+        assertEquals(0.50f, pausedWarmupHalf.progressFraction, 0.001f)
+
+        val pausedOvertime = TimerSnapshot(
+            phase = TimerPhase.PAUSED,
+            pausedFromPhase = TimerPhase.OVERTIME,
+            totalDurationSec = 1200,
+            remainingMillis = 0L,
+            overtimeMillis = 45_000L,
+        )
+        assertEquals(1.0f, pausedOvertime.progressFraction, 0.001f)
+    }
+
+    @Test
+    fun watchNotificationStopAction_discardsUnder30sAndFinishesWhenLoggableOrBreak() {
+        assertEquals(
+            MeditationTimerService.ACTION_STOP_DISCARD,
+            WatchNotificationHelper.resolveStopAction(canFinishAndLog = false, isRetreatBreak = false),
+        )
+        assertEquals(
+            MeditationTimerService.ACTION_STOP_FINISH,
+            WatchNotificationHelper.resolveStopAction(canFinishAndLog = true, isRetreatBreak = false),
+        )
+        assertEquals(
+            MeditationTimerService.ACTION_STOP_FINISH,
+            WatchNotificationHelper.resolveStopAction(canFinishAndLog = false, isRetreatBreak = true),
+        )
+    }
+
+    @Test
+    fun mindfulnessBellRandomSlots_handlesOutOfRangeStartHourWithoutCrash() {
+        val slots = MindfulnessBellScheduler.generateRandomDaySlotsMillis(
+            year = 2026,
+            dayOfYear = 100,
+            countPerDay = 3,
+            startHour = 23,
+            endHour = 23,
+            timeZone = TimeZone.getTimeZone("UTC"),
+        )
+        assertTrue("Expected non-empty safe slots even when startHour=23", slots.isNotEmpty())
+        assertEquals("Slots should be strictly sorted", slots.sorted(), slots)
+    }
+
+    @Test
+    fun calendarDayParseIso_rejectsInvalidDatesAndAcceptsLeapDay() {
+        assertNull(CalendarDay.parseIsoOrNull("2026-02-29"))
+        assertNull(CalendarDay.parseIsoOrNull("2026-02-31"))
+        assertNull(CalendarDay.parseIsoOrNull("2026-04-31"))
+        assertNull(CalendarDay.parseIsoOrNull("2026-00-10"))
+        assertEquals(CalendarDay(2024, 2, 29), CalendarDay.parseIsoOrNull("2024-02-29"))
+        assertEquals(CalendarDay(2026, 3, 31), CalendarDay.parseIsoOrNull("2026-03-31"))
+    }
+
+    @Test
+    fun practiceInsightsCalculator_usesTravelSafeCivilDayAndUtcOffset() {
+        // 2026-03-31T23:30:00Z is 2026-04-01 08:30 AM in Tokyo (+09:00 = +540 min)
+        val utcMillis = 1_775_000_000_000L // 2026-03-31T23:33:20Z -> 2026-04-01 08:33 in +09:00
+        val tokyoSession = MeditationSession(
+            id = 1L,
+            startTimestamp = utcMillis,
+            durationSeconds = 900,
+            presetName = "Morning Practice",
+            localDateIso = "2026-04-01",
+            utcOffsetMinutes = 540,
+        )
+        val insights = PracticeInsightsCalculator.calculate(
+            sessions = listOf(tokyoSession),
+            today = CalendarDay(2026, 4, 15),
+            timeZone = TimeZone.getTimeZone("America/Los_Angeles"),
+        )
+        assertEquals("Should count in April using localDateIso", 900, insights.thisMonthSeconds)
+        assertEquals("Should not count in March", 0, insights.lastMonthSeconds)
+        assertEquals(
+            "Should bucket as MORNING (08:33 Tokyo) rather than afternoon in Los Angeles",
+            TimeOfDayPeriod.MORNING,
+            insights.peakTimeOfDay?.period,
+        )
+    }
+
+    @Test
+    fun heatmapTapHitTest_accountsForCenteredGridOnWideScreens() {
+        // Wide tablet canvas (600x104) with 12x7 grid and 4px gaps:
+        // cellH = (104 - 24) / 7 = 11.428 -> side = 11.428 -> totalW = 11.428*12 + 44 = 181.14
+        // startX = (600 - 181.14) / 2 = 209.43
+        val outsideLeft = resolveHeatmapTapCell(
+            tapX = 50f,
+            tapY = 52f,
+            canvasWidth = 600f,
+            canvasHeight = 104f,
+            cols = 12,
+            rows = 7,
+            gapPx = 4f,
+        )
+        assertNull("Taps in empty left margin should return null", outsideLeft)
+
+        val firstCell = resolveHeatmapTapCell(
+            tapX = 212f,
+            tapY = 5f,
+            canvasWidth = 600f,
+            canvasHeight = 104f,
+            cols = 12,
+            rows = 7,
+            gapPx = 4f,
+        )
+        assertEquals(0 to 0, firstCell)
+
+        val lastCell = resolveHeatmapTapCell(
+            tapX = 388f,
+            tapY = 98f,
+            canvasWidth = 600f,
+            canvasHeight = 104f,
+            cols = 12,
+            rows = 7,
+            gapPx = 4f,
+        )
+        assertEquals(11 to 6, lastCell)
     }
 
     private class SlowFakePresetDao : PresetDao {

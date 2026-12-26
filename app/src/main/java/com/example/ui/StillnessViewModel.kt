@@ -1107,7 +1107,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
             if (durationSec <= 0) {
                 val openSession = allPresets.firstOrNull { it.isFreeSit }
                 if (openSession != null) {
-                    val updated = openSession.copy(warmupSec = warmupSec)
+                    val updated = openSession.copy(warmupSec = warmupSec).sanitized()
                     repository.savePreset(updated)
                     prefsRepo.setActivePresetId(updated.id)
                     TimerStateHolder.syncIdlePreset(updated, currentPrefs.breathCadence)
@@ -1124,7 +1124,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
                         warmupSec = warmupSec,
                         stagesJson = if (clearStages) "" else target.stagesJson,
                         breathCycleCount = 0,
-                    )
+                    ).sanitized()
                     repository.savePreset(updated)
                     prefsRepo.setActivePresetId(updated.id)
                     TimerStateHolder.syncIdlePreset(updated, currentPrefs.breathCadence)
@@ -1423,6 +1423,7 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
                 retreatIsBreak = block.kind == RetreatBlockKind.BREAK,
                 retreatBellId = block.bellSoundId,
                 retreatAmbientId = block.ambientSoundId,
+                retreatPreserveStages = block.presetId != null,
             )
         }
     }

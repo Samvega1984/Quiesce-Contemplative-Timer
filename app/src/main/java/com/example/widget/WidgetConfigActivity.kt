@@ -67,8 +67,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.StillnessApplication
 import com.example.data.local.MeditationSession
+import com.example.data.local.PersonalQuote
 import com.example.data.model.ConsistencyDisplayMode
-import com.example.data.quotes.ContemplativeQuotes
+import com.example.data.quotes.QuoteResolver
+import com.example.data.quotes.QuoteSourceMode
 import com.example.data.quotes.QuoteTradition
 import com.example.data.stats.StreakCalculator
 import com.example.ui.components.CustomDailyGoalDialog
@@ -125,19 +127,28 @@ class WidgetConfigActivity : ComponentActivity() {
             var consistencyMode by remember { mutableStateOf(ConsistencyDisplayMode.PRESENCE_AND_GRACE) }
             var weeklyGraceDays by remember { mutableIntStateOf(1) }
             var quoteTraditions by remember { mutableStateOf<Set<QuoteTradition>>(emptySet()) }
+            var quoteSourceMode by remember { mutableStateOf(QuoteSourceMode.TRADITIONS) }
+            var favoriteBuiltInQuoteKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+            var pinnedQuoteKey by remember { mutableStateOf<String?>(null) }
+            var personalQuotes by remember { mutableStateOf<List<PersonalQuote>>(emptyList()) }
             var quoteOffset by remember { mutableIntStateOf(0) }
             var allSessions by remember { mutableStateOf<List<MeditationSession>>(emptyList()) }
 
             LaunchedEffect(Unit) {
                 val prefs = app.preferencesRepository.getPreferencesOnce()
                 val sessions = app.repository.getAllSessionsOnce()
+                val personal = app.repository.getAllPersonalQuotesOnce()
                 allSessions = sessions
+                personalQuotes = personal
                 dailyGoalSeconds = prefs.dailyGoalSeconds
                 highVisibilityMode = prefs.highVisibilityMode
                 pureBlackBackground = prefs.pureBlackBackground
                 consistencyMode = prefs.consistencyDisplayMode
                 weeklyGraceDays = prefs.weeklyGraceDays
                 quoteTraditions = prefs.quoteTraditions
+                quoteSourceMode = prefs.quoteSourceMode
+                favoriteBuiltInQuoteKeys = prefs.favoriteBuiltInQuoteKeys
+                pinnedQuoteKey = prefs.pinnedQuoteKey
                 quoteOffset = prefs.effectiveQuoteOffset()
             }
 
@@ -158,6 +169,10 @@ class WidgetConfigActivity : ComponentActivity() {
                     displayMode = displayMode,
                     dailyGoalSeconds = dailyGoalSeconds,
                     quoteTraditions = quoteTraditions,
+                    quoteSourceMode = quoteSourceMode,
+                    personalQuotes = personalQuotes,
+                    favoriteBuiltInQuoteKeys = favoriteBuiltInQuoteKeys,
+                    pinnedQuoteKey = pinnedQuoteKey,
                     quoteOffset = quoteOffset,
                     consistencyMode = consistencyMode,
                     snapshot = previewSnapshot,
@@ -204,6 +219,10 @@ private fun WidgetConfigScreen(
     displayMode: WidgetDisplayMode,
     dailyGoalSeconds: Int,
     quoteTraditions: Set<QuoteTradition>,
+    quoteSourceMode: QuoteSourceMode,
+    personalQuotes: List<PersonalQuote>,
+    favoriteBuiltInQuoteKeys: Set<String>,
+    pinnedQuoteKey: String?,
     quoteOffset: Int,
     consistencyMode: ConsistencyDisplayMode,
     snapshot: WidgetSnapshot,
@@ -213,8 +232,22 @@ private fun WidgetConfigScreen(
     onCancel: () -> Unit,
     onSave: () -> Unit,
 ) {
-    val sampleQuote = remember(quoteTraditions, quoteOffset) {
-        ContemplativeQuotes.quoteForDay(quoteTraditions, offset = quoteOffset)
+    val sampleQuote = remember(
+        quoteTraditions,
+        quoteSourceMode,
+        personalQuotes,
+        favoriteBuiltInQuoteKeys,
+        pinnedQuoteKey,
+        quoteOffset,
+    ) {
+        QuoteResolver.resolveDisplayQuote(
+            traditions = quoteTraditions,
+            sourceMode = quoteSourceMode,
+            personalQuotes = personalQuotes,
+            favoriteBuiltInKeys = favoriteBuiltInQuoteKeys,
+            pinnedQuoteKey = pinnedQuoteKey,
+            offset = quoteOffset,
+        )
     }
     var showCustomGoalDialog by remember { mutableStateOf(false) }
 
@@ -259,8 +292,8 @@ private fun WidgetConfigScreen(
                     showQuote = displayMode != WidgetDisplayMode.COMPACT,
                     consistencyMode = consistencyMode,
                     snapshot = snapshot,
-                    quoteText = sampleQuote?.text,
-                    quoteSource = sampleQuote?.source,
+                    quoteText = sampleQuote?.quote?.text,
+                    quoteSource = sampleQuote?.quote?.source,
                 )
 
                 // Surface style options

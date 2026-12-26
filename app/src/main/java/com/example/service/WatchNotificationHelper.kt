@@ -366,6 +366,15 @@ object WatchNotificationHelper {
         )
     }
 
+    internal fun resolveStopAction(
+        canFinishAndLog: Boolean,
+        isRetreatBreak: Boolean = false,
+    ): String = if (isRetreatBreak || canFinishAndLog) {
+        MeditationTimerService.ACTION_STOP_FINISH
+    } else {
+        MeditationTimerService.ACTION_STOP_DISCARD
+    }
+
     fun buildSessionActions(
         context: Context,
         isPaused: Boolean,
@@ -415,7 +424,10 @@ object WatchNotificationHelper {
             val stopIntent = createActionPendingIntent(
                 context = context,
                 requestCode = 102,
-                action = MeditationTimerService.ACTION_STOP_FINISH,
+                action = resolveStopAction(
+                    canFinishAndLog = canFinishAndLog,
+                    isRetreatBreak = isRetreatBreak,
+                ),
             )
             val stopIcon = when {
                 isRetreatBreak || canFinishAndLog -> R.drawable.ic_notif_check

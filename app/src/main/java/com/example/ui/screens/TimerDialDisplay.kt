@@ -91,6 +91,7 @@ internal fun TimerDialDisplay(
     breathCadence: BreathCadence,
     doubleTapPauseEnabled: Boolean,
     silentMode: Boolean = false,
+    isNocturnalDim: Boolean = false,
     onTapClock: () -> Unit,
     onDoubleTapTogglePause: () -> Unit,
 ) {
@@ -109,7 +110,26 @@ internal fun TimerDialDisplay(
         timer.phase == TimerPhase.COOLOFF
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
-    val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 1f else 0.94f)
+    val trackAlpha by animateFloatAsState(
+        targetValue = when {
+            highVis -> 1f
+            isNocturnalDim -> 0.38f
+            else -> 0.94f
+        },
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 600),
+        label = "dial_track_alpha",
+    )
+    val dialArcDim by animateFloatAsState(
+        targetValue = if (isNocturnalDim) 0.72f else 1f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 600),
+        label = "dial_arc_dim",
+    )
+    val dialTextDim by animateFloatAsState(
+        targetValue = if (isNocturnalDim) 0.62f else 1f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 600),
+        label = "dial_text_dim",
+    )
+    val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = trackAlpha)
 
     // Optional 4-phase visual breath-pacing halo (active during warmup & running, suppressed during breaks)
     val showBreathPacer = breathPacerEnabled &&
@@ -187,24 +207,30 @@ internal fun TimerDialDisplay(
         label = "ring_progress",
     )
 
+    val effectivePhase = if (timer.phase == TimerPhase.PAUSED) {
+        timer.pausedFromPhase ?: TimerPhase.RUNNING
+    } else {
+        timer.phase
+    }
+
     val displayText = when {
-        timer.phase == TimerPhase.WARMUP -> {
+        effectivePhase == TimerPhase.WARMUP -> {
             val secs = ((timer.warmupRemainingMillis + 999L) / 1000L).coerceAtLeast(0L)
             "00:%02d".format(secs)
         }
-        timer.phase == TimerPhase.COOLOFF ->
+        effectivePhase == TimerPhase.COOLOFF ->
             formatClockMillis(timer.cooldownRemainingMillis)
-        timer.phase == TimerPhase.OVERTIME ->
+        effectivePhase == TimerPhase.OVERTIME ->
             "+${formatElapsedMillis(timer.overtimeMillis)}"
         timer.phase == TimerPhase.IDLE && timer.isFreeSit -> "∞"
         timer.isFreeSit -> formatElapsedMillis(timer.elapsedMillis)
-        timer.inOpenEndedFinalStage && (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.PAUSED) ->
+        timer.inOpenEndedFinalStage && effectivePhase == TimerPhase.RUNNING ->
             formatElapsedMillis(timer.stageRemainingMillis)
         else -> formatClockMillis(timer.remainingMillis)
     }
 
     val stageBanner = when {
-        timer.hasStages && (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.PAUSED) -> {
+        timer.hasStages && effectivePhase == TimerPhase.RUNNING -> {
             val stageNum = timer.currentStageIndex + 1
             if (timer.inOpenEndedFinalStage) {
                 "Stage $stageNum/${timer.stages.size} · ${timer.currentStageLabel} · Open-ended"
@@ -276,12 +302,17 @@ internal fun TimerDialDisplay(
         }
         TimerPhase.OVERTIME -> "Overtime"
         TimerPhase.COOLOFF -> "Gentle re-entry"
-        TimerPhase.PAUSED ->
-            if (timer.pausedByInterruption) "Paused · Call or audio" else "Paused"
+        TimerPhase.PAUSED -> when {
+            timer.pausedByInterruption -> "Paused · Call or audio"
+            timer.pausedFromPhase == TimerPhase.WARMUP -> "Paused · Settle in"
+            timer.pausedFromPhase == TimerPhase.COOLOFF -> "Paused · Gentle re-entry"
+            timer.pausedFromPhase == TimerPhase.OVERTIME -> "Paused · Overtime"
+            else -> "Paused"
+        }
         TimerPhase.COMPLETED -> "Complete"
     }
 
-    val activeRitualFrameText = when (timer.phase) {
+    val activeRitualFrameText = when (effectivePhase) {
         TimerPhase.WARMUP -> timer.openingText.trim().takeIf { it.isNotEmpty() }
         TimerPhase.COOLOFF -> timer.closingText.trim().takeIf { it.isNotEmpty() }
         else -> null
@@ -408,7 +439,7 @@ internal fun TimerDialDisplay(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            primaryColor.copy(alpha = breathScale),
+                            primaryColor.copy(alpha = breathScale * dialArcDim),
                             Color.Transparent,
                         ),
                         center = center,
@@ -452,7 +483,7 @@ internal fun TimerDialDisplay(
 
             // Calm full breathing ring for active untimed Open Session or open-ended final stage
             if ((timer.isFreeSit || timer.inOpenEndedFinalStage) &&
-                (timer.phase == TimerPhase.RUNNING || timer.phase == TimerPhase.PAUSED)
+                effectivePhase == TimerPhase.RUNNING
             ) {
                 val ringAlpha = if (timer.phase == TimerPhase.RUNNING) {
                     (0.32f + breathScale * 2.8f).coerceIn(0.30f, 0.80f)
@@ -460,7 +491,7 @@ internal fun TimerDialDisplay(
                     0.42f
                 }
                 drawCircle(
-                    color = primaryColor.copy(alpha = ringAlpha),
+                    color = primaryColor.copy(alpha = ringAlpha * dialArcDim),
                     radius = radius,
                     center = center,
                     style = Stroke(width = strokePx * 1.15f),
@@ -468,7 +499,7 @@ internal fun TimerDialDisplay(
             }
 
             // Interval bell & stage transition milestone dots along the ring (timed mode)
-            if (timer.phase != TimerPhase.WARMUP && timer.phase != TimerPhase.COOLOFF && timer.totalDurationSec > 0) {
+            if (effectivePhase != TimerPhase.WARMUP && effectivePhase != TimerPhase.COOLOFF && timer.totalDurationSec > 0) {
                 timer.intervalMilestonesSec.forEach { milestoneSec ->
                     val frac = milestoneSec.toFloat() / timer.totalDurationSec.toFloat()
                     val angleRad = (-90.0 + frac * 360.0) * PI / 180.0
@@ -476,19 +507,23 @@ internal fun TimerDialDisplay(
                     val dotY = center.y + (radius * sin(angleRad)).toFloat()
                     val passed = timer.elapsedMeditationSec >= milestoneSec
                     drawCircle(
-                        color = if (passed) primaryColor else secondaryColor.copy(alpha = if (highVis) 0.95f else 0.7f),
+                        color = if (passed) {
+                            primaryColor.copy(alpha = dialArcDim)
+                        } else {
+                            secondaryColor.copy(alpha = (if (highVis) 0.95f else 0.7f) * dialArcDim)
+                        },
                         radius = if (highVis) 4.dp.toPx() else 3.2.dp.toPx(),
                         center = Offset(dotX, dotY),
                     )
                 }
             }
 
-            // Progress arc (warmup, timed session, or cool-off)
+            // Progress arc (warmup, timed session, or cool-off) — unified warm palette
             if (animatedProgress > 0.001f) {
-                val arcColor = if (timer.phase == TimerPhase.WARMUP || timer.phase == TimerPhase.COOLOFF) {
-                    secondaryColor
+                val arcColor = if (effectivePhase == TimerPhase.WARMUP || effectivePhase == TimerPhase.COOLOFF) {
+                    primaryColor.copy(alpha = (if (highVis) 0.78f else 0.58f) * dialArcDim)
                 } else {
-                    primaryColor
+                    primaryColor.copy(alpha = dialArcDim)
                 }
                 val topLeft = Offset(center.x - radius, center.y - radius)
                 val arcSize = Size(radius * 2f, radius * 2f)
@@ -509,7 +544,7 @@ internal fun TimerDialDisplay(
                     y = center.y + (radius * sin(tipRad)).toFloat(),
                 )
                 drawCircle(
-                    color = arcColor.copy(alpha = 0.3f),
+                    color = arcColor.copy(alpha = arcColor.alpha * 0.30f),
                     radius = 9.dp.toPx(),
                     center = tip,
                 )
@@ -621,7 +656,7 @@ internal fun TimerDialDisplay(
                             modifier = Modifier
                                 .size(12.dp)
                                 .clip(CircleShape)
-                                .background(primaryColor.copy(alpha = 0.6f + breathScale * 2f)),
+                                .background(primaryColor.copy(alpha = (0.6f + breathScale * 2f) * dialTextDim)),
                         )
                         if (showBreathPacer) {
                             Spacer(modifier = Modifier.height(10.dp))
@@ -660,10 +695,15 @@ internal fun TimerDialDisplay(
                             ),
                             maxLines = 1,
                             softWrap = false,
-                            color = when (timer.phase) {
-                                TimerPhase.WARMUP, TimerPhase.COOLOFF -> MaterialTheme.colorScheme.secondary
-                                TimerPhase.OVERTIME -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onBackground
+                            color = when (effectivePhase) {
+                                TimerPhase.WARMUP, TimerPhase.COOLOFF ->
+                                    MaterialTheme.colorScheme.onBackground.copy(
+                                        alpha = (if (highVis) 0.94f else 0.86f) * dialTextDim,
+                                    )
+                                TimerPhase.OVERTIME ->
+                                    MaterialTheme.colorScheme.primary.copy(alpha = dialTextDim)
+                                else ->
+                                    MaterialTheme.colorScheme.onBackground.copy(alpha = dialTextDim)
                             },
                         )
 
@@ -672,7 +712,7 @@ internal fun TimerDialDisplay(
                             Text(
                                 text = stageBanner,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = dialTextDim),
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -684,7 +724,7 @@ internal fun TimerDialDisplay(
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = dialTextDim),
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -700,7 +740,7 @@ internal fun TimerDialDisplay(
                                     fontSize = 16.sp,
                                     lineHeight = 20.sp,
                                 ),
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f * dialTextDim),
                                 textAlign = TextAlign.Center,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,

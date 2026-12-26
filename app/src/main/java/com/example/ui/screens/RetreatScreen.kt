@@ -952,7 +952,12 @@ private fun RetreatPlanBuilderSheet(
                                 RetreatBlockKind.entries.forEach { kind ->
                                     FilterChip(
                                         selected = block.kind == kind,
-                                        onClick = { blocks[index] = block.copy(kind = kind) },
+                                        onClick = {
+                                            blocks[index] = block.copy(
+                                                kind = kind,
+                                                presetId = if (kind == RetreatBlockKind.BREAK) null else block.presetId,
+                                            )
+                                        },
                                         label = { Text(kind.displayName, style = MaterialTheme.typography.labelSmall) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,

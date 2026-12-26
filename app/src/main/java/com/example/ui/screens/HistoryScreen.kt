@@ -239,23 +239,16 @@ fun HistoryScreen(
     ) {
         if (hasActiveSearchOrTag) {
             val q = searchQuery.trim().lowercase()
-            val cutoffMs = when (timeframeFilter) {
-                HistoryTimeframeFilter.ALL -> 0L
-                HistoryTimeframeFilter.LAST_30 -> System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
-                HistoryTimeframeFilter.THIS_YEAR -> Calendar.getInstance().apply {
-                    set(Calendar.YEAR, today.year)
-                    set(Calendar.MONTH, Calendar.JANUARY)
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-            }
+            val last30CutoffDay = today.minusDays(29)
             uiState.sessions
                 .sortedByDescending { it.startTimestamp }
                 .filter { s ->
-                    val matchesTime = s.startTimestamp >= cutoffMs
+                    val sessionDay = s.resolvedCalendarDay()
+                    val matchesTime = when (timeframeFilter) {
+                        HistoryTimeframeFilter.ALL -> true
+                        HistoryTimeframeFilter.LAST_30 -> sessionDay >= last30CutoffDay
+                        HistoryTimeframeFilter.THIS_YEAR -> sessionDay.year == today.year
+                    }
                     val matchesTag = selectedTagFilter == null || selectedTagFilter in s.tagList
                     val matchesProfile = selectedProfileFilter == null || s.presetName.trim() == selectedProfileFilter
                     val matchesQuery = q.isEmpty() ||

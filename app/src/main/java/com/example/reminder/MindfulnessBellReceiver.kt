@@ -89,26 +89,32 @@ class MindfulnessBellReceiver : BroadcastReceiver() {
 
                 if (canPlayAudio) {
                     app.audioEngine.setUseAlarmAudioStream(false)
-                    app.audioEngine.setBellVolume(prefs.bellVolume)
-                    app.audioEngine.setGentleBellOnset(prefs.gentleBellOnset)
-                    app.audioEngine.playBell(
-                        sound = bellSound,
-                        strikes = 1,
-                        vibrate = false,
-                        volume = 0.58f,
-                    )
-                    // Hold broadcast result briefly so AudioTrack can ring smoothly within goAsync budget
-                    val desiredWaitMs = (app.audioEngine.bellDurationSec(bellSound) * 1000.0).toLong() + 400L
-                    val elapsedSinceReceive = (SystemClock.elapsedRealtime() - receiveStartMs).coerceAtLeast(0L)
-                    val remainingBudgetMs = (7_800L - elapsedSinceReceive).coerceAtLeast(0L)
-                    val waitMs = minOf(desiredWaitMs, remainingBudgetMs)
-                    if (waitMs > 0L) {
-                        delay(waitMs)
-                    }
-                    // Gently taper long bells (e.g., Zen Gong) before receiver finishes to avoid abrupt cutoffs
-                    if (desiredWaitMs > remainingBudgetMs) {
-                        app.audioEngine.fadeOutBells()
-                        delay(380L)
+                    try {
+                        app.audioEngine.setBellVolume(prefs.bellVolume)
+                        app.audioEngine.setGentleBellOnset(prefs.gentleBellOnset)
+                        app.audioEngine.playBell(
+                            sound = bellSound,
+                            strikes = 1,
+                            vibrate = false,
+                            volume = 0.58f,
+                        )
+                        // Hold broadcast result briefly so AudioTrack can ring smoothly within goAsync budget
+                        val desiredWaitMs = (app.audioEngine.bellDurationSec(bellSound) * 1000.0).toLong() + 400L
+                        val elapsedSinceReceive = (SystemClock.elapsedRealtime() - receiveStartMs).coerceAtLeast(0L)
+                        val remainingBudgetMs = (7_800L - elapsedSinceReceive).coerceAtLeast(0L)
+                        val waitMs = minOf(desiredWaitMs, remainingBudgetMs)
+                        if (waitMs > 0L) {
+                            delay(waitMs)
+                        }
+                        // Gently taper long bells (e.g., Zen Gong) before receiver finishes to avoid abrupt cutoffs
+                        if (desiredWaitMs > remainingBudgetMs) {
+                            app.audioEngine.fadeOutBells()
+                            delay(380L)
+                        }
+                    } finally {
+                        if (!TimerStateHolder.state.value.isActiveSession) {
+                            app.audioEngine.setUseAlarmAudioStream(prefs.useAlarmAudioStream)
+                        }
                     }
                 }
             } finally {

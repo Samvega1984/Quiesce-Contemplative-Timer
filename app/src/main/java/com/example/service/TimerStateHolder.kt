@@ -35,6 +35,7 @@ data class TimerSnapshot(
     val overtimeMillis: Long = 0L,
     val elapsedMeditationSec: Int = 0,
     val pausedByInterruption: Boolean = false,
+    val pausedFromPhase: TimerPhase? = null,
     val intervalMilestonesSec: List<Int> = emptyList(),
     val stages: List<SessionStage> = emptyList(),
     val currentStageIndex: Int = 0,
@@ -81,19 +82,31 @@ data class TimerSnapshot(
             phase == TimerPhase.COOLOFF
 
     val progressFraction: Float
-        get() = when (phase) {
-            TimerPhase.IDLE -> 0f
-            TimerPhase.WARMUP -> {
-                if (warmupTotalSec <= 0) 0f
-                else 1f - (warmupRemainingMillis.toFloat() / (warmupTotalSec * 1000f)).coerceIn(0f, 1f)
-            }
-            TimerPhase.RUNNING, TimerPhase.PAUSED -> {
-                if (inOpenEndedFinalStage) 1f
-                else if (totalDurationSec <= 0) 0f
-                else 1f - (remainingMillis.toFloat() / (totalDurationSec * 1000f)).coerceIn(0f, 1f)
-            }
-            TimerPhase.OVERTIME, TimerPhase.COOLOFF, TimerPhase.COMPLETED -> 1f
+        get() = progressForPhase(
+            effectivePhase = if (phase == TimerPhase.PAUSED) {
+                pausedFromPhase ?: TimerPhase.RUNNING
+            } else {
+                phase
+            },
+        )
+
+    private fun progressForPhase(effectivePhase: TimerPhase): Float = when (effectivePhase) {
+        TimerPhase.IDLE -> 0f
+        TimerPhase.WARMUP -> {
+            if (warmupTotalSec <= 0) 0f
+            else 1f - (warmupRemainingMillis.toFloat() / (warmupTotalSec * 1000f)).coerceIn(0f, 1f)
         }
+        TimerPhase.RUNNING, TimerPhase.PAUSED -> {
+            if (inOpenEndedFinalStage) 1f
+            else if (totalDurationSec <= 0) 0f
+            else 1f - (remainingMillis.toFloat() / (totalDurationSec * 1000f)).coerceIn(0f, 1f)
+        }
+        TimerPhase.COOLOFF -> {
+            if (cooldownTotalSec <= 0) 1f
+            else 1f - (cooldownRemainingMillis.toFloat() / (cooldownTotalSec * 1000f)).coerceIn(0f, 1f)
+        }
+        TimerPhase.OVERTIME, TimerPhase.COMPLETED -> 1f
+    }
 }
 
 object TimerStateHolder {
@@ -122,6 +135,7 @@ object TimerStateHolder {
                     overtimeMillis = 0L,
                     elapsedMeditationSec = 0,
                     pausedByInterruption = false,
+                    pausedFromPhase = null,
                     stages = stages,
                     currentStageIndex = 0,
                     stageRemainingMillis = (stages.firstOrNull()?.durationSec?.coerceAtLeast(0) ?: 0) * 1000L,

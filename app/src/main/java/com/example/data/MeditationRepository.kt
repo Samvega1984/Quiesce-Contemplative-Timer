@@ -45,19 +45,18 @@ class MeditationRepository(
 
     suspend fun getAllSessionsOnce(): List<MeditationSession> = sessionDao.getAllSessionsOnce()
 
-    suspend fun hasSessionToday(): Boolean {
+    private suspend fun getSessionsForTodayCivilDate(): List<MeditationSession> {
         val today = CalendarDay.today()
-        val start = today.toStartOfDayMillis()
-        val end = today.plusDays(1).toStartOfDayMillis()
-        return sessionDao.getSessionsInRange(start, end).isNotEmpty()
+        val windowStart = today.minusDays(1).toStartOfDayMillis()
+        val windowEnd = today.plusDays(2).toStartOfDayMillis()
+        return sessionDao.getSessionsInRange(windowStart, windowEnd)
+            .filter { it.resolvedCalendarDay() == today }
     }
 
-    suspend fun getTodayDurationSeconds(): Int {
-        val today = CalendarDay.today()
-        val start = today.toStartOfDayMillis()
-        val end = today.plusDays(1).toStartOfDayMillis()
-        return sessionDao.getSessionsInRange(start, end).sumOf { it.durationSeconds }
-    }
+    suspend fun hasSessionToday(): Boolean = getSessionsForTodayCivilDate().isNotEmpty()
+
+    suspend fun getTodayDurationSeconds(): Int =
+        getSessionsForTodayCivilDate().sumOf { it.durationSeconds }
 
     suspend fun isDailyGoalMetTodaySeconds(dailyGoalSeconds: Int): Boolean {
         val todaySec = getTodayDurationSeconds()

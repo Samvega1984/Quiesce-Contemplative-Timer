@@ -35,6 +35,10 @@ class WatchNotificationActionReceiver : BroadcastReceiver() {
                     MeditationTimerService.resume(context)
                 }
             }
+            MeditationTimerService.ACTION_STOP_DISCARD -> {
+                WatchNotificationHelper.cancelWatchCue(context)
+                MeditationTimerService.stop(context, logElapsed = false)
+            }
             MeditationTimerService.ACTION_STOP_FINISH -> {
                 WatchNotificationHelper.cancelWatchCue(context)
                 MeditationTimerService.stop(context, logElapsed = true)

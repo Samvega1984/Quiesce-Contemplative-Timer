@@ -60,7 +60,7 @@ data class CalendarDay(
             val y = parts[0].toIntOrNull() ?: return null
             val m = parts[1].toIntOrNull() ?: return null
             val d = parts[2].toIntOrNull() ?: return null
-            if (y !in 1970..2200 || m !in 1..12 || d !in 1..31) return null
+            if (y !in 1970..2200 || m !in 1..12 || d < 1 || d > daysInMonth(y, m)) return null
             return CalendarDay(y, m, d)
         }
 

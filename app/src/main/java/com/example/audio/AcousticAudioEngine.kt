@@ -777,8 +777,8 @@ class AcousticAudioEngine(private val context: Context) {
     fun startAmbient(sound: AmbientSound, keepAliveInSilence: Boolean = false) {
         refreshOutputRouting()
         synchronized(ambientStreamLock) {
-            ambientEndingFadeMultiplier = 1.0f
             if (sound == AmbientSound.SILENCE && !keepAliveInSilence) {
+                ambientEndingFadeMultiplier = 1.0f
                 ambientController?.stopSignal?.set(true)
                 ambientController = null
                 ambientJob = null
@@ -793,11 +793,13 @@ class AcousticAudioEngine(private val context: Context) {
                 existing.keepAliveInSilence == keepAliveInSilence
             ) {
                 if (existing.currentSound != sound) {
+                    ambientEndingFadeMultiplier = 1.0f
                     existing.pendingSound.set(sound)
                 }
                 return
             }
 
+            ambientEndingFadeMultiplier = 1.0f
             existing?.stopSignal?.set(true)
             previewController?.stopSignal?.set(true)
             previewController = null

@@ -551,8 +551,16 @@ fun PresenceHeatmapCard(
                         .height(104.dp)
                         .pointerInput(heatmapWeeks) {
                             detectTapGestures { offset ->
-                                val col = ((offset.x / size.width) * cols).toInt().coerceIn(0, cols - 1)
-                                val row = ((offset.y / size.height) * rows).toInt().coerceIn(0, rows - 1)
+                                val hit = resolveHeatmapTapCell(
+                                    tapX = offset.x,
+                                    tapY = offset.y,
+                                    canvasWidth = size.width.toFloat(),
+                                    canvasHeight = size.height.toFloat(),
+                                    cols = cols,
+                                    rows = rows,
+                                    gapPx = 4.dp.toPx(),
+                                ) ?: return@detectTapGestures
+                                val (col, row) = hit
                                 val cell = heatmapWeeks.getOrNull(col)?.getOrNull(row)
                                 if (cell != null && !cell.isFuture) {
                                     inspectedCell = cell
@@ -666,3 +674,30 @@ fun monthFullName(month: Int): String = when (month) {
 }
 
 fun monthShortName(month: Int): String = monthFullName(month).take(3)
+
+internal fun resolveHeatmapTapCell(
+    tapX: Float,
+    tapY: Float,
+    canvasWidth: Float,
+    canvasHeight: Float,
+    cols: Int,
+    rows: Int,
+    gapPx: Float,
+): Pair<Int, Int>? {
+    if (cols <= 0 || rows <= 0 || canvasWidth <= 0f || canvasHeight <= 0f) return null
+    val cellW = (canvasWidth - gapPx * (cols - 1)) / cols.toFloat()
+    val cellH = (canvasHeight - gapPx * (rows - 1)) / rows.toFloat()
+    val side = minOf(cellW, cellH).coerceAtLeast(4f)
+    val totalW = side * cols + gapPx * (cols - 1)
+    val totalH = side * rows + gapPx * (rows - 1)
+    val startX = (canvasWidth - totalW) / 2f
+    val startY = (canvasHeight - totalH) / 2f
+    val relX = tapX - startX
+    val relY = tapY - startY
+    if (relX < 0f || relY < 0f || relX > totalW || relY > totalH) return null
+    val stride = side + gapPx
+    val col = (relX / stride).toInt().coerceIn(0, cols - 1)
+    val row = (relY / stride).toInt().coerceIn(0, rows - 1)
+    return col to row
+}
+

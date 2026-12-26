@@ -493,6 +493,13 @@ internal fun LazyListScope.sessionSettingsItems(
             val hasMultiStrikes = (preset.startBellEnum != BellSound.NONE && preset.startBellStrikes > 1) ||
                 (preset.endBellEnum != BellSound.NONE && preset.endBellStrikes > 1)
             if (hasMultiStrikes) {
+                val previewSound = if (preset.endBellStrikes > 1 && preset.endBellEnum != BellSound.NONE) {
+                    preset.endBellEnum
+                } else if (preset.startBellStrikes > 1 && preset.startBellEnum != BellSound.NONE) {
+                    preset.startBellEnum
+                } else {
+                    BellSound.TIBETAN_BOWL
+                }
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -510,13 +517,6 @@ internal fun LazyListScope.sessionSettingsItems(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    val previewSound = if (preset.endBellStrikes > 1 && preset.endBellEnum != BellSound.NONE) {
-                        preset.endBellEnum
-                    } else if (preset.startBellStrikes > 1 && preset.startBellEnum != BellSound.NONE) {
-                        preset.startBellEnum
-                    } else {
-                        BellSound.TIBETAN_BOWL
                     }
                     TextButton(
                         onClick = {
@@ -577,7 +577,7 @@ internal fun LazyListScope.sessionSettingsItems(
                         Icon(AppIcons.Remove, contentDescription = "Decrease strike interval")
                     }
                     val naturalSec = AcousticAudioEngine.computeStrikeSpacingMs(
-                        sound = if (preset.endBellStrikes > 1) preset.endBellEnum else preset.startBellEnum,
+                        sound = previewSound,
                         strikeIntervalSec = 0,
                     ) / 1000.0
                     Text(

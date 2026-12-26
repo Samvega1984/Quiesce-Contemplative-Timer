@@ -14,6 +14,7 @@ import com.example.data.local.MeditationSession
 import com.example.data.model.PracticeTags
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 enum class HealthConnectAvailability {
     AVAILABLE,
@@ -125,8 +126,11 @@ class HealthConnectManager(private val context: Context) {
                 session.startTimestamp + session.durationSeconds.coerceAtLeast(1) * 1000L
             )
             if (!end.isAfter(start)) return@mapNotNull null
-            val startOffset = zone.rules.getOffset(start)
-            val endOffset = zone.rules.getOffset(end)
+            val recordedOffset = session.utcOffsetMinutes
+                ?.takeIf { it in (-18 * 60)..(18 * 60) }
+                ?.let { ZoneOffset.ofTotalSeconds(it * 60) }
+            val startOffset = recordedOffset ?: zone.rules.getOffset(start)
+            val endOffset = recordedOffset ?: zone.rules.getOffset(end)
             val tags = PracticeTags.decode(session.tags)
             val sessionType = resolveMindfulnessType(tags)
             val combinedNotes = buildString {

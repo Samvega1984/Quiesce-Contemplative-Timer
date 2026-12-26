@@ -229,11 +229,13 @@ class MindfulnessBellScheduler(private val context: Context) {
             timeZone: TimeZone = TimeZone.getDefault(),
         ): List<Long> {
             val safeCount = countPerDay.coerceIn(1, 6)
-            val startMin = startHour.coerceIn(0, 22) * 60
-            val endMin = endHour.coerceIn(startHour + 1, 23) * 60
+            val safeStart = startHour.coerceIn(0, 22)
+            val safeEnd = endHour.coerceIn(safeStart + 1, 23)
+            val startMin = safeStart * 60
+            val endMin = safeEnd * 60
             val totalMin = (endMin - startMin).coerceAtLeast(60)
             val seed = (year.toLong() * 1009L) xor (dayOfYear.toLong() * 9176L) xor
-                (safeCount.toLong() * 31L) xor (startHour.toLong() shl 8) xor endHour.toLong()
+                (safeCount.toLong() * 31L) xor (safeStart.toLong() shl 8) xor safeEnd.toLong()
             val rng = kotlin.random.Random(seed)
 
             val slotWidth = totalMin.toDouble() / safeCount.toDouble()

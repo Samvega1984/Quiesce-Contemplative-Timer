@@ -427,6 +427,7 @@ class MeditationTimerService : Service() {
                 val retreatIsBreak = intent.getBooleanExtra(EXTRA_RETREAT_IS_BREAK, false)
                 val retreatBellId = intent.getStringExtra(EXTRA_RETREAT_BELL_ID)
                 val retreatAmbientId = intent.getStringExtra(EXTRA_RETREAT_AMBIENT_ID)
+                val retreatPreserveStages = intent.getBooleanExtra(EXTRA_RETREAT_PRESERVE_STAGES, true)
                 startSession(
                     presetId = presetId,
                     durationOverride = durationOverride,
@@ -437,6 +438,7 @@ class MeditationTimerService : Service() {
                     retreatIsBreak = retreatIsBreak,
                     retreatBellId = retreatBellId,
                     retreatAmbientId = retreatAmbientId,
+                    retreatPreserveStages = retreatPreserveStages,
                 )
             }
             ACTION_PAUSE -> {
@@ -464,6 +466,7 @@ class MeditationTimerService : Service() {
         retreatIsBreak: Boolean = false,
         retreatBellId: String? = null,
         retreatAmbientId: String? = null,
+        retreatPreserveStages: Boolean = true,
     ) {
         startSessionJob?.cancel()
         tickJob?.cancel()
@@ -521,6 +524,7 @@ class MeditationTimerService : Service() {
                 else -> presetFromDb.durationSec
             }
             val preserveMultiStage = !retreatIsBreak &&
+                retreatPreserveStages &&
                 presetFromDb.hasStages &&
                 effectiveDuration == presetFromDb.effectiveDurationSec
             val keepCycleTarget = !retreatIsBreak &&
@@ -545,6 +549,7 @@ class MeditationTimerService : Service() {
                 preset = preset.copy(
                     name = safeLabel,
                     warmupSec = if (retreatIsBreak) 0 else preset.warmupSec,
+                    cooldownSec = if (retreatIsBreak) 0 else preset.cooldownSec,
                     startBell = bellOverride ?: preset.startBell,
                     endBell = bellOverride ?: if (retreatIsBreak) BellSound.CHIME.id else preset.endBell,
                     endBellStrikes = if (retreatIsBreak) 1 else preset.endBellStrikes,
@@ -995,15 +1000,15 @@ class MeditationTimerService : Service() {
                     maybeTriggerBreathHaptic(preset, stageIdx, elapsedMs)
 
                     // Slow logarithmic ambient fade-out before ending bell (or earlier auto-stop timer)
-                    if (!preset.hasOpenEndedFinalStage && currentActiveAmbient != AmbientSound.SILENCE && !ambientAutoStopped) {
+                    if (currentActiveAmbient != AmbientSound.SILENCE && !ambientAutoStopped) {
                         val fadeMult = computeAmbientFadeMultiplier(
                             elapsedMs = elapsedMs,
-                            totalDurationMs = totalMs,
+                            totalDurationMs = if (preset.hasOpenEndedFinalStage) null else totalMs,
                             fadeOutSec = ambientFadeOutSec,
                             autoStopMin = ambientAutoStopMin,
                         )
                         app.audioEngine.setAmbientEndingFade(fadeMult)
-                        if (ambientAutoStopMin > 0 && fadeMult <= 0.0005f && remaining > 1000L) {
+                        if (ambientAutoStopMin > 0 && fadeMult <= 0.0005f && (preset.hasOpenEndedFinalStage || remaining > 1000L)) {
                             ambientAutoStopped = true
                             syncSessionAudioStream(preset, stageIdx, TimerPhase.RUNNING)
                         }
@@ -1024,11 +1029,15 @@ class MeditationTimerService : Service() {
                             else -> BellSound.CHIME
                         }
                         val preBellSound = effectiveBellSound(rawPreSound)
-                        val preCueMins = (preset.preEndBellSec / 60).coerceAtLeast(1)
+                        val preCueLabel = if (preset.preEndBellSec < 60) {
+                            "${preset.preEndBellSec}s remaining"
+                        } else {
+                            "${preset.preEndBellSec / 60}m remaining"
+                        }
                         val preCuePosted = dispatchWatchCueIfEnabled(
                             event = WatchCueEvent.INTERVAL,
                             preset = preset,
-                            detail = "${preCueMins}m remaining",
+                            detail = preCueLabel,
                             canFinishAndLog = elapsedSec >= 30,
                             chronometerBaseWallMs = System.currentTimeMillis() + remaining,
                             chronometerCountDown = true,
@@ -1208,12 +1217,14 @@ class MeditationTimerService : Service() {
                 currentStageIndex = finalIdx,
                 stageRemainingMillis = 0L,
                 inOpenEndedFinalStage = true,
+                pausedFromPhase = null,
                 activeAmbientSoundId = currentActiveAmbient.id,
                 stageBreathPacerOverride = finalStage?.breathPacerEnabled,
             )
         }
         lastNotificationSec = -1L
         lastAodProgressBucket = -1
+        updateMediaSessionState(TimerPhase.RUNNING, elapsedMs = preset.durationSec * 1000L)
         postActiveNotificationForCurrentState()
         if (!cuePosted && WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
             syncWatchControlsCardForCurrentState()
@@ -1231,9 +1242,25 @@ class MeditationTimerService : Service() {
                 val openMs = (openEndedStageAccumulatedMillis + (now - openEndedStageSegmentStartRealtime))
                     .coerceAtLeast(0L)
                 val openSec = (openMs / 1000L).toInt()
+                val totalElapsedMs = preset.durationSec * 1000L + openMs
                 val totalElapsedSec = preset.durationSec + openSec
                 val finalIdx = preset.stages.lastIndex.coerceAtLeast(0)
                 maybeTriggerBreathHaptic(preset, finalIdx, openMs)
+
+                // Honor REM-safe ambient auto-stop timer during an open-ended final stage
+                if (currentActiveAmbient != AmbientSound.SILENCE && !ambientAutoStopped && ambientAutoStopMin > 0) {
+                    val fadeMult = computeAmbientFadeMultiplier(
+                        elapsedMs = totalElapsedMs,
+                        totalDurationMs = null,
+                        fadeOutSec = ambientFadeOutSec,
+                        autoStopMin = ambientAutoStopMin,
+                    )
+                    app.audioEngine.setAmbientEndingFade(fadeMult)
+                    if (fadeMult <= 0.0005f) {
+                        ambientAutoStopped = true
+                        syncSessionAudioStream(preset, finalIdx, TimerPhase.RUNNING)
+                    }
+                }
 
                 when (preset.intervalModeEnum) {
                     IntervalMode.FIXED -> {
@@ -1358,6 +1385,7 @@ class MeditationTimerService : Service() {
                 cooldownRemainingMillis = cooldownMs,
                 elapsedMeditationSec = completedMeditationSec,
                 pausedByInterruption = false,
+                pausedFromPhase = null,
             )
         }
         updateMediaSessionState(TimerPhase.COOLOFF, elapsedMs = completedMeditationSec * 1000L)
@@ -1437,6 +1465,7 @@ class MeditationTimerService : Service() {
                 overtimeMillis = 0L,
                 elapsedMeditationSec = preset.durationSec,
                 pausedByInterruption = false,
+                pausedFromPhase = null,
             )
         }
         updateMediaSessionState(TimerPhase.OVERTIME, elapsedMs = preset.durationSec * 1000L)
@@ -1493,7 +1522,10 @@ class MeditationTimerService : Service() {
             return
         }
 
+        startSessionJob?.cancel()
         tickJob?.cancel()
+        ringOutJob?.cancel()
+        ringOutJob = null
         screenOffRefreshJob?.cancel()
         WatchNotificationHelper.cancelWatchCue(this)
         screenOffRefreshJob = null
@@ -1521,7 +1553,7 @@ class MeditationTimerService : Service() {
             ""
         }
 
-        serviceScope.launch {
+        ringOutJob = serviceScope.launch {
             val session = MeditationSession(
                 startTimestamp = sessionStartWallMillis.takeIf { it > 0L }
                     ?: System.currentTimeMillis(),
@@ -1559,6 +1591,7 @@ class MeditationTimerService : Service() {
                         overtimeMillis = finalOvertimeMs,
                         elapsedMeditationSec = totalLoggedSec,
                         pausedByInterruption = false,
+                        pausedFromPhase = null,
                         completedSessionId = loggedId,
                         completedDurationSec = totalLoggedSec,
                         completedStreak = updatedStats.currentStreak,
@@ -1570,8 +1603,10 @@ class MeditationTimerService : Service() {
                 }
             }
             StillnessTileService.requestRefresh(this@MeditationTimerService)
-            stopForegroundCompat()
-            stopSelf()
+            if (!TimerStateHolder.state.value.isActiveSession) {
+                stopForegroundCompat()
+                stopSelf()
+            }
         }
     }
 
@@ -1621,13 +1656,35 @@ class MeditationTimerService : Service() {
         }
 
         TimerStateHolder.update {
+            val pausedFrom = current.phase
+            val updatedElapsedMillis = when {
+                inOpenEndedFinalStage && !wasPausedInWarmup && !wasPausedInCooloff && !wasPausedInOvertime ->
+                    (preset?.durationSec ?: 0) * 1000L + openEndedStageAccumulatedMillis
+                preset?.isFreeSit == true && !wasPausedInWarmup ->
+                    freeSitAccumulatedMillis
+                else -> it.elapsedMillis
+            }
             it.copy(
                 phase = TimerPhase.PAUSED,
                 pausedByInterruption = pausedByInterruption,
-                elapsedMillis = if (preset?.isFreeSit == true && !wasPausedInWarmup) {
-                    freeSitAccumulatedMillis
+                pausedFromPhase = pausedFrom,
+                warmupRemainingMillis = if (wasPausedInWarmup) pausedRemainingMillis else it.warmupRemainingMillis,
+                cooldownRemainingMillis = if (wasPausedInCooloff) pausedRemainingMillis else it.cooldownRemainingMillis,
+                remainingMillis = if (!wasPausedInWarmup && !wasPausedInCooloff && !wasPausedInOvertime && !inOpenEndedFinalStage && preset?.isFreeSit != true) {
+                    pausedRemainingMillis
                 } else {
-                    it.elapsedMillis
+                    it.remainingMillis
+                },
+                elapsedMillis = updatedElapsedMillis,
+                elapsedMeditationSec = if (inOpenEndedFinalStage && !wasPausedInWarmup && !wasPausedInCooloff && !wasPausedInOvertime) {
+                    (updatedElapsedMillis / 1000L).toInt()
+                } else {
+                    it.elapsedMeditationSec
+                },
+                stageRemainingMillis = if (inOpenEndedFinalStage && !wasPausedInWarmup && !wasPausedInCooloff && !wasPausedInOvertime) {
+                    openEndedStageAccumulatedMillis
+                } else {
+                    it.stageRemainingMillis
                 },
                 overtimeMillis = if (wasPausedInOvertime) overtimeAccumulatedMillis else it.overtimeMillis,
             )
@@ -1661,7 +1718,7 @@ class MeditationTimerService : Service() {
                 phaseEndRealtime = now + pausedRemainingMillis
                 syncSessionAudioStream(preset, 0, TimerPhase.WARMUP)
                 TimerStateHolder.update {
-                    it.copy(phase = TimerPhase.WARMUP, pausedByInterruption = false)
+                    it.copy(phase = TimerPhase.WARMUP, pausedByInterruption = false, pausedFromPhase = null)
                 }
                 postActiveNotificationForCurrentState()
                 startTickLoop(inWarmup = true)
@@ -1669,7 +1726,7 @@ class MeditationTimerService : Service() {
             wasPausedInCooloff -> {
                 phaseEndRealtime = now + pausedRemainingMillis
                 TimerStateHolder.update {
-                    it.copy(phase = TimerPhase.COOLOFF, pausedByInterruption = false)
+                    it.copy(phase = TimerPhase.COOLOFF, pausedByInterruption = false, pausedFromPhase = null)
                 }
                 postActiveNotificationForCurrentState()
                 startCooloffTickLoop(current.elapsedMeditationSec.coerceAtLeast(preset.durationSec))
@@ -1677,7 +1734,7 @@ class MeditationTimerService : Service() {
             wasPausedInOvertime -> {
                 overtimeSegmentStartRealtime = now
                 TimerStateHolder.update {
-                    it.copy(phase = TimerPhase.OVERTIME, pausedByInterruption = false)
+                    it.copy(phase = TimerPhase.OVERTIME, pausedByInterruption = false, pausedFromPhase = null)
                 }
                 postActiveNotificationForCurrentState()
                 startOvertimeTickLoop()
@@ -1687,7 +1744,7 @@ class MeditationTimerService : Service() {
                 syncSessionAudioStream(preset, lastStageIndex, TimerPhase.RUNNING)
                 lastBreathTransitionIndex = -1L
                 TimerStateHolder.update {
-                    it.copy(phase = TimerPhase.RUNNING, pausedByInterruption = false)
+                    it.copy(phase = TimerPhase.RUNNING, pausedByInterruption = false, pausedFromPhase = null)
                 }
                 postActiveNotificationForCurrentState()
                 startOpenEndedStageTickLoop()
@@ -1701,7 +1758,7 @@ class MeditationTimerService : Service() {
                 syncSessionAudioStream(preset, lastStageIndex, TimerPhase.RUNNING)
                 lastBreathTransitionIndex = -1L
                 TimerStateHolder.update {
-                    it.copy(phase = TimerPhase.RUNNING, pausedByInterruption = false)
+                    it.copy(phase = TimerPhase.RUNNING, pausedByInterruption = false, pausedFromPhase = null)
                 }
                 postActiveNotificationForCurrentState()
                 startTickLoop(inWarmup = false)
@@ -1944,6 +2001,7 @@ class MeditationTimerService : Service() {
                         it.copy(
                             phase = TimerPhase.COMPLETED,
                             pausedByInterruption = false,
+                            pausedFromPhase = null,
                             completedSessionId = loggedId,
                             completedDurationSec = current.elapsedMeditationSec,
                             completedStreak = updatedStats.currentStreak,
@@ -2039,7 +2097,7 @@ class MeditationTimerService : Service() {
             } else {
                 ""
             }
-            serviceScope.launch {
+            ringOutJob = serviceScope.launch {
                 val session = MeditationSession(
                     startTimestamp = sessionStartWallMillis.takeIf { it > 0L }
                         ?: System.currentTimeMillis(),
@@ -2053,8 +2111,10 @@ class MeditationTimerService : Service() {
                     app.healthConnectManager.writeSessionIfPermitted(session.copy(id = loggedId))
                 }
                 StillnessWidgetUpdater.updateAllAsync(this@MeditationTimerService)
-                stopForegroundCompat()
-                stopSelf()
+                if (!TimerStateHolder.state.value.isActiveSession) {
+                    stopForegroundCompat()
+                    stopSelf()
+                }
             }
         } else {
             stopForegroundCompat()
@@ -2167,6 +2227,7 @@ class MeditationTimerService : Service() {
                         cooldownRemainingMillis = 0L,
                         elapsedMeditationSec = completedSec,
                         pausedByInterruption = false,
+                        pausedFromPhase = null,
                         completedSessionId = loggedId,
                         completedDurationSec = completedSec,
                         completedStreak = updatedStats.currentStreak,
@@ -2909,7 +2970,7 @@ class MeditationTimerService : Service() {
         // so the timer screen never remains stuck in an unresponsive active state.
         if (TimerStateHolder.state.value.isActiveSession) {
             WatchNotificationHelper.cancelWatchCue(this)
-            TimerStateHolder.dismissCompletion(activePreset, breathCadence)
+            TimerStateHolder.dismissCompletion(basePresetFromDb ?: activePreset, breathCadence)
             StillnessTileService.requestRefresh(this)
         }
         serviceScope.cancel()
@@ -3031,6 +3092,7 @@ class MeditationTimerService : Service() {
         const val EXTRA_RETREAT_IS_BREAK = "extra_retreat_is_break"
         const val EXTRA_RETREAT_BELL_ID = "extra_retreat_bell_id"
         const val EXTRA_RETREAT_AMBIENT_ID = "extra_retreat_ambient_id"
+        const val EXTRA_RETREAT_PRESERVE_STAGES = "extra_retreat_preserve_stages"
 
         fun start(
             context: Context,
@@ -3043,6 +3105,7 @@ class MeditationTimerService : Service() {
             retreatIsBreak: Boolean = false,
             retreatBellId: String? = null,
             retreatAmbientId: String? = null,
+            retreatPreserveStages: Boolean = true,
         ) {
             val intent = Intent(context, MeditationTimerService::class.java).apply {
                 action = ACTION_START
@@ -3056,6 +3119,7 @@ class MeditationTimerService : Service() {
                     putExtra(EXTRA_RETREAT_IS_BREAK, retreatIsBreak)
                     putExtra(EXTRA_RETREAT_BELL_ID, retreatBellId)
                     putExtra(EXTRA_RETREAT_AMBIENT_ID, retreatAmbientId)
+                    putExtra(EXTRA_RETREAT_PRESERVE_STAGES, retreatPreserveStages)
                 }
             }
             ContextCompat.startForegroundService(context, intent)

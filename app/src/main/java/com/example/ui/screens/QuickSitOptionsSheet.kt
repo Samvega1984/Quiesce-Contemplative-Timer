@@ -89,7 +89,7 @@ internal fun QuickOptionsStatusPill(
 
     val cdPrefix = stringResource(R.string.cd_quick_sit_options)
     val accessibilityText = if (activeIcons.isEmpty()) {
-        "$cdPrefix. Bells, ambient sound, display black, and session modes."
+        "$cdPrefix. Bells, ambient sound, and session modes."
     } else {
         "$cdPrefix. Active: ${activeIcons.joinToString(", ") { it.second }}."
     }
@@ -164,8 +164,6 @@ internal fun QuickSitOptionsSheet(
     onToggleSilentMode: () -> Unit,
     onToggleOvertime: () -> Unit,
     onToggleBreathPacer: () -> Unit,
-    onTogglePureBlack: () -> Unit = {},
-    onToggleQuietPostSitClose: () -> Unit = {},
     onSelectEndBell: (BellSound) -> Unit = {},
     onSelectAmbientSound: (AmbientSound) -> Unit = {},
     onStopPreviewAmbient: () -> Unit = {},
@@ -251,23 +249,11 @@ internal fun QuickSitOptionsSheet(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Row 2: High Visibility | Silent / Vibe Only
+        // Row 2: Silent / Vibe Only | Overtime
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            QuickOptionTile(
-                icon = AppIcons.Visibility,
-                title = "High Visibility",
-                status = if (preferences.highVisibilityMode) "Large & bright" else "Standard",
-                active = preferences.highVisibilityMode,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleHighVisibility()
-                },
-                testTag = "quick_option_high_vis",
-                modifier = Modifier.weight(1f),
-            )
             QuickOptionTile(
                 icon = AppIcons.Vibration,
                 title = "Silent / Vibe",
@@ -280,15 +266,6 @@ internal fun QuickSitOptionsSheet(
                 testTag = "quick_option_silent",
                 modifier = Modifier.weight(1f),
             )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Row 3: Overtime | Breath Halo
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
             QuickOptionTile(
                 icon = AppIcons.MoreTime,
                 title = "Overtime",
@@ -308,6 +285,15 @@ internal fun QuickSitOptionsSheet(
                 testTag = "quick_option_overtime",
                 modifier = Modifier.weight(1f),
             )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Row 3: Breath Halo | High Visibility
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             QuickOptionTile(
                 icon = AppIcons.Air,
                 title = "Breath Halo",
@@ -329,37 +315,16 @@ internal fun QuickSitOptionsSheet(
                 testTag = "quick_option_breath",
                 modifier = Modifier.weight(1f),
             )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Row 4: Pure Black OLED vs Deep Charcoal | Quiet Post-Sit Close
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
             QuickOptionTile(
-                icon = AppIcons.DarkMode,
-                title = "Display Black",
-                status = if (preferences.pureBlackBackground) "Pure Black #000" else "Charcoal #121212",
-                active = preferences.pureBlackBackground,
+                icon = AppIcons.Visibility,
+                title = "High Visibility",
+                status = if (preferences.highVisibilityMode) "Large & bright" else "Standard",
+                active = preferences.highVisibilityMode,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onTogglePureBlack()
+                    onToggleHighVisibility()
                 },
-                testTag = "quick_option_pure_black",
-                modifier = Modifier.weight(1f),
-            )
-            QuickOptionTile(
-                icon = AppIcons.NotificationsOff,
-                title = "Quiet Close",
-                status = if (preferences.quietPostSitClose) "No post-sit screen" else "Reflection screen",
-                active = preferences.quietPostSitClose,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleQuietPostSitClose()
-                },
-                testTag = "quick_option_quiet_close",
+                testTag = "quick_option_high_vis",
                 modifier = Modifier.weight(1f),
             )
         }

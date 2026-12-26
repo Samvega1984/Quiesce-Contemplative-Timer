@@ -528,8 +528,6 @@ private fun StillnessAppNav(
                 onTogglePresetKeepScreenAwake = viewModel::toggleActivePresetKeepScreenAwake,
                 onSetHighVisibilityMode = viewModel::setHighVisibilityMode,
                 onSetSilentMode = viewModel::setSilentMode,
-                onSetPureBlackBackground = viewModel::setPureBlackBackground,
-                onSetQuietPostSitClose = viewModel::setQuietPostSitClose,
                 onUpdatePreset = viewModel::updatePreset,
                 onPreviewBell = viewModel::previewBell,
                 onStopBellPreview = viewModel::stopBellPreview,
