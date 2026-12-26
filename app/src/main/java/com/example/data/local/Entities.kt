@@ -104,7 +104,7 @@ data class MeditationPreset(
     val stagesJson: String = "",
     @ColumnInfo(name = "sort_order")
     val sortOrder: Int = 0,
-    /** Optional post-end silent re-entry / cool-off phase in seconds (0..60). */
+    /** Optional post-end silent re-entry / cool-off phase in seconds (0..180). */
     @ColumnInfo(name = "cooldown_sec")
     val cooldownSec: Int = 0,
     /** Optional brief silent intention or opening prayer shown during warm-up. */
@@ -180,7 +180,7 @@ data class MeditationPreset(
         val isOpen = decoded.size < 2 && breathCycleCount <= 0 && durationSec <= 0
         val validBreathCycles = if (decoded.size >= 2) 0 else breathCycleCount.coerceIn(0, 120)
         val validPreEnd = if (isOpen || hasOpenTail || (validBreathCycles == 0 && effDur <= preEndBellSec)) 0 else preEndBellSec
-        val validCooldown = if (isOpen || hasOpenTail) 0 else cooldownSec.coerceIn(0, 60)
+        val validCooldown = if (isOpen || hasOpenTail) 0 else cooldownSec.coerceIn(0, 180)
         val cleanOpening = openingText.trim().take(160)
         val cleanClosing = closingText.trim().take(160)
         return if (

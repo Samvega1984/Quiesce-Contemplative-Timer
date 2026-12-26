@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -12,13 +13,19 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Check
 import com.example.ui.theme.AppIcons
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.MeditationPreset
+import com.example.data.model.AmbientSound
+import com.example.data.model.BellSound
 import com.example.data.preferences.UserPreferences
 import com.example.ui.theme.LocalHighVisibilityMode
 
@@ -63,6 +72,7 @@ internal fun QuickOptionsStatusPill(
     val highVisActive = preferences.highVisibilityMode
     val silentActive = preferences.silentMode
     val headphonesOnlyActive = preferences.headphonesOnlyAudio
+    val quietCloseActive = preferences.quietPostSitClose
     val breathActive = activePreset.hasBreathCycleTarget ||
         activePreset.effectiveBreathPacer(preferences.breathPacerEnabled)
 
@@ -74,11 +84,12 @@ internal fun QuickOptionsStatusPill(
         if (highVisActive) add(AppIcons.Visibility to "High visibility")
         if (overtimeActive) add(AppIcons.MoreTime to "Overtime")
         if (breathActive) add(AppIcons.Air to "Breath halo")
+        if (quietCloseActive) add(AppIcons.NotificationsOff to "Quiet post-sit close")
     }
 
     val cdPrefix = stringResource(R.string.cd_quick_sit_options)
     val accessibilityText = if (activeIcons.isEmpty()) {
-        "$cdPrefix. All optional modes off."
+        "$cdPrefix. Bells, ambient sound, display black, and session modes."
     } else {
         "$cdPrefix. Active: ${activeIcons.joinToString(", ") { it.second }}."
     }
@@ -86,10 +97,10 @@ internal fun QuickOptionsStatusPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (highVis) 1f else 0.72f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = if (highVis) 1f else 0.80f),
         border = BorderStroke(
             width = if (highVis) 1.5.dp else 1.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.85f else 0.45f),
+            color = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.95f else 0.72f),
         ),
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -108,6 +119,12 @@ internal fun QuickOptionsStatusPill(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = cdPrefix,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
             )
             if (activeIcons.isNotEmpty()) {
                 val visibleIcons = activeIcons.take(4)
@@ -128,19 +145,6 @@ internal fun QuickOptionsStatusPill(
                         maxLines = 1,
                     )
                 }
-                Text(
-                    text = "Options",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            } else {
-                Text(
-                    text = "Quick options",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
             }
         }
     }
@@ -152,23 +156,32 @@ internal fun QuickSitOptionsSheet(
     preferences: UserPreferences,
     hasDndPermission: Boolean,
     isFreeSit: Boolean,
+    hasCustomBell: Boolean = false,
+    previewingAmbient: AmbientSound? = null,
     onToggleDnd: () -> Unit,
     onToggleKeepAwake: () -> Unit,
     onToggleHighVisibility: () -> Unit,
     onToggleSilentMode: () -> Unit,
     onToggleOvertime: () -> Unit,
     onToggleBreathPacer: () -> Unit,
+    onTogglePureBlack: () -> Unit = {},
+    onToggleQuietPostSitClose: () -> Unit = {},
+    onSelectEndBell: (BellSound) -> Unit = {},
+    onSelectAmbientSound: (AmbientSound) -> Unit = {},
+    onStopPreviewAmbient: () -> Unit = {},
     onNavigateGrounding: () -> Unit,
     onNavigateQuoteSanctuary: () -> Unit,
     onOpenAllSettings: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val highVis = LocalHighVisibilityMode.current
     val effectiveDnd = activePreset.effectiveAutoDnd(preferences.autoDndEnabled)
     val dndActive = effectiveDnd && hasDndPermission
     val effectiveAwake = activePreset.effectiveKeepScreenAwake(preferences.keepScreenAwake)
     val effectiveOvertime = activePreset.effectiveOvertime(preferences.overtimeEnabled)
     val effectiveBreath = activePreset.hasBreathCycleTarget ||
         activePreset.effectiveBreathPacer(preferences.breathPacerEnabled)
+    val bellOptions = BellSound.entries.filter { it != BellSound.CUSTOM || hasCustomBell }
 
     Column(
         modifier = Modifier
@@ -179,20 +192,20 @@ internal fun QuickSitOptionsSheet(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "Quick Options",
+            text = stringResource(R.string.cd_quick_sit_options),
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.semantics { heading() },
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Session behavior toggles apply to \"${activePreset.name}\".",
+            text = "Session behavior & sound choices apply to \"${activePreset.name}\".",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         // Row 1: Auto DND | Keep Awake
         Row(
@@ -318,6 +331,194 @@ internal fun QuickSitOptionsSheet(
             )
         }
 
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Row 4: Pure Black OLED vs Deep Charcoal | Quiet Post-Sit Close
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            QuickOptionTile(
+                icon = AppIcons.DarkMode,
+                title = "Display Black",
+                status = if (preferences.pureBlackBackground) "Pure Black #000" else "Charcoal #121212",
+                active = preferences.pureBlackBackground,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTogglePureBlack()
+                },
+                testTag = "quick_option_pure_black",
+                modifier = Modifier.weight(1f),
+            )
+            QuickOptionTile(
+                icon = AppIcons.NotificationsOff,
+                title = "Quiet Close",
+                status = if (preferences.quietPostSitClose) "No post-sit screen" else "Reflection screen",
+                active = preferences.quietPostSitClose,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleQuietPostSitClose()
+                },
+                testTag = "quick_option_quiet_close",
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Sound & Bell visual group (Level 2 — zero Level-3 navigation required)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "ENDING BELL",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { heading() },
+            )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(bellOptions, key = { it.id }) { sound ->
+                    val selected = activePreset.endBellEnum == sound
+                    val label = if (sound == BellSound.CUSTOM && preferences.customBellName.isNotBlank()) {
+                        preferences.customBellName
+                    } else {
+                        sound.displayName
+                    }
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectEndBell(sound)
+                        },
+                        label = {
+                            Text(
+                                text = label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        leadingIcon = if (selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.90f else 0.72f),
+                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.95f else 0.75f),
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("quick_end_bell_${sound.id}"),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "AMBIENT SOUNDSCAPE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics { heading() },
+                )
+                if (previewingAmbient != null) {
+                    TextButton(
+                        onClick = onStopPreviewAmbient,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("quick_stop_ambient_preview"),
+                    ) {
+                        Text(
+                            text = "Stop preview",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(AmbientSound.entries, key = { it.id }) { sound ->
+                    val selected = activePreset.ambientSoundEnum == sound
+                    val isPreviewing = previewingAmbient == sound
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectAmbientSound(sound)
+                        },
+                        label = {
+                            Text(
+                                text = sound.displayName,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        leadingIcon = when {
+                            isPreviewing -> {
+                                {
+                                    Icon(
+                                        imageVector = AppIcons.VolumeUp,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            selected -> {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            else -> null
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.90f else 0.72f),
+                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.95f else 0.75f),
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("quick_ambient_${sound.id}"),
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(14.dp))
 
         // Quiet 2-tap shortcuts for Grounding & Quote Sanctuary without adding Home screen chrome
@@ -329,7 +530,7 @@ internal fun QuickSitOptionsSheet(
                 onClick = onNavigateGrounding,
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.90f else 0.65f)),
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
@@ -360,7 +561,7 @@ internal fun QuickSitOptionsSheet(
                 onClick = onNavigateQuoteSanctuary,
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.90f else 0.65f)),
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
@@ -432,10 +633,10 @@ private fun QuickOptionTile(
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (highVis) 0.92f else 0.55f)
     }
     val borderColor = when {
-        !enabled && active -> MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.75f else 0.45f)
-        !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
-        active -> MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.85f else 0.55f)
-        else -> MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.75f else 0.45f)
+        !enabled && active -> MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.85f else 0.58f)
+        !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.48f)
+        active -> MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.95f else 0.72f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.92f else 0.68f)
     }
     val iconAndTitleColor = when {
         !enabled && active -> MaterialTheme.colorScheme.primary

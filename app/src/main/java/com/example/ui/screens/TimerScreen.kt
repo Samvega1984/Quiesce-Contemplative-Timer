@@ -86,6 +86,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -101,11 +102,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -120,6 +125,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.audio.AudioRoutingHelper
+import com.example.data.local.MeditationPreset
 import com.example.data.model.AmbientSound
 import com.example.data.model.BellSound
 import com.example.data.model.BreathCadence
@@ -164,6 +170,13 @@ fun TimerScreen(
     onTogglePresetKeepScreenAwake: () -> Unit,
     onSetHighVisibilityMode: (Boolean) -> Unit,
     onSetSilentMode: (Boolean) -> Unit,
+    onSetPureBlackBackground: (Boolean) -> Unit = {},
+    onSetQuietPostSitClose: (Boolean) -> Unit = {},
+    onUpdatePreset: (MeditationPreset) -> Unit = {},
+    onPreviewBell: (BellSound) -> Unit = {},
+    onStopBellPreview: () -> Unit = {},
+    onPreviewAmbient: (AmbientSound) -> Unit = {},
+    onStopPreviewAmbient: () -> Unit = {},
     onTogglePresetOvertime: () -> Unit,
     onTogglePresetBreathPacer: () -> Unit = {},
     onRefreshDndPermission: () -> Unit,
@@ -361,6 +374,17 @@ fun TimerScreen(
         !mutedByHeadphonesSafety &&
         presetHasAudibleBell &&
         (isDeviceMediaMuted || isAppBellMuted)
+    val showHeadphonesSafetyWarning = !isActive &&
+        !uiState.preferences.silentMode &&
+        mutedByHeadphonesSafety &&
+        presetHasAudibleBell
+    val showEndingBellOffWarning = !isActive &&
+        !uiState.preferences.silentMode &&
+        !mutedByHeadphonesSafety &&
+        !showMutedHeadsUp &&
+        !uiState.activePreset.isFreeSit &&
+        !uiState.activePreset.hasOpenEndedFinalStage &&
+        uiState.activePreset.endBellEnum == BellSound.NONE
 
     // Visual Bell Cue pulse (helpful for deaf/hard-of-hearing users or silent sits)
     var lastSeenBellPulse by remember { mutableIntStateOf(timer.bellPulseCount) }
@@ -429,6 +453,44 @@ fun TimerScreen(
         onClearStatusMessage()
     }
 
+    // Quiet Post-Sit Close: brief non-intrusive confirmation after returning to the calm idle canvas
+    var lastQuietCompletionId by remember { mutableLongStateOf(timer.quietCompletionEventId) }
+    LaunchedEffect(timer.quietCompletionEventId) {
+        if (timer.quietCompletionEventId > lastQuietCompletionId) {
+            lastQuietCompletionId = timer.quietCompletionEventId
+            val summary = timer.quietCompletionSummary?.takeIf { it.isNotBlank() } ?: "Session logged quietly"
+            snackbarHostState.showSnackbar(
+                message = summary,
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+
+    // Discrete polite TalkBack announcements for session phase transitions only (never ticking seconds)
+    var phaseAnnouncement by remember { mutableStateOf("") }
+    var previousPhase by remember { mutableStateOf(timer.phase) }
+    var previousQuietAnnounceId by remember { mutableLongStateOf(timer.quietCompletionEventId) }
+    LaunchedEffect(timer.phase, timer.quietCompletionEventId) {
+        if (timer.quietCompletionEventId > previousQuietAnnounceId) {
+            previousQuietAnnounceId = timer.quietCompletionEventId
+            phaseAnnouncement = timer.quietCompletionSummary?.takeIf { it.isNotBlank() } ?: "Session logged quietly"
+            previousPhase = timer.phase
+            return@LaunchedEffect
+        }
+        if (timer.phase != previousPhase) {
+            phaseAnnouncement = when (timer.phase) {
+                TimerPhase.WARMUP -> "Preparing to practice"
+                TimerPhase.RUNNING -> if (previousPhase == TimerPhase.PAUSED) "Session resumed" else "Meditation started"
+                TimerPhase.PAUSED -> "Session paused"
+                TimerPhase.OVERTIME -> "Ending bell. Continuing in overtime."
+                TimerPhase.COOLOFF -> "Gentle re-entry started"
+                TimerPhase.COMPLETED -> "Session complete"
+                TimerPhase.IDLE -> ""
+            }
+            previousPhase = timer.phase
+        }
+    }
+
     val chromeAlpha by animateFloatAsState(
         targetValue = if (isRunning) (if (highVis) 0.90f else 0.58f) else 1f,
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 600),
@@ -440,6 +502,17 @@ fun TimerScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
+        if (phaseAnnouncement.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(1.dp)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = phaseAnnouncement
+                    }
+                    .testTag("timer_phase_live_announcement"),
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -447,14 +520,16 @@ fun TimerScreen(
                 .fillMaxSize()
                 .align(Alignment.Center)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .semantics { isTraversalGroup = true },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // Top bar: History icon | Subtle streak & total minutes | Settings icon
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .alpha(chromeAlpha),
+                    .alpha(chromeAlpha)
+                    .semantics { traversalIndex = 0f },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -609,6 +684,7 @@ fun TimerScreen(
                 visible = !isActive && activeRetreat != null,
                 enter = fadeIn(tween(if (reduceMotion) 0 else 280)),
                 exit = fadeOut(tween(if (reduceMotion) 0 else 200)),
+                modifier = Modifier.semantics { traversalIndex = 1f },
             ) {
                 if (activeRetreat != null) {
                     Surface(
@@ -646,13 +722,18 @@ fun TimerScreen(
 
             // Preset selector pill
             Box(
-                modifier = Modifier.alpha(if (isActive) 0.68f else 1f),
+                modifier = Modifier
+                    .alpha(if (isActive) 0.68f else 1f)
+                    .semantics { traversalIndex = 1.1f },
                 contentAlignment = Alignment.Center,
             ) {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    border = BorderStroke(
+                        width = if (highVis) 1.5.dp else 1.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.95f else 0.78f),
+                    ),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(24.dp))
@@ -780,11 +861,12 @@ fun TimerScreen(
                 }
             }
 
-            // Quiet glanceable trigger for environmental Quick Sit Options (visible only while idle)
+            // Quiet glanceable trigger for environmental Sit Options (visible only while idle)
             AnimatedVisibility(
                 visible = !isActive,
                 enter = fadeIn(tween(if (reduceMotion) 0 else 280)),
                 exit = fadeOut(tween(if (reduceMotion) 0 else 200)),
+                modifier = Modifier.semantics { traversalIndex = 1.2f },
             ) {
                 QuickOptionsStatusPill(
                     activePreset = uiState.activePreset,
@@ -801,6 +883,7 @@ fun TimerScreen(
                 visible = showMutedHeadsUp,
                 enter = fadeIn(tween(if (reduceMotion) 0 else 260)),
                 exit = fadeOut(tween(if (reduceMotion) 0 else 180)),
+                modifier = Modifier.semantics { traversalIndex = 1.3f },
             ) {
                 val warningLabel = stringResource(
                     when {
@@ -834,7 +917,7 @@ fun TimerScreen(
                     contentColor = MaterialTheme.colorScheme.primary,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.55f else 0.30f),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.72f else 0.45f),
                     ),
                     modifier = Modifier
                         .padding(top = 8.dp)
@@ -861,11 +944,100 @@ fun TimerScreen(
                 }
             }
 
+            // Quiet Level-1 safety cue when Headphones-Only is enabled without connected headphones
+            AnimatedVisibility(
+                visible = showHeadphonesSafetyWarning,
+                enter = fadeIn(tween(if (reduceMotion) 0 else 260)),
+                exit = fadeOut(tween(if (reduceMotion) 0 else 180)),
+                modifier = Modifier.semantics { traversalIndex = 1.4f },
+            ) {
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNavigateSettings()
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.16f else 0.10f),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.72f else 0.45f),
+                    ),
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("headphones_only_warning"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Headphones,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.headphones_only_disconnected_warning),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            // Quiet Level-1 safety cue when a timed preset has Ending Bell set to None
+            AnimatedVisibility(
+                visible = showEndingBellOffWarning,
+                enter = fadeIn(tween(if (reduceMotion) 0 else 260)),
+                exit = fadeOut(tween(if (reduceMotion) 0 else 180)),
+                modifier = Modifier.semantics { traversalIndex = 1.5f },
+            ) {
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showQuickOptionsSheet = true
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.16f else 0.10f),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.72f else 0.45f),
+                    ),
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("ending_bell_off_warning"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.NotificationsOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.ending_bell_off_warning),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
             // Center countdown / Open Session dial
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .semantics { traversalIndex = 2f },
                 contentAlignment = Alignment.Center,
             ) {
                 val ringDiameter = min(maxWidth * 0.80f, maxHeight * 0.82f).coerceIn(200.dp, 316.dp)
@@ -922,6 +1094,7 @@ fun TimerScreen(
                 visible = !isActive && resolvedQuote != null,
                 enter = fadeIn(tween(if (reduceMotion) 0 else 450)),
                 exit = fadeOut(tween(if (reduceMotion) 0 else 300)),
+                modifier = Modifier.semantics { traversalIndex = 3f },
             ) {
                 if (resolvedQuote != null) {
                     HomeContemplativeQuote(
@@ -949,7 +1122,8 @@ fun TimerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 104.dp),
+                    .defaultMinSize(minHeight = 104.dp)
+                    .semantics { traversalIndex = 4f },
                 contentAlignment = Alignment.Center,
             ) {
                 AnimatedContent(
@@ -961,6 +1135,8 @@ fun TimerScreen(
                             if (useLargeLabels) {
                                 Button(
                                     onClick = {
+                                        onStopBellPreview()
+                                        onStopPreviewAmbient()
                                         StillnessAccessibility.hapticStart(context)
                                         onStartTimer()
                                     },
@@ -983,6 +1159,8 @@ fun TimerScreen(
                             } else {
                                 Surface(
                                     onClick = {
+                                        onStopBellPreview()
+                                        onStopPreviewAmbient()
                                         StillnessAccessibility.hapticStart(context)
                                         onStartTimer()
                                     },
@@ -1236,7 +1414,11 @@ fun TimerScreen(
     if (showQuickOptionsSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { showQuickOptionsSheet = false },
+            onDismissRequest = {
+                onStopBellPreview()
+                onStopPreviewAmbient()
+                showQuickOptionsSheet = false
+            },
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -1246,6 +1428,8 @@ fun TimerScreen(
                 preferences = uiState.preferences,
                 hasDndPermission = uiState.hasDndPermission,
                 isFreeSit = uiState.activePreset.isFreeSit,
+                hasCustomBell = uiState.hasCustomBell,
+                previewingAmbient = uiState.previewingAmbient,
                 onToggleDnd = {
                     if (!uiState.hasDndPermission) {
                         showDndRationaleDialog = true
@@ -1268,15 +1452,46 @@ fun TimerScreen(
                 onToggleBreathPacer = {
                     onTogglePresetBreathPacer()
                 },
+                onTogglePureBlack = {
+                    onSetPureBlackBackground(!uiState.preferences.pureBlackBackground)
+                },
+                onToggleQuietPostSitClose = {
+                    onSetQuietPostSitClose(!uiState.preferences.quietPostSitClose)
+                },
+                onSelectEndBell = { sound ->
+                    onUpdatePreset(uiState.activePreset.copy(endBell = sound.id))
+                    if (!uiState.preferences.silentMode && sound != BellSound.NONE) {
+                        onPreviewBell(sound)
+                    } else {
+                        onStopBellPreview()
+                    }
+                },
+                onSelectAmbientSound = { sound ->
+                    onUpdatePreset(uiState.activePreset.copy(ambientSound = sound.id))
+                    if (sound == AmbientSound.SILENCE || uiState.preferences.silentMode) {
+                        onStopPreviewAmbient()
+                    } else if (uiState.previewingAmbient == sound) {
+                        onStopPreviewAmbient()
+                    } else {
+                        onPreviewAmbient(sound)
+                    }
+                },
+                onStopPreviewAmbient = onStopPreviewAmbient,
                 onNavigateGrounding = {
+                    onStopBellPreview()
+                    onStopPreviewAmbient()
                     showQuickOptionsSheet = false
                     onNavigateGrounding()
                 },
                 onNavigateQuoteSanctuary = {
+                    onStopBellPreview()
+                    onStopPreviewAmbient()
                     showQuickOptionsSheet = false
                     onNavigateQuoteSanctuary()
                 },
                 onOpenAllSettings = {
+                    onStopBellPreview()
+                    onStopPreviewAmbient()
                     showQuickOptionsSheet = false
                     onNavigateSettings()
                 },
@@ -1547,8 +1762,8 @@ private fun ActiveSessionControls(
     val controlsAlpha by animateFloatAsState(
         targetValue = when {
             isPaused || highVis -> 1f
-            isDimmedAlwaysOn -> 0.72f
-            else -> 0.84f
+            isDimmedAlwaysOn -> 0.86f
+            else -> 0.92f
         },
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 500),
         label = "active_controls_alpha",
@@ -1574,14 +1789,14 @@ private fun ActiveSessionControls(
             contentColor = if (isPaused) {
                 MaterialTheme.colorScheme.onPrimary
             } else {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = if (highVis) 1f else 0.88f)
+                MaterialTheme.colorScheme.onSurface.copy(alpha = if (highVis) 1f else 0.92f)
             },
             border = if (isPaused) {
                 null
             } else {
                 BorderStroke(
                     width = if (highVis) 1.5.dp else 1.dp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (highVis) 0.55f else 0.24f),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (highVis) 0.85f else 0.52f),
                 )
             },
             modifier = Modifier
@@ -1615,7 +1830,7 @@ private fun ActiveSessionControls(
             contentColor = MaterialTheme.colorScheme.primary,
             border = BorderStroke(
                 width = if (highVis) 1.5.dp else 1.dp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.72f else 0.38f),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.90f else 0.60f),
             ),
             modifier = Modifier
                 .defaultMinSize(minWidth = 144.dp, minHeight = 64.dp)
@@ -1755,8 +1970,8 @@ private fun TouchLockUnlockPill(
     val pillAlpha by animateFloatAsState(
         targetValue = when {
             highVis -> 1f
-            isDimmedAlwaysOn -> 0.74f
-            else -> 0.86f
+            isDimmedAlwaysOn -> 0.86f
+            else -> 0.92f
         },
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 450),
         label = "touch_lock_alpha",
@@ -1769,10 +1984,10 @@ private fun TouchLockUnlockPill(
         Surface(
             shape = RoundedCornerShape(32.dp),
             color = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (highVis) 1f else 0.88f),
+            contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (highVis) 1f else 0.92f),
             border = BorderStroke(
                 width = if (highVis) 1.5.dp else 1.dp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.7f else 0.35f),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = if (highVis) 0.85f else 0.55f),
             ),
             modifier = Modifier
                 .defaultMinSize(minWidth = 224.dp, minHeight = 60.dp)

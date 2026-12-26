@@ -88,6 +88,7 @@ class MindfulnessBellReceiver : BroadcastReceiver() {
                 )
 
                 if (canPlayAudio) {
+                    app.audioEngine.setUseAlarmAudioStream(false)
                     app.audioEngine.setBellVolume(prefs.bellVolume)
                     app.audioEngine.setGentleBellOnset(prefs.gentleBellOnset)
                     app.audioEngine.playBell(

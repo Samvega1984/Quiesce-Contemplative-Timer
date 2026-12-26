@@ -1012,7 +1012,14 @@ internal fun LazyListScope.sessionSettingsItems(
         }
 
         val ritualSummary = buildList {
-            if (preset.cooldownSec > 0) add("${preset.cooldownSec}s cool-off")
+            if (preset.cooldownSec > 0) {
+                val coolLabel = if (preset.cooldownSec >= 60 && preset.cooldownSec % 60 == 0) {
+                    "${preset.cooldownSec / 60}m"
+                } else {
+                    "${preset.cooldownSec}s"
+                }
+                add("$coolLabel cool-off")
+            }
             if (preset.openingText.isNotBlank()) add("Opening text")
             if (preset.closingText.isNotBlank()) add("Closing text")
         }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
@@ -1088,12 +1095,17 @@ internal fun LazyListScope.sessionSettingsItems(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            listOf(0, 15, 30, 60).forEach { sec ->
+                            listOf(0, 15, 30, 60, 120, 180).forEach { sec ->
+                                val chipLabel = when {
+                                    sec == 0 -> "Off"
+                                    sec >= 60 && sec % 60 == 0 -> "${sec / 60}m"
+                                    else -> "${sec}s"
+                                }
                                 FilterChip(
                                     selected = preset.cooldownSec == sec,
                                     enabled = sec == 0 || (!preset.isFreeSit && !preset.hasOpenEndedFinalStage),
                                     onClick = { onUpdatePreset(preset.copy(cooldownSec = sec)) },
-                                    label = { Text(if (sec == 0) "Off" else "${sec}s") },
+                                    label = { Text(chipLabel) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                         selectedLabelColor = MaterialTheme.colorScheme.primary,

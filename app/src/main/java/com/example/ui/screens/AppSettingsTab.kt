@@ -117,6 +117,7 @@ internal fun LazyListScope.appSettingsItems(
     onSetOpenSessionWakeLockCapHours: (Int) -> Unit,
     onSetPauseOnInterruption: (Boolean) -> Unit,
     onSetOvertimeEnabled: (Boolean) -> Unit,
+    onSetQuietPostSitClose: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
     onSetAodTimerEnabled: (Boolean) -> Unit,
     onSetHeadphonesOnlyAudio: (Boolean) -> Unit,
@@ -247,6 +248,16 @@ internal fun LazyListScope.appSettingsItems(
                 testTag = "toggle_wake_lock",
             )
 
+            SectionDivider()
+
+            SettingsSwitchRow(
+                title = "Quiet Post-Sit Close",
+                subtitle = "Logs completed sits silently and returns straight to the calm timer canvas without a post-sit reflection screen.",
+                checked = prefs.quietPostSitClose,
+                onCheckedChange = onSetQuietPostSitClose,
+                testTag = "toggle_quiet_post_sit_close",
+            )
+
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = "Auto DND, Overtime, and Keep Screen Awake can also be customized per profile in Session Settings.",
@@ -281,7 +292,7 @@ internal fun LazyListScope.appSettingsItems(
 
             SettingsSwitchRow(
                 title = "Play Bells on Alarm Stream",
-                subtitle = "Routes bells through Android's Alarm channel so chimes still ring when Media volume is muted.",
+                subtitle = "Routes bells through Android's Alarm channel so chimes still ring when Media volume is muted. Note: Android adjusts Alarm and Media (ambient) volumes independently.",
                 checked = prefs.useAlarmAudioStream,
                 onCheckedChange = onSetUseAlarmAudioStream,
                 testTag = "toggle_alarm_audio_stream",
@@ -1552,7 +1563,7 @@ internal fun LazyListScope.appSettingsItems(
 
             SettingsSwitchRow(
                 title = "Eyes-Closed & Walking Controls",
-                subtitle = "During active sessions, press Volume Up to strike a bell, or Volume Down / double-tap the dial to pause or resume.",
+                subtitle = "During active sessions, press Volume Up to strike a bell, or Volume Down / double-tap the dial to pause or resume. Hardware volume keys yield automatically whenever Android Switch Access is active.",
                 checked = prefs.volumeKeyControls,
                 onCheckedChange = onSetVolumeKeyControls,
                 testTag = "toggle_volume_key_controls",

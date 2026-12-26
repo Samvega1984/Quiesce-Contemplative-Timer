@@ -81,6 +81,7 @@ class MeditationTimerService : Service() {
     private var dailyGoalSeconds: Int = 10 * 60
     private var autoDndEnabled: Boolean = false
     private var overtimeEnabled: Boolean = false
+    private var quietPostSitClose: Boolean = false
     private var pauseOnInterruption: Boolean = true
     private var aodTimerEnabled: Boolean = true
     private var healthConnectEnabled: Boolean = false
@@ -354,6 +355,7 @@ class MeditationTimerService : Service() {
                 ambientAutoStopMin = prefs.ambientAutoStopMin
                 vibrationFallback = prefs.vibrationFallback
                 overtimeEnabled = if (activeRetreatIsBreak) false else preset.effectiveOvertime(prefs.overtimeEnabled)
+                quietPostSitClose = prefs.quietPostSitClose
                 healthConnectEnabled = prefs.healthConnectEnabled
                 dailyGoalSeconds = prefs.dailyGoalSeconds
 
@@ -590,6 +592,7 @@ class MeditationTimerService : Service() {
             dailyGoalSeconds = prefs.dailyGoalSeconds
             autoDndEnabled = if (retreatIsBreak) false else preset.effectiveAutoDnd(prefs.autoDndEnabled)
             overtimeEnabled = if (retreatIsBreak) false else preset.effectiveOvertime(prefs.overtimeEnabled)
+            quietPostSitClose = prefs.quietPostSitClose
             pauseOnInterruption = prefs.pauseOnInterruption
             aodTimerEnabled = prefs.aodTimerEnabled
             healthConnectEnabled = prefs.healthConnectEnabled
@@ -1238,11 +1241,20 @@ class MeditationTimerService : Service() {
                             val multiple = openSec / preset.intervalSec
                             val key = 1_000_000 + multiple
                             if (multiple > 0 && firedIntervals.add(key)) {
+                                val stageName = preset.stages.getOrNull(finalIdx)?.label ?: "Open Silence"
+                                val cuePosted = dispatchWatchCueIfEnabled(
+                                    event = WatchCueEvent.INTERVAL,
+                                    preset = preset,
+                                    detail = "$stageName · Interval chime",
+                                    canFinishAndLog = true,
+                                    chronometerBaseWallMs = System.currentTimeMillis() - openMs,
+                                    chronometerCountDown = false,
+                                )
                                 val intervalSound = effectiveBellSound(preset.intervalBellEnum)
                                 app.audioEngine.playBell(
                                     sound = intervalSound,
                                     strikes = 1,
-                                    vibrate = isEffectivelySilent() || (vibrationFallback && intervalSound == BellSound.NONE),
+                                    vibrate = !cuePosted && (isEffectivelySilent() || (vibrationFallback && intervalSound == BellSound.NONE)),
                                     volume = 0.72f,
                                     onStrike = { TimerStateHolder.recordBellPulse() },
                                 )
@@ -1251,6 +1263,15 @@ class MeditationTimerService : Service() {
                     }
                     IntervalMode.RANDOM -> {
                         if (nextFreeSitRandomChimeSec > 0 && openSec >= nextFreeSitRandomChimeSec) {
+                            val stageName = preset.stages.getOrNull(finalIdx)?.label ?: "Open Silence"
+                            val cuePosted = dispatchWatchCueIfEnabled(
+                                event = WatchCueEvent.INTERVAL,
+                                preset = preset,
+                                detail = "$stageName · Interval chime",
+                                canFinishAndLog = true,
+                                chronometerBaseWallMs = System.currentTimeMillis() - openMs,
+                                chronometerCountDown = false,
+                            )
                             val rawSound = if (preset.intervalBellEnum == BellSound.NONE) {
                                 preset.startBellEnum
                             } else {
@@ -1260,7 +1281,7 @@ class MeditationTimerService : Service() {
                             app.audioEngine.playBell(
                                 sound = bellSound,
                                 strikes = 1,
-                                vibrate = isEffectivelySilent() || (vibrationFallback && bellSound == BellSound.NONE),
+                                vibrate = !cuePosted && (isEffectivelySilent() || (vibrationFallback && bellSound == BellSound.NONE)),
                                 volume = 0.72f,
                                 onStrike = { TimerStateHolder.recordBellPulse() },
                             )
@@ -1310,13 +1331,21 @@ class MeditationTimerService : Service() {
         lastAodProgressBucket = -1
 
         // Single soft half-strength transition chime to invite gentle re-entry before closing bell
+        val cooloffCuePosted = dispatchWatchCueIfEnabled(
+            event = WatchCueEvent.STAGE,
+            preset = preset,
+            detail = "Gentle re-entry",
+            canFinishAndLog = true,
+            chronometerBaseWallMs = System.currentTimeMillis() + cooldownMs,
+            chronometerCountDown = true,
+        )
         val softBell = effectiveBellSound(
             if (preset.endBellEnum != BellSound.NONE) preset.endBellEnum else preset.startBellEnum
         )
         app.audioEngine.playBell(
             sound = softBell,
             strikes = 1,
-            vibrate = isEffectivelySilent() || (vibrationFallback && softBell == BellSound.NONE),
+            vibrate = !cooloffCuePosted && (isEffectivelySilent() || (vibrationFallback && softBell == BellSound.NONE)),
             volume = 0.56f,
             onStrike = { TimerStateHolder.recordBellPulse() },
         )
@@ -1333,7 +1362,7 @@ class MeditationTimerService : Service() {
         }
         updateMediaSessionState(TimerPhase.COOLOFF, elapsedMs = completedMeditationSec * 1000L)
         postActiveNotificationForCurrentState()
-        if (WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
+        if (!cooloffCuePosted && WatchNotificationHelper.shouldBridgeSessionNotification(watchBridgeMode)) {
             syncWatchControlsCardForCurrentState()
         }
         StillnessTileService.requestRefresh(this)
@@ -1359,7 +1388,7 @@ class MeditationTimerService : Service() {
                     updateNotificationIfNeeded(
                         spec = NotificationTimerSpec(
                             title = preset.name,
-                            text = "Re-entry · ${((remaining + 999L) / 1000L)}s",
+                            text = "Re-entry · ${formatReEntryRemaining(remaining)}",
                             isPaused = false,
                             canFinishAndLog = true,
                         ),
@@ -1516,21 +1545,29 @@ class MeditationTimerService : Service() {
             )
             StillnessWidgetUpdater.updateAllAsync(this@MeditationTimerService)
 
-            TimerStateHolder.update {
-                it.copy(
-                    phase = TimerPhase.COMPLETED,
-                    remainingMillis = 0L,
-                    overtimeMillis = finalOvertimeMs,
-                    elapsedMeditationSec = totalLoggedSec,
-                    pausedByInterruption = false,
-                    completedSessionId = loggedId,
-                    completedDurationSec = totalLoggedSec,
-                    completedStreak = updatedStats.currentStreak,
-                    completedDaysLast30 = updatedStats.daysLast30,
-                    completedDaysLast7 = updatedStats.daysLast7,
-                    completedWeeklyTargetDays = updatedStats.weeklyTargetDays,
-                    completedGraceDaysRemaining = updatedStats.graceDaysRemainingLast7,
+            if (quietPostSitClose) {
+                TimerStateHolder.completeQuietly(
+                    preset = basePresetFromDb ?: preset,
+                    breathCadence = breathCadence,
+                    summary = formatQuietLoggedSummary(totalLoggedSec, preset.name),
                 )
+            } else {
+                TimerStateHolder.update {
+                    it.copy(
+                        phase = TimerPhase.COMPLETED,
+                        remainingMillis = 0L,
+                        overtimeMillis = finalOvertimeMs,
+                        elapsedMeditationSec = totalLoggedSec,
+                        pausedByInterruption = false,
+                        completedSessionId = loggedId,
+                        completedDurationSec = totalLoggedSec,
+                        completedStreak = updatedStats.currentStreak,
+                        completedDaysLast30 = updatedStats.daysLast30,
+                        completedDaysLast7 = updatedStats.daysLast7,
+                        completedWeeklyTargetDays = updatedStats.weeklyTargetDays,
+                        completedGraceDaysRemaining = updatedStats.graceDaysRemainingLast7,
+                    )
+                }
             }
             StillnessTileService.requestRefresh(this@MeditationTimerService)
             stopForegroundCompat()
@@ -1896,18 +1933,26 @@ class MeditationTimerService : Service() {
                     weeklyGraceDays = weeklyGraceDays,
                 )
                 StillnessWidgetUpdater.updateAllAsync(this@MeditationTimerService)
-                TimerStateHolder.update {
-                    it.copy(
-                        phase = TimerPhase.COMPLETED,
-                        pausedByInterruption = false,
-                        completedSessionId = loggedId,
-                        completedDurationSec = current.elapsedMeditationSec,
-                        completedStreak = updatedStats.currentStreak,
-                        completedDaysLast30 = updatedStats.daysLast30,
-                        completedDaysLast7 = updatedStats.daysLast7,
-                        completedWeeklyTargetDays = updatedStats.weeklyTargetDays,
-                        completedGraceDaysRemaining = updatedStats.graceDaysRemainingLast7,
+                if (quietPostSitClose) {
+                    TimerStateHolder.completeQuietly(
+                        preset = basePresetFromDb ?: preset,
+                        breathCadence = breathCadence,
+                        summary = formatQuietLoggedSummary(current.elapsedMeditationSec, preset.name),
                     )
+                } else {
+                    TimerStateHolder.update {
+                        it.copy(
+                            phase = TimerPhase.COMPLETED,
+                            pausedByInterruption = false,
+                            completedSessionId = loggedId,
+                            completedDurationSec = current.elapsedMeditationSec,
+                            completedStreak = updatedStats.currentStreak,
+                            completedDaysLast30 = updatedStats.daysLast30,
+                            completedDaysLast7 = updatedStats.daysLast7,
+                            completedWeeklyTargetDays = updatedStats.weeklyTargetDays,
+                            completedGraceDaysRemaining = updatedStats.graceDaysRemainingLast7,
+                        )
+                    }
                 }
                 StillnessTileService.requestRefresh(this@MeditationTimerService)
                 if (shouldRingEndBell) {
@@ -2107,22 +2152,30 @@ class MeditationTimerService : Service() {
             )
             StillnessWidgetUpdater.updateAllAsync(this@MeditationTimerService)
 
-            TimerStateHolder.update {
-                it.copy(
-                    phase = TimerPhase.COMPLETED,
-                    remainingMillis = 0L,
-                    overtimeMillis = 0L,
-                    cooldownRemainingMillis = 0L,
-                    elapsedMeditationSec = completedSec,
-                    pausedByInterruption = false,
-                    completedSessionId = loggedId,
-                    completedDurationSec = completedSec,
-                    completedStreak = updatedStats.currentStreak,
-                    completedDaysLast30 = updatedStats.daysLast30,
-                    completedDaysLast7 = updatedStats.daysLast7,
-                    completedWeeklyTargetDays = updatedStats.weeklyTargetDays,
-                    completedGraceDaysRemaining = updatedStats.graceDaysRemainingLast7,
+            if (quietPostSitClose) {
+                TimerStateHolder.completeQuietly(
+                    preset = basePresetFromDb ?: preset,
+                    breathCadence = breathCadence,
+                    summary = formatQuietLoggedSummary(completedSec, preset.name),
                 )
+            } else {
+                TimerStateHolder.update {
+                    it.copy(
+                        phase = TimerPhase.COMPLETED,
+                        remainingMillis = 0L,
+                        overtimeMillis = 0L,
+                        cooldownRemainingMillis = 0L,
+                        elapsedMeditationSec = completedSec,
+                        pausedByInterruption = false,
+                        completedSessionId = loggedId,
+                        completedDurationSec = completedSec,
+                        completedStreak = updatedStats.currentStreak,
+                        completedDaysLast30 = updatedStats.daysLast30,
+                        completedDaysLast7 = updatedStats.daysLast7,
+                        completedWeeklyTargetDays = updatedStats.weeklyTargetDays,
+                        completedGraceDaysRemaining = updatedStats.graceDaysRemainingLast7,
+                    )
+                }
             }
             StillnessTileService.requestRefresh(this@MeditationTimerService)
             // Keep foreground service, audio focus, & wake lock alive until the final bell decays naturally into silence
@@ -2134,6 +2187,28 @@ class MeditationTimerService : Service() {
                 stopSelf()
             }
         }
+    }
+
+    private fun formatReEntryRemaining(remainingMillis: Long): String {
+        val totalSeconds = ((remainingMillis + 999L) / 1000L).coerceAtLeast(0L)
+        return if (totalSeconds >= 60L) {
+            formatClock(remainingMillis)
+        } else {
+            "${totalSeconds}s"
+        }
+    }
+
+    private fun formatQuietLoggedSummary(durationSec: Int, presetName: String): String {
+        val durText = when {
+            durationSec < 60 -> "${durationSec.coerceAtLeast(1)} sec"
+            durationSec < 3600 -> "${durationSec / 60} min"
+            else -> {
+                val h = durationSec / 3600
+                val m = (durationSec % 3600) / 60
+                if (m == 0) "${h}h" else "${h}h ${m}m"
+            }
+        }
+        return "Logged $durText · $presetName"
     }
 
     private fun computeEndBellRingOutDelayMs(preset: MeditationPreset): Long {
@@ -2490,7 +2565,7 @@ class MeditationTimerService : Service() {
                 WatchNotificationHelper.postWatchControlsCard(
                     context = this,
                     title = preset.name,
-                    body = "Re-entry · ${((remaining + 999L) / 1000L)}s",
+                    body = "Gentle re-entry",
                     isPaused = false,
                     canFinishAndLog = true,
                     chronometerBaseWallMs = nowWall + remaining,
@@ -2501,7 +2576,7 @@ class MeditationTimerService : Service() {
                 val pausedPrefix = if (current.pausedByInterruption) "Paused (Call/Audio)" else "Paused"
                 val detail = when {
                     wasPausedInOvertime -> "$pausedPrefix · +${formatElapsedClock(overtimeAccumulatedMillis)}"
-                    wasPausedInCooloff -> "$pausedPrefix · ${((pausedRemainingMillis + 999L) / 1000L)}s re-entry"
+                    wasPausedInCooloff -> "$pausedPrefix · ${formatReEntryRemaining(pausedRemainingMillis)} re-entry"
                     inOpenEndedFinalStage -> "$pausedPrefix · ${formatElapsedClock(openEndedStageAccumulatedMillis)}"
                     preset.isFreeSit && !wasPausedInWarmup ->
                         "$pausedPrefix · ${formatElapsedClock(freeSitAccumulatedMillis)}"
@@ -2604,7 +2679,7 @@ class MeditationTimerService : Service() {
                 val remaining = (phaseEndRealtime - nowRealtime).coerceAtLeast(0L)
                 NotificationTimerSpec(
                     title = preset.name,
-                    text = if (aodTimerEnabled) "Gentle re-entry" else "Re-entry · ${((remaining + 999L) / 1000L)}s",
+                    text = if (aodTimerEnabled) "Gentle re-entry" else "Re-entry · ${formatReEntryRemaining(remaining)}",
                     isPaused = false,
                     canFinishAndLog = true,
                     chronometerBaseWallMs = nowWall + remaining,
@@ -2615,7 +2690,7 @@ class MeditationTimerService : Service() {
                 val pausedPrefix = if (current.pausedByInterruption) "Paused (Call/Audio)" else "Paused"
                 val detail = when {
                     wasPausedInOvertime -> "$pausedPrefix · +${formatElapsedClock(overtimeAccumulatedMillis)}"
-                    wasPausedInCooloff -> "$pausedPrefix · ${((pausedRemainingMillis + 999L) / 1000L)}s re-entry"
+                    wasPausedInCooloff -> "$pausedPrefix · ${formatReEntryRemaining(pausedRemainingMillis)} re-entry"
                     inOpenEndedFinalStage -> "$pausedPrefix · ${formatElapsedClock(openEndedStageAccumulatedMillis)}"
                     preset.isFreeSit && !wasPausedInWarmup ->
                         "$pausedPrefix · ${formatElapsedClock(freeSitAccumulatedMillis)}"

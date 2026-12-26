@@ -315,16 +315,22 @@ internal fun AmbientSoundscapeCard(
                 }
             }
 
-            // Calm bell-vs-ambient balance cue when sliders diverge widely
-            val ambientMuchLouderThanBell = selectedAmbient != AmbientSound.SILENCE &&
+            // Calm bell-vs-ambient balance cue when Alarm stream separates channels or sliders diverge
+            val alarmStreamSeparatesVolumes = prefs.useAlarmAudioStream &&
+                selectedAmbient != AmbientSound.SILENCE &&
+                endBell != BellSound.NONE &&
+                prefs.bellVolume > 0.01f
+            val ambientMuchLouderThanBell = !alarmStreamSeparatesVolumes &&
+                selectedAmbient != AmbientSound.SILENCE &&
                 endBell != BellSound.NONE &&
                 prefs.bellVolume > 0.01f &&
                 (prefs.ambientVolume - prefs.bellVolume) >= 0.25f
-            val bellMuchLouderThanAmbient = selectedAmbient != AmbientSound.SILENCE &&
+            val bellMuchLouderThanAmbient = !alarmStreamSeparatesVolumes &&
+                selectedAmbient != AmbientSound.SILENCE &&
                 endBell != BellSound.NONE &&
                 prefs.ambientVolume > 0.05f &&
                 (prefs.bellVolume - prefs.ambientVolume) >= 0.45f
-            AnimatedVisibility(visible = ambientMuchLouderThanBell || bellMuchLouderThanAmbient) {
+            AnimatedVisibility(visible = alarmStreamSeparatesVolumes || ambientMuchLouderThanBell || bellMuchLouderThanAmbient) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
@@ -340,10 +346,13 @@ internal fun AmbientSoundscapeCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = if (ambientMuchLouderThanBell) {
-                                "Ambient (${(prefs.ambientVolume * 100).toInt()}%) is higher than your ending bell (${(prefs.bellVolume * 100).toInt()}%)."
-                            } else {
-                                "Ending bell (${(prefs.bellVolume * 100).toInt()}%) is much higher than ambient (${(prefs.ambientVolume * 100).toInt()}%)."
+                            text = when {
+                                alarmStreamSeparatesVolumes ->
+                                    "Bells use Android's Alarm volume while soundscapes use Media volume. Tap Test Bell to check balance."
+                                ambientMuchLouderThanBell ->
+                                    "Ambient (${(prefs.ambientVolume * 100).toInt()}%) is above your bell (${(prefs.bellVolume * 100).toInt()}%). Quiesce gently ducks ambient and lifts soft bells so chimes stay clear."
+                                else ->
+                                    "Bell (${(prefs.bellVolume * 100).toInt()}%) is much higher than ambient (${(prefs.ambientVolume * 100).toInt()}%). Quiesce softly moderates chimes over quiet soundscapes to prevent startles."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,

@@ -49,9 +49,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -107,7 +109,7 @@ internal fun TimerDialDisplay(
         timer.phase == TimerPhase.COOLOFF
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
-    val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.85f else 0.58f)
+    val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 1f else 0.94f)
 
     // Optional 4-phase visual breath-pacing halo (active during warmup & running, suppressed during breaks)
     val showBreathPacer = breathPacerEnabled &&
@@ -190,10 +192,8 @@ internal fun TimerDialDisplay(
             val secs = ((timer.warmupRemainingMillis + 999L) / 1000L).coerceAtLeast(0L)
             "00:%02d".format(secs)
         }
-        timer.phase == TimerPhase.COOLOFF -> {
-            val secs = ((timer.cooldownRemainingMillis + 999L) / 1000L).coerceAtLeast(0L)
-            "00:%02d".format(secs)
-        }
+        timer.phase == TimerPhase.COOLOFF ->
+            formatClockMillis(timer.cooldownRemainingMillis)
         timer.phase == TimerPhase.OVERTIME ->
             "+${formatElapsedMillis(timer.overtimeMillis)}"
         timer.phase == TimerPhase.IDLE && timer.isFreeSit -> "∞"
@@ -308,7 +308,7 @@ internal fun TimerDialDisplay(
         timer.phase == TimerPhase.WARMUP ->
             "Preparing to practice, ${((timer.warmupRemainingMillis + 999L) / 1000L)} seconds."
         timer.phase == TimerPhase.COOLOFF ->
-            "Gentle re-entry, ${((timer.cooldownRemainingMillis + 999L) / 1000L)} seconds."
+            "Gentle re-entry, ${formatMinutesSeconds(((timer.cooldownRemainingMillis + 999L) / 1000L).toInt())}."
         timer.phase == TimerPhase.OVERTIME ->
             "Overtime, plus ${formatMinutesSeconds((timer.overtimeMillis / 1000L).toInt())}."
         timer.phase == TimerPhase.PAUSED ->
@@ -342,7 +342,11 @@ internal fun TimerDialDisplay(
         modifier = Modifier.size(ringDiameter),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .clearAndSetSemantics {},
+        ) {
             val strokePx = if (highVis) 5.5.dp.toPx() else 4.dp.toPx()
             val radius = (size.minDimension - strokePx * 4f) / 2f
             val center = Offset(size.width / 2f, size.height / 2f)
@@ -546,6 +550,19 @@ internal fun TimerDialDisplay(
                 )
                 .semantics(mergeDescendants = true) {
                     contentDescription = clockAccessibilityText
+                    if (canDoubleTapPause) {
+                        val toggleLabel = if (timer.phase == TimerPhase.PAUSED) {
+                            "Resume session"
+                        } else {
+                            "Pause session"
+                        }
+                        customActions = listOf(
+                            CustomAccessibilityAction(label = toggleLabel) {
+                                latestOnDoubleTapTogglePause()
+                                true
+                            }
+                        )
+                    }
                     if (canDoubleTapPause && clockInteractive && clockActionLabel != null) {
                         role = Role.Button
                         onClick(label = clockActionLabel) {

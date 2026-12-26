@@ -138,9 +138,13 @@ object VoiceCommandParser {
         val isQuiesceUri = data != null && data.scheme.equals(SCHEME, ignoreCase = true)
         if (!isQuiesceUri &&
             !intent.hasExtra(EXTRA_EXERCISE) &&
+            !intent.hasExtra("exercise.name") &&
             !intent.hasExtra(EXTRA_DURATION) &&
+            !intent.hasExtra("exercise.duration") &&
             !intent.hasExtra(EXTRA_FEATURE) &&
             !intent.hasExtra(EXTRA_PRESET_ID) &&
+            !intent.hasExtra(EXTRA_PRESET_NAME) &&
+            !intent.hasExtra(EXTRA_OPEN_SESSION) &&
             !intent.hasExtra(EXTRA_DISCARD)
         ) {
             return null
@@ -507,6 +511,27 @@ object VoiceCommandParser {
         // 1. Exact case-insensitive name match
         presets.firstOrNull { it.name.trim().equals(lowerRaw, ignoreCase = true) }?.let { return it }
 
+        // 1b. Whole-word phrase containment for multi-word saved profiles (e.g., "Zen Sit",
+        // "Breath Focus", "Quiet Stillness") whose individual words overlap generic meditation terms.
+        // Longest matching profile phrase wins; generic single-word commands ("meditation", "yoga")
+        // still fall through to preserve the user's active profile.
+        val allQueryTokens = tokenizeAll(lowerRaw)
+        if (allQueryTokens.size >= 2) {
+            var longestPhraseMatch: MeditationPreset? = null
+            var longestPhraseLen = 0
+            for (preset in presets) {
+                val presetAllTokens = tokenizeAll(preset.name.lowercase())
+                if (presetAllTokens.size >= 2 &&
+                    presetAllTokens.size > longestPhraseLen &&
+                    containsContiguousSubsequence(allQueryTokens, presetAllTokens)
+                ) {
+                    longestPhraseMatch = preset
+                    longestPhraseLen = presetAllTokens.size
+                }
+            }
+            if (longestPhraseMatch != null) return longestPhraseMatch
+        }
+
         // 2. Strip numbers and generic meditation filler words to isolate distinctive profile words
         val queryTokens = tokenizeMeaningful(lowerRaw)
         if (queryTokens.isEmpty()) return null
@@ -539,6 +564,17 @@ object VoiceCommandParser {
             }
         }
         return if (bestScore >= 0.5) bestPreset else null
+    }
+
+    private fun containsContiguousSubsequence(haystack: List<String>, needle: List<String>): Boolean {
+        if (needle.isEmpty() || needle.size > haystack.size) return false
+        outer@ for (start in 0..(haystack.size - needle.size)) {
+            for (offset in needle.indices) {
+                if (haystack[start + offset] != needle[offset]) continue@outer
+            }
+            return true
+        }
+        return false
     }
 
     private fun tokenizeAll(text: String): List<String> =

@@ -240,4 +240,21 @@ class VoiceAssistantTest {
         assertNull(VoiceCommandParser.matchPreset("ten minute meditation", presets))
         assertEquals(1L, VoiceCommandParser.matchPreset("twenty-five minute morning practice", presets)?.id)
     }
+
+    @Test
+    fun `matches multi-word contemplative profile names without hijacking generic meditation queries`() {
+        val presets = listOf(
+            MeditationPreset(id = 10L, name = "Zen Sit", durationSec = 25 * 60),
+            MeditationPreset(id = 11L, name = "Breath Focus", durationSec = 10 * 60),
+            MeditationPreset(id = 12L, name = "Quiet Stillness", durationSec = 20 * 60),
+        )
+
+        assertEquals(10L, VoiceCommandParser.matchPreset("15 minute zen sit", presets)?.id)
+        assertEquals(10L, VoiceCommandParser.matchPreset("start my zen sit for twenty minutes", presets)?.id)
+        assertEquals(11L, VoiceCommandParser.matchPreset("start breath focus", presets)?.id)
+        assertEquals(12L, VoiceCommandParser.matchPreset("ten minute quiet stillness", presets)?.id)
+        assertNull(VoiceCommandParser.matchPreset("15 minute meditation", presets))
+        assertNull(VoiceCommandParser.matchPreset("mindfulness", presets))
+        assertNull(VoiceCommandParser.matchPreset("calm breathing", presets))
+    }
 }

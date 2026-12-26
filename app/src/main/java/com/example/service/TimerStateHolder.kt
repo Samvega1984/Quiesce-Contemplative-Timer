@@ -58,6 +58,8 @@ data class TimerSnapshot(
     val isRetreatBreak: Boolean = false,
     val keepScreenAwakeOverride: Boolean? = null,
     val targetBreathCycles: Int = 0,
+    val quietCompletionEventId: Long = 0L,
+    val quietCompletionSummary: String? = null,
 ) {
     val isFreeSit: Boolean
         get() = stages.size < 2 && targetBreathCycles <= 0 && totalDurationSec <= 0
@@ -204,6 +206,68 @@ object TimerStateHolder {
                 keepScreenAwakeOverride = preset?.keepScreenAwake,
                 targetBreathCycles = targetCycles,
                 intervalMilestonesSec = milestones,
+                quietCompletionEventId = current.quietCompletionEventId,
+                quietCompletionSummary = current.quietCompletionSummary,
+            )
+        }
+    }
+
+    /**
+     * Returns directly to the calm Idle OLED timer canvas without flashing [TimerPhase.COMPLETED],
+     * emitting a one-shot quiet confirmation summary for a non-intrusive snackbar.
+     */
+    fun completeQuietly(
+        preset: MeditationPreset?,
+        breathCadence: BreathCadence = BreathCadence(),
+        summary: String,
+    ) {
+        _state.update { current ->
+            val stages = preset?.stages ?: current.stages
+            val duration = preset?.resolvedDurationSec(breathCadence) ?: current.totalDurationSec
+            val targetCycles = if (preset?.hasBreathCycleTarget == true) preset.breathCycleCount else 0
+            val warmup = preset?.warmupSec ?: current.warmupTotalSec
+            val cooldown = preset?.cooldownSec ?: current.cooldownTotalSec
+            val milestones = if (preset != null) {
+                computeIntervalMilestones(
+                    durationSec = duration,
+                    mode = preset.intervalModeEnum,
+                    intervalSec = preset.intervalSec,
+                    stages = stages,
+                    random = Random(preset.id * 31L + duration),
+                )
+            } else {
+                current.intervalMilestonesSec
+            }
+            TimerSnapshot(
+                phase = TimerPhase.IDLE,
+                presetId = preset?.id ?: current.presetId,
+                presetName = preset?.name ?: current.presetName,
+                totalDurationSec = duration,
+                warmupTotalSec = warmup,
+                cooldownTotalSec = cooldown,
+                remainingMillis = duration.coerceAtLeast(0) * 1000L,
+                warmupRemainingMillis = warmup * 1000L,
+                cooldownRemainingMillis = cooldown * 1000L,
+                elapsedMillis = 0L,
+                overtimeMillis = 0L,
+                elapsedMeditationSec = 0,
+                pausedByInterruption = false,
+                stages = stages,
+                currentStageIndex = 0,
+                stageRemainingMillis = (stages.firstOrNull()?.durationSec?.coerceAtLeast(0) ?: 0) * 1000L,
+                inOpenEndedFinalStage = false,
+                openingText = preset?.openingText ?: current.openingText,
+                closingText = preset?.closingText ?: current.closingText,
+                activeAmbientSoundId = stages.firstOrNull()?.ambientSoundOverride?.id ?: preset?.ambientSound,
+                stageBreathPacerOverride = if (targetCycles > 0) true else stages.firstOrNull()?.breathPacerEnabled,
+                retreatPlanId = null,
+                retreatBlockIndex = -1,
+                isRetreatBreak = false,
+                keepScreenAwakeOverride = preset?.keepScreenAwake,
+                targetBreathCycles = targetCycles,
+                intervalMilestonesSec = milestones,
+                quietCompletionEventId = current.quietCompletionEventId + 1L,
+                quietCompletionSummary = summary,
             )
         }
     }

@@ -1,11 +1,14 @@
 package com.example.ui
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.animation.ValueAnimator
 import android.content.Context
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 
 /**
  * OS-level accessibility helpers and distinct tactile confirmation pulses
@@ -14,9 +17,14 @@ import android.provider.Settings
 object StillnessAccessibility {
 
     /**
-     * Respects Android's "Remove animations" accessibility toggle (ANIMATOR_DURATION_SCALE == 0f).
+     * Respects Android's "Remove animations" accessibility toggle via both
+     * [ValueAnimator.areAnimatorsEnabled] (API 26+) and [Settings.Global.ANIMATOR_DURATION_SCALE].
      */
     fun isReduceMotionEnabled(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val animatorsEnabled = runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+            if (!animatorsEnabled) return true
+        }
         val scale = runCatching {
             Settings.Global.getFloat(
                 context.contentResolver,
@@ -25,6 +33,27 @@ object StillnessAccessibility {
             )
         }.getOrDefault(1f)
         return scale <= 0f
+    }
+
+    /**
+     * Detects whether Android Switch Access is currently enabled. Android's two-switch Switch Access
+     * setup binds KEYCODE_VOLUME_DOWN ("Next") and KEYCODE_VOLUME_UP ("Select"), so hardware volume
+     * key meditation controls must yield automatically whenever Switch Access is active.
+     */
+    fun isSwitchAccessEnabled(context: Context): Boolean {
+        return runCatching {
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+                ?: return false
+            if (!am.isEnabled) return false
+            val services = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                ?: return false
+            services.any { info ->
+                val id = info.id.orEmpty()
+                val serviceName = info.resolveInfo?.serviceInfo?.name.orEmpty()
+                id.contains("switchaccess", ignoreCase = true) ||
+                    serviceName.contains("switchaccess", ignoreCase = true)
+            }
+        }.getOrDefault(false)
     }
 
     /** Single firm pulse confirming session start. */

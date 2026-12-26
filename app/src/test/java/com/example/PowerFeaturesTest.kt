@@ -24,6 +24,8 @@ import com.example.data.stats.CalendarDay
 import com.example.data.stats.PracticeInsightsCalculator
 import com.example.data.stats.StreakCalculator
 import com.example.data.stats.TimeOfDayPeriod
+import com.example.service.TimerPhase
+import com.example.service.TimerStateHolder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -397,6 +399,44 @@ class PowerFeaturesTest {
         assertEquals(0, preset.cooldownSec)
         assertEquals("Arrive gently.", preset.openingText)
         assertEquals("Carry stillness forward.", preset.closingText)
+    }
+
+    @Test
+    fun closingBuffer_supportsTwoAndThreeMinutesAndCenteringPrayerDefaultsToTwoMinutes() {
+        val twoMin = MeditationPreset(name = "Centering", durationSec = 1200, cooldownSec = 120).sanitized()
+        assertEquals(120, twoMin.cooldownSec)
+
+        val threeMin = MeditationPreset(name = "Deep Close", durationSec = 1800, cooldownSec = 180).sanitized()
+        assertEquals(180, threeMin.cooldownSec)
+
+        val clamped = MeditationPreset(name = "Over Cap", durationSec = 1200, cooldownSec = 240).sanitized()
+        assertEquals(180, clamped.cooldownSec)
+
+        val centeringTemplate = SessionStageCodec.STARTER_TEMPLATES.firstOrNull {
+            it.title == "Centering Prayer 20m"
+        }
+        assertNotNull(centeringTemplate)
+        assertEquals(120, centeringTemplate!!.cooldownSec)
+    }
+
+    @Test
+    fun quietPostSitClose_returnsDirectlyToIdleAndMarksRestoredPreferences() {
+        assertTrue(RestoredPreferences(quietPostSitClose = true).hasAnyValues)
+
+        val preset = MeditationPreset(id = 12L, name = "Centering Prayer 20m", durationSec = 1200, cooldownSec = 120)
+        val beforeId = TimerStateHolder.state.value.quietCompletionEventId
+        TimerStateHolder.update { it.copy(phase = TimerPhase.RUNNING, presetId = preset.id, presetName = preset.name) }
+
+        TimerStateHolder.completeQuietly(
+            preset = preset,
+            summary = "20m sit logged quietly",
+        )
+
+        val snapshot = TimerStateHolder.state.value
+        assertEquals(TimerPhase.IDLE, snapshot.phase)
+        assertEquals(beforeId + 1L, snapshot.quietCompletionEventId)
+        assertEquals("20m sit logged quietly", snapshot.quietCompletionSummary)
+        assertEquals(120, snapshot.cooldownTotalSec)
     }
 }
 

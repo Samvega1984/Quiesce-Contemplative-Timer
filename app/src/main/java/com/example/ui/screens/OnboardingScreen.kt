@@ -893,7 +893,7 @@ private fun OnboardingRhythmStep(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Daily streaks count days you reach this goal. Choose Any to count any logged session, or set a custom time.",
+                text = "Tracks your 30-day presence and weekly rhythm with grace days. Choose Any to count any logged session, or set a custom time.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

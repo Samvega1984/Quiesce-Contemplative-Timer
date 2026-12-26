@@ -42,6 +42,7 @@ data class RestoredPreferences(
     val autoDndEnabled: Boolean? = null,
     val pauseOnInterruption: Boolean? = null,
     val overtimeEnabled: Boolean? = null,
+    val quietPostSitClose: Boolean? = null,
     val openSessionWakeLockCapHours: Int? = null,
     val keepScreenAwake: Boolean? = null,
     val aodTimerEnabled: Boolean? = null,
@@ -108,6 +109,7 @@ data class RestoredPreferences(
             autoDndEnabled != null ||
             pauseOnInterruption != null ||
             overtimeEnabled != null ||
+            quietPostSitClose != null ||
             openSessionWakeLockCapHours != null ||
             keepScreenAwake != null ||
             aodTimerEnabled != null ||
@@ -321,6 +323,7 @@ class BackupManager(private val context: Context) {
                     put("auto_dnd", preferences.autoDndEnabled)
                     put("pause_on_interruption", preferences.pauseOnInterruption)
                     put("overtime_enabled", preferences.overtimeEnabled)
+                    put("quiet_post_sit_close", preferences.quietPostSitClose)
                     put("open_session_wakelock_cap_hours", preferences.openSessionWakeLockCapHours)
                     put("keep_screen_awake", preferences.keepScreenAwake)
                     put("aod_timer_enabled", preferences.aodTimerEnabled)
@@ -608,7 +611,7 @@ class BackupManager(private val context: Context) {
                         breathPacerEnabled = obj.optNullableBoolean("breath_pacer_enabled"),
                         stagesJson = obj.optString("stages_json", ""),
                         sortOrder = obj.optInt("sort_order", i),
-                        cooldownSec = obj.optInt("cooldown_sec", 0).coerceIn(0, 60),
+                        cooldownSec = obj.optInt("cooldown_sec", 0).coerceIn(0, 180),
                         openingText = obj.optString("opening_text", "").trim().take(160),
                         closingText = obj.optString("closing_text", "").trim().take(160),
                         breathCycleCount = obj.optInt("breath_cycle_count", 0).coerceIn(0, 120),
@@ -708,6 +711,7 @@ class BackupManager(private val context: Context) {
             autoDndEnabled = obj.optNullableBoolean("auto_dnd"),
             pauseOnInterruption = obj.optNullableBoolean("pause_on_interruption"),
             overtimeEnabled = obj.optNullableBoolean("overtime_enabled"),
+            quietPostSitClose = obj.optNullableBoolean("quiet_post_sit_close"),
             openSessionWakeLockCapHours = obj.optNullableInt("open_session_wakelock_cap_hours")?.coerceIn(1, 12),
             keepScreenAwake = obj.optNullableBoolean("keep_screen_awake"),
             aodTimerEnabled = obj.optNullableBoolean("aod_timer_enabled"),

@@ -165,6 +165,7 @@ class AcousticAudioEngine(private val context: Context) {
     private var mixerRunning: Boolean = false
 
     private val activeBellVoices = CopyOnWriteArrayList<BellVoice>()
+    private val bellPreDuckUntilMs = AtomicLong(0L)
     private val mixerLock = Any()
     private val ambientStreamLock = Any()
 
@@ -391,9 +392,23 @@ class AcousticAudioEngine(private val context: Context) {
             if (pcm.isEmpty()) return@launch
             repeat(clampedStrikes) { index ->
                 if (!isActive) return@launch
+                val ambientAudible = isAmbientActivelyAudible()
+                val balancedBellGain = computeBalancedBellGain(
+                    bellVolume = bellVolume,
+                    ambientVolume = ambientVolume,
+                    ambientAudible = ambientAudible,
+                    useAlarmStream = useAlarmAudioStream,
+                )
+                val effectiveVolume = (volume * balancedBellGain).coerceIn(0f, 1f)
+                if (effectiveVolume > 0.005f && ambientAudible) {
+                    // Signal the ambient stream slightly before strike onset so the soundscape
+                    // begins parting smoothly before short chimes/woodblocks bloom.
+                    bellPreDuckUntilMs.set(System.currentTimeMillis() + BELL_PRE_DUCK_HOLD_MS)
+                    delay(BELL_PRE_DUCK_LOOKAHEAD_MS)
+                    if (!isActive) return@launch
+                }
                 if (vibrate) triggerHapticPulse(strong = index == 0)
                 onStrike?.invoke()
-                val effectiveVolume = (volume * computePerceptualBellGain(bellVolume)).coerceIn(0f, 1f)
                 if (effectiveVolume > 0.005f) {
                     enqueueBellVoice(pcm, effectiveVolume, isPreview)
                 }
@@ -411,9 +426,11 @@ class AcousticAudioEngine(private val context: Context) {
         // Calibrated monitoring trim (+2.0 dB over -20 LUFS -> -18.0 LUFS at 100%) so equal bell/ambient
         // slider positions place bells gently +1.5..+4.0 LU above the continuous ambient bed.
         internal const val AMBIENT_MONITOR_MAKEUP = 1.26f
-        // Gentle -6 dB room-breathing dip while a meditation bell strikes and blooms
-        internal const val BELL_DUCK_FLOOR = 0.50f
+        // Gentle -7.5 dB room-breathing dip while a meditation bell strikes and blooms
+        internal const val BELL_DUCK_FLOOR = 0.42f
         private const val BELL_BLOOM_DUCK_SEC = 2.8
+        private const val BELL_PRE_DUCK_LOOKAHEAD_MS = 65L
+        private const val BELL_PRE_DUCK_HOLD_MS = 450L
         // Click-free 45 ms exponential time constant for manual stop/pause (~320 ms to -62 dB),
         // leaving normal 15–60 s session ending fades (driven by ambientEndingFadeMultiplier) untouched.
         internal const val MANUAL_STOP_FADE_TAU_SEC = 0.045
@@ -465,6 +482,36 @@ class AcousticAudioEngine(private val context: Context) {
 
         fun computePerceptualAmbientGain(linearVolume: Float): Float =
             computePerceptualBellGain(linearVolume)
+
+        /**
+         * Keeps bells and active ambient soundscapes harmoniously balanced even when the two
+         * sliders diverge widely:
+         * - Prevents startling loud bells when a user turns ambient down low and raises device
+         *   hardware volume to hear it.
+         * - Prevents buried, barely-audible bells when a user turns ambient all the way up while
+         *   leaving bell volume very low.
+         * - Inside the natural comfort corridor around the active ambient level (and whenever
+         *   ambient is silent, faded out, or bells use the independent Alarm stream), preserves
+         *   exact 1:1 [computePerceptualBellGain] behavior.
+         * - Outside the corridor, applies smooth 5.5:1 soft-knee compression so sliding Bell
+         *   Volume remains strictly monotonic and predictable.
+         */
+        fun computeBalancedBellGain(
+            bellVolume: Float,
+            ambientVolume: Float,
+            ambientAudible: Boolean,
+            useAlarmStream: Boolean = false,
+        ): Float {
+            val rawBell = computePerceptualBellGain(bellVolume)
+            if (rawBell <= 0f) return 0f
+            if (!ambientAudible || useAlarmStream || ambientVolume <= 0.05f) return rawBell
+
+            val rawAmbient = computePerceptualAmbientGain(ambientVolume)
+            val minBell = (rawAmbient * 0.56f).coerceIn(0f, 1f)
+            val maxBell = (rawAmbient * 1.45f).coerceIn(0.18f, 1f)
+            val clamped = rawBell.coerceIn(minBell, maxBell)
+            return (clamped + (rawBell - clamped) * 0.18f).coerceIn(0f, 1f)
+        }
     }
 
     private fun enqueueBellVoice(pcm: ShortArray, volume: Float, isPreview: Boolean) {
@@ -625,7 +672,22 @@ class AcousticAudioEngine(private val context: Context) {
         return if (sample >= 0f) compressed else -compressed
     }
 
+    private fun isAmbientActivelyAudible(): Boolean = synchronized(ambientStreamLock) {
+        val activeSession = ambientController
+        val sessionAudible = activeSession != null &&
+            !activeSession.stopSignal.get() &&
+            activeSession.currentSound != AmbientSound.SILENCE &&
+            ambientEndingFadeMultiplier > 0.15f
+        val activePreview = previewController
+        val previewAudible = activePreview != null &&
+            !activePreview.stopSignal.get() &&
+            activePreview.currentSound != AmbientSound.SILENCE &&
+            System.currentTimeMillis() < activePreview.previewDeadlineMs.get() - 1200L
+        (sessionAudible || previewAudible) && ambientVolume > 0.05f
+    }
+
     private fun isBellActivelyBlooming(): Boolean {
+        if (System.currentTimeMillis() < bellPreDuckUntilMs.get()) return true
         val bloomLimitFrames = (bellSampleRate * BELL_BLOOM_DUCK_SEC).toInt()
         for (voice in activeBellVoices) {
             if (!voice.fadingOut &&
@@ -1006,7 +1068,7 @@ class AcousticAudioEngine(private val context: Context) {
             val fadeInCoeff = computeExponentialFadeCoeff(if (controller.isPreview) 0.45 else 2.0, sr)
             val fadeOutCoeff = computeExponentialFadeCoeff(if (controller.isPreview) 0.55 else 0.85, sr)
             val fastStopCoeff = computeExponentialFadeCoeff(MANUAL_STOP_FADE_TAU_SEC, sr)
-            val bellDuckAttackCoeff = computeExponentialFadeCoeff(0.22, sr)
+            val bellDuckAttackCoeff = computeExponentialFadeCoeff(0.055, sr)
             val bellDuckReleaseCoeff = computeExponentialFadeCoeff(2.20, sr)
             val harmonicSmoothCoeff = computeExponentialFadeCoeff(0.18, sr)
 

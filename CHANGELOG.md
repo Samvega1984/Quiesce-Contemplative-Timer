@@ -4,6 +4,24 @@ All notable changes to **Quiesce — Contemplative Timer** are documented in thi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [38.0] - 2026-12-26
+
+### Added
+- **Expanded Level-2 Quick Sit Options:** Added a 1-tap **Pure Black OLED (`#000000`) / Deep Charcoal (`#121212`)** toggle, an opt-in **Quiet Post-Sit Close** toggle, and compact 1-tap **Ending Bell** & **Ambient Soundscape** pickers (with live audio preview that stops cleanly on dismiss or sit start) directly inside the Level-2 **Sit Options** bottom sheet.
+- **Level-1 Pre-Sit Audio Safety Pills:** Quietly surfaces alarm-critical states directly on the idle Timer canvas—including **Headphones-Only** active while unplugged and **Ending Bell set to None**—alongside the muted-volume heads-up so sits never end unexpectedly in silence.
+- **2-Minute & 3-Minute Silent Closing Buffer + Quiet Post-Sit Close:** Extended the Post-Bell **Cool-Off / Re-Entry** buffer from `60 s` to `180 s` (`Off · 15s · 30s · 1m · 2m · 3m`) with clean `MM:SS` formatting (defaulting *Centering Prayer 20m* to a 2-minute silent close), and added **Quiet Post-Sit Close** to log the session, ring out the bell, and return directly to the dim OLED canvas with a subtle confirmation instead of a bright overlay.
+- **Soft-Knee Bell-Over-Ambient Acoustic Balancing:** Added ambient-aware comfort-corridor bell balancing when a soundscape is actively playing (preserving exact 1:1 volume control when ambient is silent, faded out, or routed to the Alarm stream) so turning ambient up won't bury soft bells and turning ambient down with higher device volume won't produce startling bells. Upgraded bell-triggered ambient ducking with a 65 ms pre-duck look-ahead, smooth 55 ms attack, and −7.5 dB dip.
+
+### Changed
+- **WCAG 2.2 Contrast, TalkBack & Reduce Motion Hardening:** Raised interactive control borders, progress track, and focus outlines to ≥ 3:1 rendered contrast on both Pure Black OLED and Deep Charcoal (≥ 4.5:1 in High-Visibility Mode). Added explicit semantic traversal order on the Timer screen, discrete `LiveRegionMode.Polite` phase-transition announcements (zero ticking countdown chatter), a `CustomAccessibilityAction` for clock pause/resume, and a static opacity cross-fade fallback for Eyes-Open Grounding under Reduce Motion.
+- **Switch Access Auto-Yield:** Automatically yields hardware `KEYCODE_VOLUME_UP` / `KEYCODE_VOLUME_DOWN` interception whenever Android Switch Access is active so two-switch navigation is never blocked.
+- **Humane Onboarding & Alarm-Stream Clarity:** Updated Step 2 (*Daily Rhythm*) onboarding wording to match Quiesce's default *Presence & Grace* consistency model, and added calm guidance (with an inline **Test Bell** button) when **Play Bells on Alarm Stream** is used alongside ambient soundscapes.
+
+### Fixed
+- **Smartwatch Wrist Cues & Re-Entry Card:** Added missing smartwatch wrist cues for interval chimes during open-ended final stages and when entering the Cool-Off re-entry buffer, and removed frozen countdown text beside the live re-entry chronometer on paired watch notifications.
+- **Voice Assistant Profile Matching & Intent Guards:** Expanded `VoiceCommandParser` intent guards to accept all supported App Action extras (`exercise.name`, `exercise.duration`, `preset_name`, `open_session`) and added whole-word phrase matching so multi-word contemplative profiles (such as *"Zen Sit"* or *"Breath Focus"*) resolve reliably without hijacking generic *"meditation"* queries.
+- **Daytime Mindfulness Bell Audio Stream Isolation:** Reset the Alarm stream flag in `MindfulnessBellReceiver` before playing daytime chimes so they never inherit a prior session's Alarm stream routing.
+
 ## [36.0] - 2026-12-25
 
 ### Changed

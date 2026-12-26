@@ -69,6 +69,81 @@ class AuditFixesTest {
     }
 
     @Test
+    fun balancedBellGain_preventsStartlesAndBuriedBellsWhilePreservingMonotonicity() {
+        // 1. Muted bell always stays 0 regardless of ambient
+        assertEquals(
+            0f,
+            AcousticAudioEngine.computeBalancedBellGain(
+                bellVolume = 0f,
+                ambientVolume = 1.0f,
+                ambientAudible = true,
+            ),
+            0.0001f,
+        )
+
+        // 2. When ambient is silent/faded or Alarm stream is active, exact perceptual curve is preserved
+        val rawBell20 = AcousticAudioEngine.computePerceptualBellGain(0.20f)
+        val rawBell100 = AcousticAudioEngine.computePerceptualBellGain(1.0f)
+        assertEquals(
+            rawBell20,
+            AcousticAudioEngine.computeBalancedBellGain(0.20f, 1.0f, ambientAudible = false),
+            0.0001f,
+        )
+        assertEquals(
+            rawBell100,
+            AcousticAudioEngine.computeBalancedBellGain(1.0f, 0.25f, ambientAudible = true, useAlarmStream = true),
+            0.0001f,
+        )
+
+        // 3. Default matched sliders (70% bell / 65% ambient) sit inside comfort corridor unchanged
+        val rawBell70 = AcousticAudioEngine.computePerceptualBellGain(0.70f)
+        assertEquals(
+            rawBell70,
+            AcousticAudioEngine.computeBalancedBellGain(0.70f, 0.65f, ambientAudible = true),
+            0.0001f,
+        )
+
+        // 4. Loud ambient (100%) + quiet bell (20%) gently lifts bell so it is not buried
+        val liftedBell = AcousticAudioEngine.computeBalancedBellGain(0.20f, 1.0f, ambientAudible = true)
+        assertTrue(
+            "Expected quiet bell over 100% ambient ($liftedBell) to be gently lifted above raw ($rawBell20)",
+            liftedBell > rawBell20 * 3.0f,
+        )
+        assertTrue(
+            "Expected lifted 20% bell ($liftedBell) to remain gentler than 70% bell ($rawBell70)",
+            liftedBell < rawBell70,
+        )
+
+        // 5. Quiet ambient (25%) + max bell (100%) softly moderates bell to prevent startles
+        val moderatedBell = AcousticAudioEngine.computeBalancedBellGain(1.0f, 0.25f, ambientAudible = true)
+        assertTrue(
+            "Expected 100% bell over 25% ambient ($moderatedBell) to be moderated well below raw 1.0",
+            moderatedBell < 0.45f,
+        )
+        assertTrue(
+            "Expected 100% bell over 25% ambient ($moderatedBell) to stay clearly above 25% ambient bed",
+            moderatedBell > AcousticAudioEngine.computePerceptualAmbientGain(0.25f) * 1.5f,
+        )
+
+        // 6. Strictly monotonic across the entire 0..100% bell range for any active ambient level
+        for (ambientPct in listOf(20, 50, 80, 100)) {
+            var prev = -1f
+            for (bellPct in 0..100 step 5) {
+                val gain = AcousticAudioEngine.computeBalancedBellGain(
+                    bellVolume = bellPct / 100f,
+                    ambientVolume = ambientPct / 100f,
+                    ambientAudible = true,
+                )
+                assertTrue(
+                    "Expected strictly increasing gain at ambient=$ambientPct% bell=$bellPct% ($gain <= $prev)",
+                    gain > prev,
+                )
+                prev = gain
+            }
+        }
+    }
+
+    @Test
     fun mindfulnessBellRingerMode_respectsSilentAndVibrateWithoutBlockingHeadphones() {
         // Silent ringer always mutes daytime chime audio
         assertTrue(

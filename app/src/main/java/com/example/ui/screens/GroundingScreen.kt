@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -156,7 +158,16 @@ fun GroundingScreen(
     val remainingSec = (GROUNDING_DURATION_SEC - elapsedSec).coerceAtLeast(0)
     val cueIndex = (elapsedSec / 20) % GROUNDING_CUES.size
     val sageColor = MaterialTheme.colorScheme.secondary
-    val surfaceBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.72f else 0.45f)
+    val surfaceBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (highVis) 0.92f else 0.72f)
+    val reduceMotionRingAlpha by animateFloatAsState(
+        targetValue = if (isInhale) {
+            if (highVis) 0.94f else 0.84f
+        } else {
+            if (highVis) 0.50f else 0.36f
+        },
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 450),
+        label = "grounding_reduce_motion_alpha",
+    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -229,16 +240,34 @@ fun GroundingScreen(
                     modifier = Modifier.size(circleDiameter),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clearAndSetSemantics {},
+                    ) {
                         val center = Offset(size.width / 2f, size.height / 2f)
                         val maxRadius = size.minDimension * 0.46f
-                        val activeRadius = maxRadius * (0.56f + 0.44f * breathFraction)
+                        val activeRadius = if (reduceMotion) {
+                            maxRadius * 0.86f
+                        } else {
+                            maxRadius * (0.56f + 0.44f * breathFraction)
+                        }
+                        val glowFactor = if (reduceMotion) {
+                            if (isInhale) 0.75f else 0.25f
+                        } else {
+                            breathFraction
+                        }
+                        val strokeAlpha = if (reduceMotion) {
+                            reduceMotionRingAlpha
+                        } else {
+                            if (highVis) 0.92f else 0.78f
+                        }
 
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    sageColor.copy(alpha = 0.22f + 0.18f * breathFraction),
-                                    sageColor.copy(alpha = 0.08f * breathFraction),
+                                    sageColor.copy(alpha = 0.16f + 0.18f * glowFactor),
+                                    sageColor.copy(alpha = 0.08f * glowFactor),
                                     Color.Transparent,
                                 ),
                                 center = center,
@@ -254,7 +283,7 @@ fun GroundingScreen(
                             style = Stroke(width = if (highVis) 2.5.dp.toPx() else 1.5.dp.toPx()),
                         )
                         drawCircle(
-                            color = sageColor.copy(alpha = if (highVis) 0.92f else 0.78f),
+                            color = sageColor.copy(alpha = strokeAlpha),
                             radius = activeRadius,
                             center = center,
                             style = Stroke(

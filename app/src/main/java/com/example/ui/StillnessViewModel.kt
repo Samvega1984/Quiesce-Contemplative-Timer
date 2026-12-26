@@ -1165,6 +1165,12 @@ class StillnessViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setQuietPostSitClose(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setQuietPostSitClose(enabled)
+        }
+    }
+
     fun setHighVisibilityMode(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setHighVisibilityMode(enabled)

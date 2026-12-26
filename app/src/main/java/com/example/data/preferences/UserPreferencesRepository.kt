@@ -41,6 +41,7 @@ data class UserPreferences(
     val autoDndEnabled: Boolean = false,
     val pauseOnInterruption: Boolean = true,
     val overtimeEnabled: Boolean = false,
+    val quietPostSitClose: Boolean = false,
     val openSessionWakeLockCapHours: Int = 4,
     val keepScreenAwake: Boolean = true,
     val aodTimerEnabled: Boolean = true,
@@ -154,6 +155,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_DND_ENABLED = booleanPreferencesKey("auto_dnd_enabled")
         val PAUSE_ON_INTERRUPTION = booleanPreferencesKey("pause_on_interruption")
         val OVERTIME_ENABLED = booleanPreferencesKey("overtime_enabled")
+        val QUIET_POST_SIT_CLOSE = booleanPreferencesKey("quiet_post_sit_close")
         val OPEN_SESSION_WAKELOCK_CAP_HOURS = intPreferencesKey("open_session_wakelock_cap_hours")
         val KEEP_SCREEN_AWAKE = booleanPreferencesKey("keep_screen_awake")
         val AOD_TIMER_ENABLED = booleanPreferencesKey("aod_timer_enabled")
@@ -288,6 +290,7 @@ class UserPreferencesRepository(private val context: Context) {
             autoDndEnabled = prefs[Keys.AUTO_DND_ENABLED] ?: false,
             pauseOnInterruption = prefs[Keys.PAUSE_ON_INTERRUPTION] ?: true,
             overtimeEnabled = prefs[Keys.OVERTIME_ENABLED] ?: false,
+            quietPostSitClose = prefs[Keys.QUIET_POST_SIT_CLOSE] ?: false,
             openSessionWakeLockCapHours = (prefs[Keys.OPEN_SESSION_WAKELOCK_CAP_HOURS] ?: 4).coerceIn(1, 12),
             keepScreenAwake = prefs[Keys.KEEP_SCREEN_AWAKE] ?: true,
             aodTimerEnabled = prefs[Keys.AOD_TIMER_ENABLED] ?: true,
@@ -401,6 +404,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setOvertimeEnabled(enabled: Boolean) {
         context.stillnessDataStore.edit { it[Keys.OVERTIME_ENABLED] = enabled }
+    }
+
+    suspend fun setQuietPostSitClose(enabled: Boolean) {
+        context.stillnessDataStore.edit { it[Keys.QUIET_POST_SIT_CLOSE] = enabled }
     }
 
     suspend fun setKeepScreenAwake(enabled: Boolean) {
@@ -840,6 +847,7 @@ class UserPreferencesRepository(private val context: Context) {
             restored.autoDndEnabled?.let { prefs[Keys.AUTO_DND_ENABLED] = it }
             restored.pauseOnInterruption?.let { prefs[Keys.PAUSE_ON_INTERRUPTION] = it }
             restored.overtimeEnabled?.let { prefs[Keys.OVERTIME_ENABLED] = it }
+            restored.quietPostSitClose?.let { prefs[Keys.QUIET_POST_SIT_CLOSE] = it }
             restored.openSessionWakeLockCapHours?.let {
                 prefs[Keys.OPEN_SESSION_WAKELOCK_CAP_HOURS] = it.coerceIn(1, 12)
             }

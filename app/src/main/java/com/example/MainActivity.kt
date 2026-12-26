@@ -329,6 +329,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (volumeControlsActive &&
+            !StillnessAccessibility.isSwitchAccessEnabled(this) &&
             (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
         ) {
             val phase = currentTimerPhase
@@ -362,6 +363,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (volumeControlsActive &&
+            !StillnessAccessibility.isSwitchAccessEnabled(this) &&
             (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
         ) {
             return true
@@ -526,6 +528,13 @@ private fun StillnessAppNav(
                 onTogglePresetKeepScreenAwake = viewModel::toggleActivePresetKeepScreenAwake,
                 onSetHighVisibilityMode = viewModel::setHighVisibilityMode,
                 onSetSilentMode = viewModel::setSilentMode,
+                onSetPureBlackBackground = viewModel::setPureBlackBackground,
+                onSetQuietPostSitClose = viewModel::setQuietPostSitClose,
+                onUpdatePreset = viewModel::updatePreset,
+                onPreviewBell = viewModel::previewBell,
+                onStopBellPreview = viewModel::stopBellPreview,
+                onPreviewAmbient = viewModel::previewAmbient,
+                onStopPreviewAmbient = viewModel::stopPreviewAmbient,
                 onTogglePresetOvertime = viewModel::toggleActivePresetOvertime,
                 onTogglePresetBreathPacer = viewModel::toggleActivePresetBreathPacer,
                 onRefreshDndPermission = viewModel::refreshDndPermission,
@@ -584,6 +593,7 @@ private fun StillnessAppNav(
                 onSetVibrationFallback = viewModel::setVibrationFallback,
                 onSetSilentMode = viewModel::setSilentMode,
                 onSetPureBlackBackground = viewModel::setPureBlackBackground,
+                onSetQuietPostSitClose = viewModel::setQuietPostSitClose,
                 onSetHighVisibilityMode = viewModel::setHighVisibilityMode,
                 onSetVisualBellCue = viewModel::setVisualBellCue,
                 onSetConsistencyDisplayMode = viewModel::setConsistencyDisplayMode,

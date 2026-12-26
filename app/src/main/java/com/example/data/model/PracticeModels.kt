@@ -133,7 +133,7 @@ object SessionStageCodec {
         ),
         StageTemplate(
             title = "Centering Prayer 20m",
-            summary = "2m Settling → 18m Silent Consent · prayer frames",
+            summary = "2m Settling → 18m Silent Consent · 2m silent close",
             stages = listOf(
                 SessionStage(
                     label = "Settling",
@@ -146,7 +146,7 @@ object SessionStageCodec {
                     ambientSoundId = AmbientSound.SILENCE.id,
                 ),
             ),
-            cooldownSec = 30,
+            cooldownSec = 120,
             openingText = "Be still and consent to presence.",
             closingText = "Return gently into the day in peace.",
         ),
